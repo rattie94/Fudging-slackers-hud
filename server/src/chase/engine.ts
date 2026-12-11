@@ -265,20 +265,25 @@ export class ChaseEngine {
     worldName: string;
     routeName: string;
     lap: boolean;
+    lapKm: number;
+    leadInKm: number;
     climbingM: number;
     gradePct: number;
+    currentAltM?: number;
     segments: RouteSegmentInfo[];
     elevationProfile: RouteElevationPoint[];
   } = {
     worldName: 'Watopia',
     routeName: "Watopia's Waistband",
     lap: true,
+    lapKm: 25.46,
+    leadInKm: 2.28,
     climbingM: 12,
     gradePct: 0.0,
     segments: [],
     elevationProfile: [],
   };
-  private lastAltSample: { km: number; alt: number } | null = null;
+  private lastAltSample: { km: number; alt: number; riderId?: number } | null = null;
   private watching: SauceAthlete;
   private roster: RosterRider[] = [];
   private matchup: MatchupState = {
@@ -546,6 +551,15 @@ export class ChaseEngine {
     this.routeMeta = { ...this.routeMeta, ...patch };
   }
 
+  public getRouteLoopMeta() {
+    return {
+      lap: this.routeMeta.lap,
+      lapKm: this.routeMeta.lapKm,
+      leadInKm: this.routeMeta.leadInKm,
+      firstLapKm: Number((this.routeMeta.lapKm + this.routeMeta.leadInKm).toFixed(2)),
+    };
+  }
+
   public applyZwiftRoute(
     query: { id?: number; name?: string },
     checkpoint?: number,
@@ -557,6 +571,8 @@ export class ChaseEngine {
       this.routeMeta.worldName = resolved.world;
       this.routeMeta.routeName = resolved.name;
       this.routeMeta.lap = resolved.lap;
+      this.routeMeta.lapKm = resolved.totalKm;
+      this.routeMeta.leadInKm = resolved.leadInKm;
       this.routeMeta.segments = resolved.segments;
       if (!sameRoute || this.routeMeta.elevationProfile.length === 0) {
         this.routeMeta.elevationProfile = resolved.baselineProfile;
@@ -578,36 +594,31 @@ export class ChaseEngine {
     }
   }
 
-  public recordLiveElevation(distanceKm: number, altitudeM: number) {
-    if (this.lastAltSample && distanceKm > this.lastAltSample.km + 0.015) {
-      const dMeters = (distanceKm - this.lastAltSample.km) * 1000;
-      const dAlt = altitudeM - this.lastAltSample.alt;
-      const grade = Math.max(-25, Math.min(25, Number(((dAlt / dMeters) * 100).toFixed(1))));
-      this.routeMeta.gradePct = grade;
-      this.watching.state.grade = grade;
-      this.lastAltSample = { km: distanceKm, alt: altitudeM };
-    } else if (!this.lastAltSample) {
-      this.lastAltSample = { km: distanceKm, alt: altitudeM };
+  public recordLiveElevation(distanceKm: number, altitudeM: number, riderId?: number) {
+    if (!Number.isFinite(altitudeM) || !Number.isFinite(distanceKm)) return;
+    this.routeMeta.currentAltM = Number(altitudeM.toFixed(1));
+
+    // Reset grade baseline when switching watched riders or jumping in distance
+    if (
+      !this.lastAltSample ||
+      (riderId !== undefined && this.lastAltSample.riderId !== riderId) ||
+      Math.abs(distanceKm - this.lastAltSample.km) > 0.5
+    ) {
+      this.lastAltSample = { km: distanceKm, alt: altitudeM, riderId };
+      this.routeMeta.gradePct = 0;
+      this.watching.state.grade = 0;
+      return;
     }
 
-    const profile = this.routeMeta.elevationProfile;
-    if (profile.length > 0) {
-      const totalKm = Math.max(0.1, this.config.courseTotalKm);
-      const wrapKm = this.routeMeta.lap ? distanceKm % totalKm : Math.min(totalKm, distanceKm);
-      let nearestIdx = 0;
-      let bestDiff = Infinity;
-      for (let i = 0; i < profile.length; i++) {
-        const diff = Math.abs(profile[i].km - wrapKm);
-        if (diff < bestDiff) {
-          bestDiff = diff;
-          nearestIdx = i;
-        }
-      }
-      profile[nearestIdx] = {
-        ...profile[nearestIdx],
-        alt: altitudeM,
-        grade: this.routeMeta.gradePct,
-      };
+    if (distanceKm >= this.lastAltSample.km + 0.025) {
+      const dMeters = (distanceKm - this.lastAltSample.km) * 1000;
+      const dAlt = altitudeM - this.lastAltSample.alt;
+      const rawGrade = Math.max(-25, Math.min(25, (dAlt / dMeters) * 100));
+      const smoothed = Number((this.routeMeta.gradePct * 0.4 + rawGrade * 0.6).toFixed(1));
+      const finalGrade = Math.abs(smoothed) < 0.25 ? 0 : smoothed;
+      this.routeMeta.gradePct = finalGrade;
+      this.watching.state.grade = finalGrade;
+      this.lastAltSample = { km: distanceKm, alt: altitudeM, riderId };
     }
   }
 
@@ -872,13 +883,10 @@ export class ChaseEngine {
         ? Math.round(this.routeMeta.climbingM + riddenKm * 4.5)
         : this.routeMeta.climbingM;
 
-    const currentPoint = this.routeMeta.elevationProfile.find(
-      (p) => Math.abs(p.km - riddenKm) < totalKm / Math.max(1, this.routeMeta.elevationProfile.length)
-    );
     const gradePct =
       this.status.source === 'simulator'
         ? this.watching.state.grade
-        : this.routeMeta.gradePct || currentPoint?.grade || 0;
+        : this.routeMeta.gradePct;
 
     return {
       worldName: this.routeMeta.worldName,
@@ -888,6 +896,7 @@ export class ChaseEngine {
       remainingKm: Number(remainingKm.toFixed(2)),
       climbingM: simClimbing,
       gradePct,
+      currentAltM: this.routeMeta.currentAltM,
       expectedFinishSec,
       progressPct,
       elevationProfile: this.routeMeta.elevationProfile,

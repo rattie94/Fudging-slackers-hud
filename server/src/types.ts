@@ -87,6 +87,7 @@ export interface RouteTelemetry {
   remainingKm: number;
   climbingM: number;
   gradePct: number;
+  currentAltM?: number;
   expectedFinishSec: number | null;
   progressPct: number;
   elevationProfile: RouteElevationPoint[];

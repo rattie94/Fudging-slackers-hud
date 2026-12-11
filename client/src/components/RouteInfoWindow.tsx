@@ -233,7 +233,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const minAlt = Math.min(...renderPts.map((p) => p.alt));
   const rawMaxAlt = Math.max(...renderPts.map((p) => p.alt));
   const maxAlt = Math.max(rawMaxAlt, minAlt + Math.max(10, settings.yAxisMin / 4));
-  const currentAlt = interpolateAlt(pts, riddenKm);
+  const currentAlt = route.currentAltM ?? interpolateAlt(pts, riddenKm);
 
   const W = 1000;
   const H = 68;

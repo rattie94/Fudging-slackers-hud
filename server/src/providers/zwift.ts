@@ -482,6 +482,7 @@ export class ZwiftApiProvider {
     gapSec?: number;
     closingSecPerKm?: number;
     courseRemainingKm?: number;
+    courseTotalKm?: number;
   }) {
     const current = this.engine.getTelemetry();
     const nextWatching: SauceAthlete = {
@@ -514,6 +515,7 @@ export class ZwiftApiProvider {
     }
     if (frame.gapSec !== undefined) patch.gapSec = frame.gapSec;
     if (frame.closingSecPerKm !== undefined) patch.closingSecPerKm = frame.closingSecPerKm;
+    if (frame.courseTotalKm !== undefined) patch.courseTotalKm = frame.courseTotalKm;
     if (frame.courseRemainingKm !== undefined) patch.courseKm = frame.courseRemainingKm;
 
     if (Object.keys(patch).length > 0) {
@@ -736,11 +738,28 @@ export class ZwiftApiProvider {
           activePlayer.speedKmh !== undefined)
       ) {
         gotLiveRelay = true;
-        const totalKm = this.engine.getConfig().courseTotalKm;
-        const riddenKm =
+        const loopMeta = this.engine.getRouteLoopMeta();
+        const rawRiddenKm =
           activePlayer.distance !== undefined ? Number((activePlayer.distance / 1000).toFixed(2)) : 0;
+
+        let totalKm = this.engine.getConfig().courseTotalKm;
+        let effectiveRiddenKm = rawRiddenKm;
+        let nextTotalKm: number | undefined;
+
+        if (loopMeta.lap && loopMeta.lapKm > 0 && !this.engine.getStatus().zwiftUser?.activeEventId) {
+          if (rawRiddenKm > loopMeta.firstLapKm) {
+            const wrapped = (rawRiddenKm - loopMeta.leadInKm) % loopMeta.lapKm;
+            effectiveRiddenKm = Number(wrapped.toFixed(2));
+            totalKm = loopMeta.lapKm;
+            nextTotalKm = loopMeta.lapKm;
+          } else {
+            totalKm = loopMeta.firstLapKm;
+            nextTotalKm = loopMeta.firstLapKm;
+          }
+        }
+
         const remainingKm =
-          totalKm > 0 ? Number(Math.max(0, totalKm - riddenKm).toFixed(2)) : 0;
+          totalKm > 0 ? Number(Math.max(0, totalKm - effectiveRiddenKm).toFixed(2)) : 0;
 
         const powerW = activePlayer.power ?? 0;
         const speedKmh = activePlayer.speedKmh ?? 0;
@@ -754,7 +773,7 @@ export class ZwiftApiProvider {
           });
         }
         if (activePlayer.altitudeM !== undefined) {
-          this.engine.recordLiveElevation(riddenKm, activePlayer.altitudeM);
+          this.engine.recordLiveElevation(rawRiddenKm, activePlayer.altitudeM, athleteMeta.id);
         }
 
         this.ingestTelemetryFrame({
@@ -764,10 +783,11 @@ export class ZwiftApiProvider {
             power: powerW,
             heartrate,
             cadence,
-            distanceKm: riddenKm,
+            distanceKm: rawRiddenKm,
             elapsedSec: activePlayer.timeSec ?? 0,
             eventSubgroupId: activePlayer.groupId ?? me.eventSubgroupId,
           },
+          ...(nextTotalKm !== undefined ? { courseTotalKm: nextTotalKm } : {}),
           courseRemainingKm: remainingKm,
         });
 
@@ -780,7 +800,7 @@ export class ZwiftApiProvider {
         });
 
         if (this.pollCount % 3 === 0) {
-          void this.pollWorldFriendsAndRoster(activeWorldId, athleteMeta.id, riddenKm);
+          void this.pollWorldFriendsAndRoster(activeWorldId, athleteMeta.id, rawRiddenKm);
         }
         this.pollCount++;
       }

@@ -101,7 +101,11 @@ export function decodePlayerState(buf: Uint8Array): DecodedPlayerState {
     } else if (wireType === 5) {
       if (fieldNum === 26 && pos + 4 <= buf.length) {
         const dv = new DataView(buf.buffer, buf.byteOffset + pos, 4);
-        out.altitudeM = Number(dv.getFloat32(0, true).toFixed(1));
+        const rawAlt = dv.getFloat32(0, true);
+        // Zwift PlayerState.altitude (f26) uses half-centimeters above a 9000 sea-level datum
+        if (Number.isFinite(rawAlt) && rawAlt > 500) {
+          out.altitudeM = Number(((rawAlt - 9000) / 200).toFixed(1));
+        }
       }
       pos += 4;
     } else {
