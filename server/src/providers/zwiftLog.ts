@@ -9,6 +9,8 @@ export interface ZwiftLogSnapshot {
   exists: boolean;
   detectedSubgroup: string | null;
   detectedWorld: string | null;
+  detectedRoute: string | null;
+  detectedCheckpoint: { current: number; total: number } | null;
   detectedRiderId: number | null;
   lastLineTs: number | null;
 }
@@ -78,6 +80,8 @@ export class ZwiftLogWatcher {
       exists: fs.existsSync(this.logPath),
       detectedSubgroup: null,
       detectedWorld: null,
+      detectedRoute: null,
+      detectedCheckpoint: null,
       detectedRiderId: null,
       lastLineTs: null,
     };
@@ -203,6 +207,33 @@ export class ZwiftLogWatcher {
       this.snapshot.detectedWorld = worldName;
       this.engine.setRouteMeta({ worldName });
       updated = true;
+    }
+
+    // Route + checkpoint lines from Zwift Log.txt:
+    // [Route] Hit checkpoint 7 out of 233 on route: "  Watopia's Waistband"
+    const cpMatch = line.match(
+      /\[Route\]\s+Hit checkpoint\s+(\d+)\s+out of\s+(\d+)\s+on route:\s*"([^"]+)"/i
+    );
+    if (cpMatch) {
+      const current = Number(cpMatch[1]);
+      const total = Number(cpMatch[2]);
+      const routeName = cpMatch[3].trim();
+      this.snapshot.detectedRoute = routeName;
+      this.snapshot.detectedCheckpoint = { current, total };
+      this.engine.applyZwiftRoute({ name: routeName }, current, total);
+      updated = true;
+    } else {
+      const routeStartMatch =
+        line.match(/Found Start Position on Route:\s*([^,\r\n]+)/i) ||
+        line.match(/user_route_name:\s*"([^"]+)"/i);
+      if (routeStartMatch) {
+        const routeName = routeStartMatch[1].trim();
+        if (routeName) {
+          this.snapshot.detectedRoute = routeName;
+          this.engine.applyZwiftRoute({ name: routeName });
+          updated = true;
+        }
+      }
     }
 
     // Player ID detection

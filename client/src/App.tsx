@@ -382,21 +382,18 @@ export function App() {
               />
             )}
 
-            {!isElectron && (openPanels.route || openPanels.nearby) && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {openPanels.route && (
-                  <RouteInfoWindow
-                    telemetry={telemetry}
-                    onClose={() => setOpenPanels((p) => ({ ...p, route: false }))}
-                  />
-                )}
-                {openPanels.nearby && (
-                  <NearbyRidersWindow
-                    telemetry={telemetry}
-                    onClose={() => setOpenPanels((p) => ({ ...p, nearby: false }))}
-                  />
-                )}
-              </div>
+            {!isElectron && openPanels.route && (
+              <RouteInfoWindow
+                telemetry={telemetry}
+                onClose={() => setOpenPanels((p) => ({ ...p, route: false }))}
+              />
+            )}
+
+            {!isElectron && openPanels.nearby && (
+              <NearbyRidersWindow
+                telemetry={telemetry}
+                onClose={() => setOpenPanels((p) => ({ ...p, nearby: false }))}
+              />
             )}
 
             {/* Top Angled Glowing Cards */}

@@ -67,6 +67,32 @@ export interface SauceNearbyRider {
   isWatching?: boolean;
 }
 
+export interface RouteSegmentInfo {
+  name: string;
+  slug: string;
+  type: 'sprint' | 'climb' | 'segment';
+  fromKm: number;
+  toKm: number;
+  lengthM: number;
+  avgIncline: number;
+}
+
+export interface NextSegmentCountdown {
+  name: string;
+  type: 'sprint' | 'climb' | 'segment';
+  lengthM: number;
+  distanceToStartM: number;
+  distanceRemainingM: number | null;
+  inSegment: boolean;
+  countdownSec: number | null;
+}
+
+export interface RouteElevationPoint {
+  km: number;
+  alt: number;
+  grade: number;
+}
+
 export interface RouteTelemetry {
   worldName: string;
   routeName: string;
@@ -74,9 +100,13 @@ export interface RouteTelemetry {
   riddenKm: number;
   remainingKm: number;
   climbingM: number;
+  gradePct: number;
   expectedFinishSec: number | null;
   progressPct: number;
-  elevationProfile: number[];
+  elevationProfile: RouteElevationPoint[];
+  segments: RouteSegmentInfo[];
+  nextSprint: NextSegmentCountdown | null;
+  nextClimb: NextSegmentCountdown | null;
 }
 
 export interface ChaseTelemetry {

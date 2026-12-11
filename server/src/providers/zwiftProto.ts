@@ -10,6 +10,7 @@ export interface DecodedPlayerState {
   power?: number;
   climbing?: number;
   timeSec?: number;
+  altitudeM?: number;
   groupId?: number;
 }
 
@@ -90,6 +91,10 @@ export function decodePlayerState(buf: Uint8Array): DecodedPlayerState {
       const [len, afterLen] = readVarint(buf, pos);
       pos = afterLen + Number(len);
     } else if (wireType === 5) {
+      if (fieldNum === 26 && pos + 4 <= buf.length) {
+        const dv = new DataView(buf.buffer, buf.byteOffset + pos, 4);
+        out.altitudeM = Number(dv.getFloat32(0, true).toFixed(1));
+      }
       pos += 4;
     } else {
       break;

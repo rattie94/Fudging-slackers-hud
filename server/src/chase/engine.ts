@@ -1,12 +1,16 @@
+import { findZwiftRoute } from '../providers/routeCatalog.js';
 import type { LocalStore } from '../storage/store.js';
 import type {
   ChaseConfig,
   ChaseTelemetry,
   GapTrend,
   MatchupState,
+  NextSegmentCountdown,
   ProviderStatus,
   RacePhase,
   RosterRider,
+  RouteElevationPoint,
+  RouteSegmentInfo,
   RouteTelemetry,
   SauceAthlete,
   SauceGroup,
@@ -257,14 +261,24 @@ export class ChaseEngine {
   private config: ChaseConfig;
   private groups: SauceGroup[] = [];
   private nearby: SauceNearbyRider[] = [];
-  private routeMeta = {
+  private routeMeta: {
+    worldName: string;
+    routeName: string;
+    lap: boolean;
+    climbingM: number;
+    gradePct: number;
+    segments: RouteSegmentInfo[];
+    elevationProfile: RouteElevationPoint[];
+  } = {
     worldName: 'Watopia',
-    routeName: 'Fuego Flats / Chase Course',
+    routeName: "Watopia's Waistband",
+    lap: true,
     climbingM: 12,
-    elevationProfile: [
-      12, 14, 18, 22, 19, 15, 13, 16, 28, 42, 39, 25, 18, 14, 15, 21, 33, 46, 52, 38, 22, 16, 14, 12,
-    ],
+    gradePct: 0.0,
+    segments: [],
+    elevationProfile: [],
   };
+  private lastAltSample: { km: number; alt: number } | null = null;
   private watching: SauceAthlete;
   private roster: RosterRider[] = [];
   private matchup: MatchupState = {
@@ -316,6 +330,7 @@ export class ChaseEngine {
     this.watching = this.buildWatchingAthlete();
     this.groups = this.buildDefaultGroups();
     this.syncPensFromMatchup();
+    this.applyZwiftRoute({ name: "Watopia's Waistband" });
   }
 
   private buildDefaultRoster(): RosterRider[] {
@@ -531,6 +546,71 @@ export class ChaseEngine {
     this.routeMeta = { ...this.routeMeta, ...patch };
   }
 
+  public applyZwiftRoute(
+    query: { id?: number; name?: string },
+    checkpoint?: number,
+    totalCheckpoints?: number
+  ) {
+    const resolved = findZwiftRoute(query);
+    if (resolved) {
+      const sameRoute = this.routeMeta.routeName === resolved.name;
+      this.routeMeta.worldName = resolved.world;
+      this.routeMeta.routeName = resolved.name;
+      this.routeMeta.lap = resolved.lap;
+      this.routeMeta.segments = resolved.segments;
+      if (!sameRoute || this.routeMeta.elevationProfile.length === 0) {
+        this.routeMeta.elevationProfile = resolved.baselineProfile;
+        this.lastAltSample = null;
+      }
+      this.config.courseTotalKm = Number((resolved.totalKm + resolved.leadInKm).toFixed(2));
+    } else if (query.name) {
+      this.routeMeta.routeName = query.name;
+    }
+
+    if (
+      checkpoint !== undefined &&
+      totalCheckpoints !== undefined &&
+      totalCheckpoints > 0
+    ) {
+      const frac = Math.max(0, Math.min(1, checkpoint / totalCheckpoints));
+      const remaining = Math.max(0, this.config.courseTotalKm * (1 - frac));
+      this.config.courseKm = Number(remaining.toFixed(2));
+    }
+  }
+
+  public recordLiveElevation(distanceKm: number, altitudeM: number) {
+    if (this.lastAltSample && distanceKm > this.lastAltSample.km + 0.015) {
+      const dMeters = (distanceKm - this.lastAltSample.km) * 1000;
+      const dAlt = altitudeM - this.lastAltSample.alt;
+      const grade = Math.max(-25, Math.min(25, Number(((dAlt / dMeters) * 100).toFixed(1))));
+      this.routeMeta.gradePct = grade;
+      this.watching.state.grade = grade;
+      this.lastAltSample = { km: distanceKm, alt: altitudeM };
+    } else if (!this.lastAltSample) {
+      this.lastAltSample = { km: distanceKm, alt: altitudeM };
+    }
+
+    const profile = this.routeMeta.elevationProfile;
+    if (profile.length > 0) {
+      const totalKm = Math.max(0.1, this.config.courseTotalKm);
+      const wrapKm = this.routeMeta.lap ? distanceKm % totalKm : Math.min(totalKm, distanceKm);
+      let nearestIdx = 0;
+      let bestDiff = Infinity;
+      for (let i = 0; i < profile.length; i++) {
+        const diff = Math.abs(profile[i].km - wrapKm);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          nearestIdx = i;
+        }
+      }
+      profile[nearestIdx] = {
+        ...profile[nearestIdx],
+        alt: altitudeM,
+        grade: this.routeMeta.gradePct,
+      };
+    }
+  }
+
   public setWatching(athlete: SauceAthlete) {
     this.watching = athlete;
   }
@@ -729,6 +809,56 @@ export class ChaseEngine {
     return list.sort((a, b) => a.gapSec - b.gapSec);
   }
 
+  private computeNextSegment(
+    type: 'sprint' | 'climb',
+    riddenKm: number,
+    totalKm: number,
+    speedKmh: number
+  ): NextSegmentCountdown | null {
+    const candidates = this.routeMeta.segments.filter((s) => s.type === type);
+    if (candidates.length === 0) return null;
+
+    const speedMps = speedKmh > 1 ? speedKmh / 3.6 : null;
+
+    // 1. Are we currently inside one of these segments?
+    const active = candidates.find((s) => riddenKm >= s.fromKm && riddenKm <= s.toKm);
+    if (active) {
+      const remM = Math.max(0, Math.round((active.toKm - riddenKm) * 1000));
+      return {
+        name: active.name,
+        type: active.type,
+        lengthM: active.lengthM,
+        distanceToStartM: 0,
+        distanceRemainingM: remM,
+        inSegment: true,
+        countdownSec: speedMps ? Math.round(remM / speedMps) : null,
+      };
+    }
+
+    // 2. Next segment ahead on this lap
+    let next = candidates.find((s) => s.fromKm > riddenKm);
+    let distToStartM: number | null = null;
+    if (next) {
+      distToStartM = Math.max(0, Math.round((next.fromKm - riddenKm) * 1000));
+    } else if (this.routeMeta.lap && candidates.length > 0) {
+      // Wrap around lap finish to first segment on next lap
+      next = candidates[0];
+      distToStartM = Math.max(0, Math.round((totalKm - riddenKm + next.fromKm) * 1000));
+    }
+
+    if (!next || distToStartM === null) return null;
+
+    return {
+      name: next.name,
+      type: next.type,
+      lengthM: next.lengthM,
+      distanceToStartM: distToStartM,
+      distanceRemainingM: null,
+      inSegment: false,
+      countdownSec: speedMps ? Math.round(distToStartM / speedMps) : null,
+    };
+  }
+
   private buildRouteTelemetry(): RouteTelemetry {
     const totalKm = Math.max(0.1, this.config.courseTotalKm);
     const remainingKm = Math.max(0, this.config.courseKm);
@@ -742,6 +872,14 @@ export class ChaseEngine {
         ? Math.round(this.routeMeta.climbingM + riddenKm * 4.5)
         : this.routeMeta.climbingM;
 
+    const currentPoint = this.routeMeta.elevationProfile.find(
+      (p) => Math.abs(p.km - riddenKm) < totalKm / Math.max(1, this.routeMeta.elevationProfile.length)
+    );
+    const gradePct =
+      this.status.source === 'simulator'
+        ? this.watching.state.grade
+        : this.routeMeta.gradePct || currentPoint?.grade || 0;
+
     return {
       worldName: this.routeMeta.worldName,
       routeName: this.routeMeta.routeName,
@@ -749,9 +887,13 @@ export class ChaseEngine {
       riddenKm,
       remainingKm: Number(remainingKm.toFixed(2)),
       climbingM: simClimbing,
+      gradePct,
       expectedFinishSec,
       progressPct,
       elevationProfile: this.routeMeta.elevationProfile,
+      segments: this.routeMeta.segments,
+      nextSprint: this.computeNextSegment('sprint', riddenKm, totalKm, this.config.speedKmh),
+      nextClimb: this.computeNextSegment('climb', riddenKm, totalKm, this.config.speedKmh),
     };
   }
 

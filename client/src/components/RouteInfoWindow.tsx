@@ -1,13 +1,25 @@
 import React, { useState } from 'react';
-import { Mountain, Pin, PinOff, X } from 'lucide-react';
+import { Mountain, Pin, PinOff, X, Zap } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { formatClockMmSs } from '../utils/format';
-import { FsLogoMark } from './FudgingSlackersDock';
 
 interface RouteInfoWindowProps {
   telemetry: ChaseTelemetry;
   standaloneWindow?: boolean;
   onClose?: () => void;
+}
+
+function gradeToColor(grade: number): string {
+  if (grade >= 8) return '#ef4444'; // steep red
+  if (grade >= 5) return '#f59e0b'; // amber climb
+  if (grade >= 2) return '#22c55e'; // green false-flat
+  if (grade >= -1) return '#06b6d4'; // cyan flat
+  return '#3b82f6'; // blue descent
+}
+
+function formatMetersOrKm(meters: number): string {
+  if (meters >= 1000) return `${(meters / 1000).toFixed(2)} km`;
+  return `${Math.round(meters)} m`;
 }
 
 export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
@@ -18,163 +30,240 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
 
-  const { route, config } = telemetry;
-  const pts = route.elevationProfile.length > 1 ? route.elevationProfile : [10, 20, 15, 30, 12];
-  const minElev = Math.min(...pts);
-  const maxElev = Math.max(...pts, minElev + 1);
+  const { route } = telemetry;
+  const pts =
+    route.elevationProfile.length > 1
+      ? route.elevationProfile
+      : [
+          { km: 0, alt: 10, grade: 0 },
+          { km: 10, alt: 18, grade: 1.5 },
+          { km: 20, alt: 12, grade: 0 },
+        ];
 
-  const svgPoints = pts
-    .map((elev, i) => {
-      const x = (i / (pts.length - 1)) * 240;
-      const y = 42 - ((elev - minElev) / (maxElev - minElev)) * 34;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(' ');
+  const minAlt = Math.min(...pts.map((p) => p.alt));
+  const maxAlt = Math.max(...pts.map((p) => p.alt), minAlt + 8);
+  const totalKm = Math.max(0.1, route.totalKm);
 
-  const areaPoints = `0,46 ${svgPoints} 240,46`;
-  const riderX = (route.progressPct / 100) * 240;
+  const W = 1000;
+  const H = 68;
+  const toX = (km: number) => Math.max(0, Math.min(W, (km / totalKm) * W));
+  const toY = (alt: number) => H - 4 - ((alt - minAlt) / (maxAlt - minAlt)) * (H - 14);
+
+  const riderX = toX(route.riddenKm);
+  const sprint = route.nextSprint;
+  const climb = route.nextClimb;
 
   return (
     <div
-      className={`rounded-2xl border border-pink-500/65 bg-[#120718]/94 shadow-[0_0_20px_rgba(236,72,153,0.26)] overflow-hidden ${
-        standaloneWindow ? 'min-h-screen flex flex-col' : ''
-      }`}
+      className={`group relative rounded-xl border border-pink-500/45 bg-[#0b0611]/88 shadow-[0_0_20px_rgba(236,72,153,0.22)] overflow-hidden select-none ${
+        standaloneWindow ? 'min-h-screen flex flex-col justify-between' : ''
+      } ${standaloneWindow && isElectron ? 'drag-region' : ''}`}
     >
-      {/* Header */}
-      <div
-        className={`flex items-center justify-between border-b border-pink-500/25 px-3.5 py-2 ${
-          standaloneWindow && isElectron ? 'drag-region' : ''
-        }`}
-      >
-        <div className="flex items-center gap-2">
-          <FsLogoMark size="sm" />
-          <span className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold tracking-[0.14em] uppercase text-amber-300">
-            ROUTE
-          </span>
+      {/* Top Info Overlay Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-1.5 pb-1 z-10">
+        {/* Left: Route Finish + Next Sprint Countdown */}
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <div className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700/70 bg-[#140c1c]/90 px-2.5 py-0.5 text-[11px] font-mono-tabular">
+            <span className="font-bold uppercase text-zinc-100 truncate max-w-[180px]">
+              {route.routeName}
+            </span>
+            <span className="text-zinc-500">·</span>
+            <span className="text-amber-300 font-semibold">
+              Finish: {route.remainingKm.toFixed(2)}km
+            </span>
+          </div>
+
+          {sprint && (
+            <div
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-0.5 text-[11px] font-mono-tabular ${
+                sprint.inSegment
+                  ? 'border-pink-400 bg-pink-500/25 text-pink-100 shadow-[0_0_12px_rgba(255,31,142,0.5)] animate-pulse'
+                  : 'border-amber-400/60 bg-[#1a1109]/90 text-amber-200'
+              }`}
+            >
+              <Zap
+                className={`h-3.5 w-3.5 ${
+                  sprint.inSegment ? 'text-pink-300 fill-pink-300' : 'text-amber-400 fill-amber-400'
+                }`}
+              />
+              <span className="font-bold uppercase">
+                {sprint.inSegment ? `IN SPRINT: ${sprint.name}` : `NEXT SPRINT: ${sprint.name}`}
+              </span>
+              <span className="text-zinc-400">·</span>
+              <span className="text-white font-semibold">{sprint.lengthM}m</span>
+              <span className="text-zinc-400">·</span>
+              <span className={sprint.inSegment ? 'text-pink-200 font-bold' : 'text-amber-300 font-bold'}>
+                {sprint.inSegment
+                  ? `${formatMetersOrKm(sprint.distanceRemainingM ?? 0)} left`
+                  : `In ${formatMetersOrKm(sprint.distanceToStartM)}`}
+              </span>
+              {sprint.countdownSec !== null && (
+                <>
+                  <span className="text-zinc-400">·</span>
+                  <span className="rounded bg-black/40 px-1.5 py-0.2 font-bold text-white">
+                    {formatClockMmSs(sprint.countdownSec)}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+
+          {!sprint && climb && (
+            <div className="inline-flex items-center gap-1.5 rounded-md border border-pink-500/40 bg-[#190c18]/90 px-2.5 py-0.5 text-[11px] font-mono-tabular text-pink-200">
+              <Mountain className="h-3.5 w-3.5 text-pink-400" />
+              <span className="font-bold uppercase">NEXT KOM: {climb.name}</span>
+              <span className="text-zinc-400">·</span>
+              <span>{climb.lengthM}m</span>
+              <span className="text-zinc-400">·</span>
+              <span>In {formatMetersOrKm(climb.distanceToStartM)}</span>
+              {climb.countdownSec !== null && (
+                <span className="rounded bg-black/40 px-1.5 font-bold text-white">
+                  {formatClockMmSs(climb.countdownSec)}
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
-        <div className="flex items-center gap-1 no-drag">
-          {standaloneWindow && isElectron && (
-            <button
-              type="button"
-              onClick={async () => {
-                const next = !alwaysOnTop;
-                setAlwaysOnTop(next);
-                await window.electronOverlay?.setAlwaysOnTop(next);
-              }}
-              className="rounded-lg border border-amber-400/50 bg-amber-500/10 p-1.5 text-amber-300"
-            >
-              {alwaysOnTop ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
-            </button>
-          )}
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-pink-500/35 bg-[#1b0b1e] p-1.5 text-zinc-300 hover:border-red-500 hover:text-red-400"
-            >
-              <X className="h-3 w-3" />
-            </button>
-          )}
+        {/* Right: Live Grade % + Hover Controls */}
+        <div className="flex items-center gap-1.5 no-drag">
+          <div className="inline-flex items-center gap-1 rounded-md border border-zinc-700/70 bg-[#140c1c]/90 px-2 py-0.5 text-xs font-mono-tabular font-bold text-zinc-100">
+            <span>{route.gradePct.toFixed(1)}%</span>
+            <Mountain className="h-3 w-3 text-pink-400" />
+          </div>
+
+          <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+            {standaloneWindow && isElectron && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const next = !alwaysOnTop;
+                  setAlwaysOnTop(next);
+                  await window.electronOverlay?.setAlwaysOnTop(next);
+                }}
+                className="rounded border border-amber-400/50 bg-[#180d22] p-1 text-amber-300"
+              >
+                {alwaysOnTop ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
+              </button>
+            )}
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded border border-pink-500/40 bg-[#180d22] p-1 text-zinc-300 hover:border-red-500 hover:text-red-400"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* World & Route Title */}
-      <div className="p-3.5 space-y-3 flex-1">
-        <div>
-          <div className="text-[10px] font-bold tracking-[0.16em] uppercase text-pink-400">
-            {route.worldName}
-          </div>
-          <div className="truncate text-sm font-bold text-white mt-0.5">
-            {route.routeName}
-          </div>
-        </div>
+      {/* Full-Width Gradient Elevation + Sprint Banner Strip */}
+      <div className="relative w-full h-14 px-1 pb-0.5">
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          preserveAspectRatio="none"
+          className="w-full h-full overflow-visible"
+        >
+          {/* Gradient-colored polygon slices */}
+          {pts.slice(0, -1).map((p, idx) => {
+            const next = pts[idx + 1];
+            const x1 = toX(p.km);
+            const x2 = toX(next.km);
+            const y1 = toY(p.alt);
+            const y2 = toY(next.alt);
+            const isRidden = next.km <= route.riddenKm;
+            const fillColor = gradeToColor(next.grade);
+            return (
+              <polygon
+                key={idx}
+                points={`${x1},${H} ${x1},${y1} ${x2},${y2} ${x2},${H}`}
+                fill={fillColor}
+                fillOpacity={isRidden ? 0.85 : 0.45}
+                stroke={fillColor}
+                strokeWidth="0.6"
+              />
+            );
+          })}
 
-        {/* Key Stats */}
-        <div className="grid grid-cols-2 gap-2 font-mono-tabular text-xs">
-          <div className="rounded-lg border border-zinc-800/80 bg-[#190d22] px-2.5 py-1.5">
-            <div className="text-[9px] uppercase tracking-wider text-zinc-500">DISTANCE</div>
-            <div className="text-sm font-bold text-zinc-100">
-              {route.riddenKm.toFixed(2)} <span className="text-[10px] text-zinc-500">/ {route.totalKm.toFixed(1)} km</span>
-            </div>
-          </div>
+          {/* Top elevation contour line */}
+          <polyline
+            fill="none"
+            stroke="#f4f4f5"
+            strokeOpacity="0.55"
+            strokeWidth="1.2"
+            points={pts.map((p) => `${toX(p.km).toFixed(1)},${toY(p.alt).toFixed(1)}`).join(' ')}
+          />
 
-          <div className="rounded-lg border border-zinc-800/80 bg-[#190d22] px-2.5 py-1.5">
-            <div className="text-[9px] uppercase tracking-wider text-zinc-500">CLIMBING</div>
-            <div className="text-sm font-bold text-amber-300 flex items-center gap-1">
-              <Mountain className="h-3.5 w-3.5" />
-              {route.climbingM} <span className="text-[10px] text-zinc-500">m</span>
-            </div>
-          </div>
+          {/* Segment Start/Finish Banners (Sprints & KOMs) */}
+          {route.segments.map((seg) => {
+            const xStart = toX(seg.fromKm);
+            const xEnd = toX(seg.toKm);
+            const color = seg.type === 'sprint' ? '#ff1f8e' : '#f5b700';
+            return (
+              <g key={`${seg.slug}-${seg.fromKm}`}>
+                <rect
+                  x={xStart}
+                  y={0}
+                  width={Math.max(3, xEnd - xStart)}
+                  height={H}
+                  fill={color}
+                  fillOpacity="0.16"
+                />
+                <line
+                  x1={xStart}
+                  y1={2}
+                  x2={xStart}
+                  y2={H}
+                  stroke={color}
+                  strokeWidth="2"
+                />
+                <line
+                  x1={xEnd}
+                  y1={2}
+                  x2={xEnd}
+                  y2={H}
+                  stroke={color}
+                  strokeWidth="1.5"
+                  strokeDasharray="2 2"
+                />
+                <text
+                  x={xStart + 4}
+                  y={11}
+                  fill={color}
+                  fontSize="9"
+                  fontWeight="700"
+                  fontFamily="JetBrains Mono, monospace"
+                >
+                  {seg.type === 'sprint' ? `⚡ ${seg.name} (${seg.lengthM}m)` : `⛰ ${seg.name}`}
+                </text>
+              </g>
+            );
+          })}
 
-          <div className="rounded-lg border border-zinc-800/80 bg-[#190d22] px-2.5 py-1.5">
-            <div className="text-[9px] uppercase tracking-wider text-zinc-500">ELAPSED</div>
-            <div className="text-sm font-bold text-zinc-100">
-              {formatClockMmSs(config.elapsedSec)}
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-zinc-800/80 bg-[#190d22] px-2.5 py-1.5">
-            <div className="text-[9px] uppercase tracking-wider text-zinc-500">ETA FINISH</div>
-            <div className="text-sm font-bold text-pink-300">
-              {route.expectedFinishSec !== null
-                ? formatClockMmSs(route.expectedFinishSec)
-                : '—'}
-            </div>
-          </div>
-        </div>
-
-        {/* Progress Bar */}
-        <div>
-          <div className="flex justify-between text-[10px] font-mono-tabular uppercase text-zinc-400 mb-1">
-            <span>PROGRESS {route.progressPct}%</span>
-            <span>{route.remainingKm.toFixed(2)} KM LEFT</span>
-          </div>
-          <div className="h-2 w-full rounded-full bg-zinc-800 overflow-hidden">
-            <div
-              className="h-full rounded-full transition-all duration-300"
-              style={{
-                width: `${route.progressPct}%`,
-                background: 'linear-gradient(90deg, #ff1f8e 0%, #f5b700 100%)',
-              }}
-            />
-          </div>
-        </div>
-
-        {/* Elevation Profile Strip */}
-        <div className="rounded-lg border border-pink-500/25 bg-[#0e0714] p-2">
-          <div className="text-[9px] font-bold tracking-[0.14em] uppercase text-zinc-500 mb-1">
-            ELEVATION PROFILE
-          </div>
-          <svg viewBox="0 0 240 48" className="w-full h-11 overflow-visible">
-            <defs>
-              <linearGradient id="elevFill" x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="#ff1f8e" stopOpacity="0.45" />
-                <stop offset="100%" stopColor="#f5b700" stopOpacity="0.45" />
-              </linearGradient>
-              <linearGradient id="elevLine" x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="#ff1f8e" />
-                <stop offset="100%" stopColor="#f5b700" />
-              </linearGradient>
-            </defs>
-            <polygon points={areaPoints} fill="url(#elevFill)" />
-            <polyline
-              fill="none"
-              stroke="url(#elevLine)"
-              strokeWidth="2"
-              points={svgPoints}
-            />
-            <line
-              x1={riderX}
-              y1="2"
-              x2={riderX}
-              y2="46"
-              stroke="#ffffff"
-              strokeWidth="1.5"
-              strokeDasharray="2 2"
-            />
-          </svg>
-        </div>
+          {/* Live Rider Position Cursor */}
+          <line
+            x1={riderX}
+            y1={0}
+            x2={riderX}
+            y2={H}
+            stroke="#ffffff"
+            strokeWidth="2.4"
+          />
+          <circle
+            cx={riderX}
+            cy={toY(
+              pts.reduce((best, p) =>
+                Math.abs(p.km - route.riddenKm) < Math.abs(best.km - route.riddenKm) ? p : best
+              ).alt
+            )}
+            r="4"
+            fill="#ff1f8e"
+            stroke="#ffffff"
+            strokeWidth="1.5"
+          />
+        </svg>
       </div>
     </div>
   );

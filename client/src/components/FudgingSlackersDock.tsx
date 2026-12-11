@@ -83,7 +83,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
   }> = [
     { id: 'livedata', label: 'Live Data Strip', icon: Activity, color: 'text-pink-400' },
     { id: 'vs', label: 'VS Head-to-Head Pill', icon: ArrowLeftRight, color: 'text-amber-400' },
-    { id: 'route', label: 'Route & Finish Info', icon: MapIcon, color: 'text-pink-300' },
+    { id: 'route', label: 'Elevation & Sprints Strip', icon: MapIcon, color: 'text-pink-300' },
     { id: 'nearby', label: 'Nearby Riders', icon: Users, color: 'text-emerald-400' },
   ];
 

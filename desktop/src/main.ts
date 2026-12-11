@@ -18,7 +18,7 @@ type PanelId = 'livedata' | 'vs' | 'route' | 'nearby';
 const PANEL_DEFAULTS: Record<PanelId, { title: string; width: number; height: number; minW: number; minH: number }> = {
   livedata: { title: 'FS Slacker HUD - Live Data', width: 740, height: 145, minW: 260, minH: 85 },
   vs: { title: 'FS Slacker HUD - VS Matchup', width: 560, height: 112, minW: 360, minH: 90 },
-  route: { title: 'FS Slacker HUD - Route Info', width: 310, height: 380, minW: 250, minH: 280 },
+  route: { title: 'FS Slacker HUD - Elevation & Sprints', width: 1120, height: 118, minW: 460, minH: 86 },
   nearby: { title: 'FS Slacker HUD - Nearby Riders', width: 310, height: 390, minW: 250, minH: 220 },
 };
 

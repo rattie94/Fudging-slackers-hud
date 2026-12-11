@@ -378,9 +378,12 @@ export class ZwiftApiProvider {
         ? new Date(new Date(targetStartIso).getTime() + delaySec * 1000).toISOString()
         : null);
 
-    this.engine.setRouteMeta({
-      routeName: found.name,
-    });
+    const routeId = chaserSg?.routeId || targetSg?.routeId;
+    if (routeId) {
+      this.engine.applyZwiftRoute({ id: routeId });
+    } else {
+      this.engine.setRouteMeta({ routeName: found.name });
+    }
     this.engine.updateMatchup({ deficitSec: delaySec });
     this.engine.updateConfig({
       chaserPen: `PEN ${clean(chaserPenLabel)}`,
@@ -620,6 +623,9 @@ export class ZwiftApiProvider {
               ...(player.climbing !== undefined ? { climbingM: player.climbing } : {}),
               ...(WORLD_NAMES[me.worldId] ? { worldName: WORLD_NAMES[me.worldId] } : {}),
             });
+          }
+          if (player.altitudeM !== undefined) {
+            this.engine.recordLiveElevation(riddenKm, player.altitudeM);
           }
 
           this.ingestTelemetryFrame({
