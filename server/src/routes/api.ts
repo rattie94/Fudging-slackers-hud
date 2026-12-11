@@ -235,6 +235,22 @@ export function createApiRouter(
     res.json({ success: true, telemetry: engine.getTelemetry() });
   });
 
+  // Switch rider being watched for all HUD stats ('auto' follows Zwift Fan View, 'self', or numeric Zwift ID)
+  router.get('/zwift/watch', (_req, res) => {
+    res.json(zwift.getWatchState());
+  });
+
+  router.post('/zwift/watch', async (req, res) => {
+    const { target } = (req.body ?? {}) as { target?: 'auto' | 'self' | number | string };
+    let parsed: 'auto' | 'self' | number = 'auto';
+    if (target === 'self') parsed = 'self';
+    else if (target !== 'auto' && target !== undefined && !Number.isNaN(Number(target))) {
+      parsed = Number(target);
+    }
+    const state = await zwift.setWatchTarget(parsed);
+    res.json({ success: true, ...state, telemetry: engine.getTelemetry() });
+  });
+
   // Local Zwift Log.txt Watcher (Documents/Zwift/Logs/Log.txt)
   router.get('/zwift/log', (_req, res) => {
     res.json(zwiftLog.getSnapshot());

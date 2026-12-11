@@ -178,6 +178,18 @@ export function useChaseSocket() {
     }
   }, []);
 
+  const setWatchTarget = useCallback(async (target: 'auto' | 'self' | number) => {
+    const res = await fetch(`${API_BASE}/api/zwift/watch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target }),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { telemetry?: ChaseTelemetry };
+      if (json.telemetry) setTelemetry(json.telemetry);
+    }
+  }, []);
+
   return {
     telemetry,
     wsConnected,
@@ -189,6 +201,7 @@ export function useChaseSocket() {
     addRosterRider,
     updateRosterPen,
     removeRosterRider,
+    setWatchTarget,
     refresh: fetchSnapshot,
   };
 }

@@ -50,6 +50,13 @@ export class ZwiftApiProvider {
   private chaserSubgroupId: number | null = null;
   private targetSubgroupId: number | null = null;
   private lastRiderSample: { distance: number; ts: number } | null = null;
+  private watchMode: 'auto' | 'self' | number = 'auto';
+  private activeWatchedId: number | null = null;
+  private activeWatchedName: string | null = null;
+  private profileCache = new Map<
+    number,
+    { id: number; firstName: string; lastName: string; fullName: string; weightKg: number | null; ftp: number | null }
+  >();
 
   constructor(private engine: ChaseEngine, private onBroadcast: () => void) {}
 
@@ -414,11 +421,62 @@ export class ZwiftApiProvider {
     return found;
   }
 
+  public getWatchState() {
+    return {
+      watchMode: this.watchMode,
+      activeRiderId: this.activeWatchedId ?? this.profile?.id ?? null,
+      activeRiderName:
+        this.activeWatchedName ??
+        (this.profile ? `${this.profile.firstName} ${this.profile.lastName}`.trim() : null),
+    };
+  }
+
+  public async setWatchTarget(target: 'auto' | 'self' | number) {
+    this.watchMode = target;
+    await this.pollOnce();
+    return this.getWatchState();
+  }
+
+  private async getCachedProfile(riderId: number) {
+    const existing = this.profileCache.get(riderId);
+    if (existing) return existing;
+    try {
+      const p = await this.lookupProfile(riderId);
+      const fullName = `${p.firstName ?? ''} ${p.lastName ?? ''}`.trim() || `Rider #${riderId}`;
+      const record = {
+        id: p.id,
+        firstName: p.firstName ?? '',
+        lastName: p.lastName ?? '',
+        fullName,
+        weightKg: p.weightInGrams ? Number((p.weightInGrams / 1000).toFixed(1)) : null,
+        ftp: null as number | null,
+      };
+      this.profileCache.set(riderId, record);
+      return record;
+    } catch {
+      return {
+        id: riderId,
+        firstName: `Rider`,
+        lastName: `#${riderId}`,
+        fullName: `Rider #${riderId}`,
+        weightKg: null,
+        ftp: null,
+      };
+    }
+  }
+
   /**
    * Allows pushing live telemetry directly from a local Zwift UDP/protobuf packet
    * sniffer or Companion relay into the Sauce-compatible engine.
    */
   public ingestTelemetryFrame(frame: {
+    athlete?: {
+      id?: number;
+      firstName?: string;
+      lastName?: string;
+      fullName?: string;
+      weightKg?: number | null;
+    };
     chaser?: Partial<SauceAthlete['state']> & { pen?: string };
     groups?: SauceGroup[];
     gapSec?: number;
@@ -428,6 +486,11 @@ export class ZwiftApiProvider {
     const current = this.engine.getTelemetry();
     const nextWatching: SauceAthlete = {
       ...current.watching,
+      ...(frame.athlete?.id !== undefined ? { id: frame.athlete.id } : {}),
+      ...(frame.athlete?.firstName !== undefined ? { firstName: frame.athlete.firstName } : {}),
+      ...(frame.athlete?.lastName !== undefined ? { lastName: frame.athlete.lastName } : {}),
+      ...(frame.athlete?.fullName !== undefined ? { fullName: frame.athlete.fullName } : {}),
+      ...(frame.athlete?.weightKg !== undefined ? { weightKg: frame.athlete.weightKg } : {}),
       pen: frame.chaser?.pen ?? current.watching.pen,
       state: {
         ...current.watching.state,
@@ -445,6 +508,9 @@ export class ZwiftApiProvider {
     if (frame.chaser?.power !== undefined) patch.powerW = frame.chaser.power;
     if (frame.chaser?.elapsedSec !== undefined && !current.config.autoStartEnabled) {
       patch.elapsedSec = frame.chaser.elapsedSec;
+    }
+    if (frame.athlete?.weightKg !== undefined && frame.athlete.weightKg !== null) {
+      patch.riderWeightKg = frame.athlete.weightKg;
     }
     if (frame.gapSec !== undefined) patch.gapSec = frame.gapSec;
     if (frame.closingSecPerKm !== undefined) patch.closingSecPerKm = frame.closingSecPerKm;
@@ -596,61 +662,127 @@ export class ZwiftApiProvider {
       const now = Date.now();
       let gotLiveRelay = false;
 
-      if (me.riding && me.worldId) {
-        const player = await this.fetchRelayPlayerState(me.worldId, me.id).catch(() => null);
-        if (
-          player &&
-          (player.id !== undefined ||
-            player.distance !== undefined ||
-            player.timeSec !== undefined ||
-            player.power !== undefined ||
-            player.speedKmh !== undefined)
-        ) {
-          gotLiveRelay = true;
-          const totalKm = this.engine.getConfig().courseTotalKm;
-          const riddenKm =
-            player.distance !== undefined ? Number((player.distance / 1000).toFixed(2)) : 0;
-          const remainingKm =
-            totalKm > 0 ? Number(Math.max(0, totalKm - riddenKm).toFixed(2)) : 0;
+      const worldId = me.worldId || 1;
+      const selfPlayer =
+        me.riding && me.worldId
+          ? await this.fetchRelayPlayerState(me.worldId, me.id).catch(() => null)
+          : null;
 
-          const powerW = player.power ?? 0;
-          const speedKmh = player.speedKmh ?? 0;
-          const heartrate = player.heartrate ?? 0;
-          const cadence = player.cadenceRpm ?? 0;
+      let targetRiderId = me.id;
+      if (typeof this.watchMode === 'number') {
+        targetRiderId = this.watchMode;
+      } else if (
+        this.watchMode === 'auto' &&
+        selfPlayer?.watchingRiderId &&
+        selfPlayer.watchingRiderId > 0 &&
+        selfPlayer.watchingRiderId !== me.id
+      ) {
+        targetRiderId = selfPlayer.watchingRiderId;
+      }
 
-          if (player.climbing !== undefined || WORLD_NAMES[me.worldId]) {
-            this.engine.setRouteMeta({
-              ...(player.climbing !== undefined ? { climbingM: player.climbing } : {}),
-              ...(WORLD_NAMES[me.worldId] ? { worldName: WORLD_NAMES[me.worldId] } : {}),
-            });
-          }
-          if (player.altitudeM !== undefined) {
-            this.engine.recordLiveElevation(riddenKm, player.altitudeM);
-          }
+      const isWatchingOther = targetRiderId !== me.id;
+      let activePlayer = selfPlayer;
+      let activeWorldId = worldId;
+      let athleteMeta = {
+        id: me.id,
+        firstName: this.profile.firstName,
+        lastName: this.profile.lastName,
+        fullName: `${this.profile.firstName} ${this.profile.lastName}`.trim(),
+        weightKg: this.profile.weightInGrams
+          ? Number((this.profile.weightInGrams / 1000).toFixed(1))
+          : null,
+      };
 
-          this.ingestTelemetryFrame({
-            chaser: {
-              speed: speedKmh,
-              power: powerW,
-              heartrate,
-              cadence,
-              distanceKm: riddenKm,
-              elapsedSec: player.timeSec ?? 0,
-              eventSubgroupId: player.groupId ?? me.eventSubgroupId,
-            },
-            courseRemainingKm: remainingKm,
-          });
-
-          this.engine.setStatus({
-            lastUpdateTs: now,
-            message: `Zwift Live · ${WORLD_NAMES[me.worldId] || `World ${me.worldId}`} (${powerW}W · ${speedKmh} km/h)`,
-          });
-
-          if (this.pollCount % 3 === 0) {
-            void this.pollWorldFriendsAndRoster(me.worldId, me.id, riddenKm);
-          }
-          this.pollCount++;
+      if (isWatchingOther) {
+        const watchedProf = await this.getCachedProfile(targetRiderId);
+        // Check watched rider's profile world if main rider isn't riding
+        const profDetails = !me.riding
+          ? await this.lookupProfile(targetRiderId).catch(() => null)
+          : null;
+        if (profDetails?.worldId) {
+          activeWorldId = profDetails.worldId;
         }
+        const watchedPlayer = await this.fetchRelayPlayerState(activeWorldId, targetRiderId).catch(
+          () => null
+        );
+        if (
+          watchedPlayer &&
+          (watchedPlayer.id !== undefined ||
+            watchedPlayer.distance !== undefined ||
+            watchedPlayer.timeSec !== undefined ||
+            watchedPlayer.power !== undefined ||
+            watchedPlayer.speedKmh !== undefined)
+        ) {
+          activePlayer = watchedPlayer;
+          athleteMeta = {
+            id: watchedProf.id,
+            firstName: watchedProf.firstName,
+            lastName: watchedProf.lastName,
+            fullName: watchedProf.fullName,
+            weightKg: watchedProf.weightKg,
+          };
+        }
+      }
+
+      this.activeWatchedId = athleteMeta.id;
+      this.activeWatchedName = athleteMeta.fullName;
+
+      if (
+        activePlayer &&
+        (activePlayer.id !== undefined ||
+          activePlayer.distance !== undefined ||
+          activePlayer.timeSec !== undefined ||
+          activePlayer.power !== undefined ||
+          activePlayer.speedKmh !== undefined)
+      ) {
+        gotLiveRelay = true;
+        const totalKm = this.engine.getConfig().courseTotalKm;
+        const riddenKm =
+          activePlayer.distance !== undefined ? Number((activePlayer.distance / 1000).toFixed(2)) : 0;
+        const remainingKm =
+          totalKm > 0 ? Number(Math.max(0, totalKm - riddenKm).toFixed(2)) : 0;
+
+        const powerW = activePlayer.power ?? 0;
+        const speedKmh = activePlayer.speedKmh ?? 0;
+        const heartrate = activePlayer.heartrate ?? 0;
+        const cadence = activePlayer.cadenceRpm ?? 0;
+
+        if (activePlayer.climbing !== undefined || WORLD_NAMES[activeWorldId]) {
+          this.engine.setRouteMeta({
+            ...(activePlayer.climbing !== undefined ? { climbingM: activePlayer.climbing } : {}),
+            ...(WORLD_NAMES[activeWorldId] ? { worldName: WORLD_NAMES[activeWorldId] } : {}),
+          });
+        }
+        if (activePlayer.altitudeM !== undefined) {
+          this.engine.recordLiveElevation(riddenKm, activePlayer.altitudeM);
+        }
+
+        this.ingestTelemetryFrame({
+          athlete: athleteMeta,
+          chaser: {
+            speed: speedKmh,
+            power: powerW,
+            heartrate,
+            cadence,
+            distanceKm: riddenKm,
+            elapsedSec: activePlayer.timeSec ?? 0,
+            eventSubgroupId: activePlayer.groupId ?? me.eventSubgroupId,
+          },
+          courseRemainingKm: remainingKm,
+        });
+
+        const worldLabel = WORLD_NAMES[activeWorldId] || `World ${activeWorldId}`;
+        this.engine.setStatus({
+          lastUpdateTs: now,
+          message: isWatchingOther
+            ? `Watching ${athleteMeta.fullName} · ${powerW}W · ${speedKmh} km/h`
+            : `Zwift Live · ${worldLabel} (${powerW}W · ${speedKmh} km/h)`,
+        });
+
+        if (this.pollCount % 3 === 0) {
+          void this.pollWorldFriendsAndRoster(activeWorldId, athleteMeta.id, riddenKm);
+        }
+        this.pollCount++;
       }
 
       if (!gotLiveRelay && me.totalDistance !== undefined && this.lastRiderSample) {

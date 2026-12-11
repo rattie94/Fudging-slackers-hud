@@ -10,7 +10,9 @@ export interface DecodedPlayerState {
   power?: number;
   climbing?: number;
   timeSec?: number;
+  justWatching?: number;
   altitudeM?: number;
+  watchingRiderId?: number;
   groupId?: number;
 }
 
@@ -80,6 +82,12 @@ export function decodePlayerState(buf: Uint8Array): DecodedPlayerState {
           break;
         case 16:
           out.timeSec = num;
+          break;
+        case 23:
+          out.justWatching = num;
+          break;
+        case 28:
+          out.watchingRiderId = num;
           break;
         case 29:
           out.groupId = num;

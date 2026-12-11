@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Eye,
   MousePointerClick,
   Pause,
   Pin,
@@ -107,6 +108,7 @@ export function App() {
     addRosterRider,
     updateRosterPen,
     removeRosterRider,
+    setWatchTarget,
     refresh,
   } = useChaseSocket();
   const ble = useBleTrainer(apiBase);
@@ -291,6 +293,7 @@ export function App() {
       <NearbyRidersWindow
         telemetry={telemetry}
         standaloneWindow
+        onWatchRider={(target) => void setWatchTarget(target)}
         onClose={() => window.electronOverlay?.closeApp()}
       />
     );
@@ -394,6 +397,7 @@ export function App() {
             {!isElectron && openPanels.nearby && (
               <NearbyRidersWindow
                 telemetry={telemetry}
+                onWatchRider={(target) => void setWatchTarget(target)}
                 onClose={() => setOpenPanels((p) => ({ ...p, nearby: false }))}
               />
             )}
@@ -1009,7 +1013,21 @@ export function App() {
                     {rider.name}
                   </button>
 
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => void setWatchTarget(rider.id)}
+                      title={`Watch ${rider.name} for all HUD stats`}
+                      className={`rounded border px-2 py-0.5 text-[10px] font-bold uppercase transition inline-flex items-center gap-1 ${
+                        telemetry.watching.id === rider.id
+                          ? 'border-pink-400 bg-pink-500/20 text-pink-200'
+                          : 'border-zinc-700/80 bg-[#171321] text-zinc-400 hover:border-pink-400 hover:text-pink-300'
+                      }`}
+                    >
+                      <Eye className="h-3 w-3" />
+                      {telemetry.watching.id === rider.id ? 'Watching' : 'Watch'}
+                    </button>
+
                     <select
                       value={rider.pen}
                       onChange={(e) => void updateRosterPen(rider.id, e.target.value)}

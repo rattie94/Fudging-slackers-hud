@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { Pin, PinOff, Users, X } from 'lucide-react';
+import { Eye, Pin, PinOff, Users, X } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { FsLogoMark } from './FudgingSlackersDock';
 
 interface NearbyRidersWindowProps {
   telemetry: ChaseTelemetry;
   standaloneWindow?: boolean;
+  onWatchRider?: (target: 'auto' | 'self' | number) => void;
   onClose?: () => void;
 }
 
@@ -20,6 +21,7 @@ function getWkgColor(wkg: number | null): string {
 export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
   telemetry,
   standaloneWindow = false,
+  onWatchRider,
   onClose,
 }) => {
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
@@ -39,15 +41,35 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
           standaloneWindow && isElectron ? 'drag-region' : ''
         }`}
       >
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 min-w-0">
           <FsLogoMark size="sm" />
           <span className="inline-flex items-center gap-1 rounded border border-pink-500/40 bg-pink-500/10 px-2 py-0.5 text-[10px] font-bold tracking-[0.12em] uppercase text-pink-300">
             <Users className="h-3 w-3" />
-            {riders.length} NEARBY
+            {riders.length}
           </span>
         </div>
 
         <div className="flex items-center gap-1 no-drag">
+          {onWatchRider && (
+            <>
+              <button
+                type="button"
+                onClick={() => onWatchRider('auto')}
+                title="Auto-follow who you watch in Zwift"
+                className="rounded border border-zinc-700 bg-[#1b0b1e] px-1.5 py-0.5 text-[10px] font-bold text-amber-300 hover:border-amber-400"
+              >
+                Auto
+              </button>
+              <button
+                type="button"
+                onClick={() => onWatchRider('self')}
+                title="Watch yourself"
+                className="rounded border border-zinc-700 bg-[#1b0b1e] px-1.5 py-0.5 text-[10px] font-bold text-pink-300 hover:border-pink-400"
+              >
+                Me
+              </button>
+            </>
+          )}
           {standaloneWindow && isElectron && (
             <button
               type="button"
@@ -73,18 +95,30 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
         </div>
       </div>
 
+      {/* Currently Watching Bar */}
+      <div className="flex items-center justify-between bg-[#180c22] border-b border-pink-500/20 px-3 py-1 text-[10px] font-mono-tabular">
+        <span className="inline-flex items-center gap-1 text-pink-300 truncate">
+          <Eye className="h-3 w-3 shrink-0" />
+          Watching: <strong className="text-white">{telemetry.watching.fullName}</strong>
+        </span>
+        <span className="text-zinc-500 shrink-0">Click rider to watch</span>
+      </div>
+
       {/* Rider List */}
       <div className="divide-y divide-zinc-800/60 overflow-y-auto flex-1 max-h-[360px]">
         {riders.map((r, idx) => {
           const gapText =
             r.gapSec === 0 ? '0.0s' : r.gapSec > 0 ? `+${r.gapSec}s` : `${r.gapSec}s`;
+          const isActive = r.isWatching || r.athleteId === telemetry.watching.id;
           return (
-            <div
+            <button
               key={r.athleteId}
-              className={`flex items-center justify-between px-3 py-1.5 text-xs font-mono-tabular ${
-                r.isWatching
+              type="button"
+              onClick={() => onWatchRider?.(r.athleteId)}
+              className={`w-full text-left flex items-center justify-between px-3 py-1.5 text-xs font-mono-tabular transition ${
+                isActive
                   ? 'bg-gradient-to-r from-pink-500/20 to-amber-500/15 border-l-2 border-l-pink-400'
-                  : 'hover:bg-white/[0.03]'
+                  : 'hover:bg-white/[0.04]'
               }`}
             >
               <div className="flex items-center gap-2 min-w-0 pr-2">
@@ -92,14 +126,12 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
                 <div className="min-w-0">
                   <div
                     className={`truncate font-sans text-xs font-semibold ${
-                      r.isWatching ? 'text-white' : 'text-zinc-200'
+                      isActive ? 'text-white' : 'text-zinc-200'
                     }`}
                   >
                     {r.fullName}
                   </div>
-                  <div className="text-[10px] text-zinc-500">
-                    {gapText}
-                  </div>
+                  <div className="text-[10px] text-zinc-500">{gapText}</div>
                 </div>
               </div>
 
@@ -111,7 +143,7 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
                   {r.wkg !== null ? r.wkg.toFixed(1) : '—'}
                 </span>
               </div>
-            </div>
+            </button>
           );
         })}
       </div>
