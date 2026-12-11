@@ -35,6 +35,7 @@ interface ElectronOverlayBridge {
   setClickThrough: (locked: boolean) => Promise<boolean>;
   togglePanel: (panel: string, openSettings?: boolean) => Promise<boolean>;
   setHidePanels: (hidden: boolean) => Promise<void>;
+  resizeSelf: (width: number | null, height: number) => Promise<void>;
   minimizeApp: () => void;
   onClickThroughChanged: (cb: (locked: boolean) => void) => () => void;
   onPanelClosed: (cb: (panel: string) => void) => () => void;
@@ -280,6 +281,7 @@ export function App() {
       <RouteInfoWindow
         telemetry={telemetry}
         standaloneWindow
+        initialSettingsOpen={openLiveSettingsParam}
         onClose={() => window.electronOverlay?.closeApp()}
       />
     );

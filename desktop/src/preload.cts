@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('electronOverlay', {
   togglePanel: (panel: string, openSettings?: boolean) =>
     ipcRenderer.invoke('overlay:togglePanel', panel, openSettings),
   setHidePanels: (hidden: boolean) => ipcRenderer.invoke('overlay:setHidePanels', hidden),
+  resizeSelf: (width: number | null, height: number) =>
+    ipcRenderer.invoke('overlay:resizeSelf', width, height),
   minimizeApp: () => ipcRenderer.send('overlay:minimize'),
   onClickThroughChanged: (cb: (locked: boolean) => void) => {
     const handler = (_evt: unknown, locked: boolean) => cb(locked);

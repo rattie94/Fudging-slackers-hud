@@ -231,6 +231,11 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
   }>;
 
   const isElectron = Boolean(window.electronOverlay?.isElectron);
+
+  useEffect(() => {
+    if (!standaloneWindow || !isElectron) return;
+    void window.electronOverlay?.resizeSelf(null, settingsOpen ? 520 : 145);
+  }, [settingsOpen, standaloneWindow, isElectron]);
   const isCompactMode = settings.compactStrip || settings.theme === 'FS Compact';
 
   return (

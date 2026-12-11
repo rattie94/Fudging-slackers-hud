@@ -185,9 +185,9 @@ async function createOverlayWindow(port: number) {
 async function openOrTogglePanelWindow(panelId: PanelId, openSettings = false): Promise<boolean> {
   const existing = panelWindows.get(panelId);
   if (existing && !existing.isDestroyed()) {
-    if (openSettings && panelId === 'livedata') {
-      await existing.loadURL(`${getBaseUrl()}/?panel=livedata&settings=1`);
-      existing.setSize(760, 520, true);
+    if (openSettings && (panelId === 'livedata' || panelId === 'route')) {
+      await existing.loadURL(`${getBaseUrl()}/?panel=${panelId}&settings=1`);
+      existing.setSize(panelId === 'route' ? 860 : 760, 560, true);
       existing.show();
       existing.focus();
       return true;
@@ -201,8 +201,8 @@ async function openOrTogglePanelWindow(panelId: PanelId, openSettings = false): 
 
   const win = new BrowserWindow({
     title: def.title,
-    width: openSettings ? 760 : (saved?.width ?? def.width),
-    height: openSettings ? 520 : (saved?.height ?? def.height),
+    width: openSettings ? (panelId === 'route' ? 860 : 760) : (saved?.width ?? def.width),
+    height: openSettings ? 560 : (saved?.height ?? def.height),
     ...(saved?.x !== undefined && saved?.y !== undefined ? { x: saved.x, y: saved.y } : {}),
     minWidth: def.minW,
     minHeight: def.minH,
@@ -297,6 +297,15 @@ ipcMain.handle('overlay:togglePanel', async (_evt, panel: string, openSettings?:
 ipcMain.handle('overlay:setClickThrough', (_evt, locked: boolean) => {
   setClickThrough(locked);
   return locked;
+});
+
+ipcMain.handle('overlay:resizeSelf', (evt, width: number | null, height: number) => {
+  const win = BrowserWindow.fromWebContents(evt.sender);
+  if (!win || win.isDestroyed()) return;
+  const current = win.getBounds();
+  const nextW = width ?? current.width;
+  const nextH = Math.max(85, Math.min(900, Math.round(height)));
+  win.setSize(nextW, nextH, true);
 });
 
 ipcMain.on('overlay:minimize', (evt) => {

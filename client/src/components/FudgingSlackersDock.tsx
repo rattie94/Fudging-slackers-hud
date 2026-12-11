@@ -163,6 +163,18 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
                 <Settings className="h-3.5 w-3.5 text-amber-400" />
                 Live Data Settings
               </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onTogglePanel('route', true);
+                  setPanelsOpen(false);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-zinc-300 hover:bg-pink-500/15 hover:text-pink-300 transition"
+              >
+                <Settings className="h-3.5 w-3.5 text-pink-400" />
+                Elevation &amp; Sprints Settings
+              </button>
             </div>
           )}
         </div>
