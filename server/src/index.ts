@@ -1,0 +1,110 @@
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import cors from 'cors';
+import { ChaseEngine } from './chase/engine.js';
+import { ZwiftApiProvider } from './providers/zwift.js';
+import { ZwiftLogWatcher } from './providers/zwiftLog.js';
+import { LocalStore } from './storage/store.js';
+import { SauceWsHub } from './ws/hub.js';
+import { createApiRouter } from './routes/api.js';
+
+export interface StartedServer {
+  port: number;
+  close: () => Promise<void>;
+}
+
+export function startApiServer(options?: {
+  port?: number;
+  staticClientDir?: string;
+}): Promise<StartedServer> {
+  const PORT = options?.port ?? Number(process.env.PORT ?? 1080);
+
+  const app = express();
+  app.use(cors());
+  app.use(express.json());
+
+  const httpServer = http.createServer(app);
+  const store = new LocalStore();
+  const engine = new ChaseEngine(undefined, store);
+  const wsHub = new SauceWsHub(httpServer, engine);
+
+  const broadcast = () => wsHub.broadcast();
+  const zwiftProvider = new ZwiftApiProvider(engine, broadcast);
+  const savedLogPath = store.getState().preferences?.customLogPath;
+  const zwiftLogWatcher = new ZwiftLogWatcher(engine, broadcast, savedLogPath);
+  zwiftLogWatcher.start();
+
+  app.use(
+    '/api',
+    createApiRouter(engine, zwiftProvider, zwiftLogWatcher, store, broadcast, () =>
+      wsHub.getClientCount()
+    )
+  );
+
+  app.get('/health', (_req, res) => {
+    res.json({ ok: true, port: PORT, ts: Date.now() });
+  });
+
+  if (options?.staticClientDir) {
+    app.use(express.static(options.staticClientDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(options.staticClientDir!, 'index.html'));
+    });
+  }
+
+  const tickInterval = setInterval(() => {
+    engine.tick(1);
+    wsHub.broadcast();
+  }, 1000);
+
+  return new Promise((resolve, reject) => {
+    httpServer.once('error', (err) => {
+      clearInterval(tickInterval);
+      zwiftLogWatcher.stop();
+      zwiftProvider.disconnect();
+      wsHub.close();
+      reject(err);
+    });
+    httpServer.listen(PORT, () => {
+      const addr = httpServer.address();
+      const boundPort = typeof addr === 'object' && addr ? addr.port : PORT;
+      console.log(`Zwift Chase Local API listening on http://localhost:${boundPort}`);
+      console.log(`Live WebSocket stream at ws://localhost:${boundPort}/api/ws/events`);
+
+      // Auto-connect saved Zwift login if enabled
+      const savedCreds = store.getSavedZwiftCredentials();
+      if (savedCreds && savedCreds.autoConnect) {
+        void zwiftProvider.connect(savedCreds).catch((err) => {
+          console.warn(
+            'Auto-login to Zwift failed:',
+            err instanceof Error ? err.message : String(err)
+          );
+        });
+      }
+
+      resolve({
+        port: boundPort,
+        close: () =>
+          new Promise<void>((res) => {
+            clearInterval(tickInterval);
+            zwiftLogWatcher.stop();
+            zwiftProvider.disconnect();
+            wsHub.close();
+            httpServer.close(() => res());
+            setTimeout(() => res(), 800);
+          }),
+      });
+    });
+  });
+}
+
+// Run standalone when invoked directly via `node dist/index.js` or `tsx src/index.ts`
+const isDirectEntry =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isDirectEntry) {
+  void startApiServer();
+}
