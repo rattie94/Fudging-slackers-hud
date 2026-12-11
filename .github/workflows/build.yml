@@ -21,6 +21,8 @@ jobs:
 
       - name: Build & Package Windows Installer
         env:
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: npm run package
@@ -52,7 +54,13 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: npm run package:mac
+        run: |
+          npm run build
+          if [ -n "$MAC_CSC_LINK" ] && [ -n "$APPLE_ID" ]; then
+            npx --prefix desktop electron-builder --mac dmg zip -c.mac.notarize=true
+          else
+            npm --prefix desktop run dist:mac
+          fi
 
       - name: Upload macOS DMG & ZIP Artifacts
         uses: actions/upload-artifact@v4
