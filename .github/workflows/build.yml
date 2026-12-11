@@ -21,11 +21,16 @@ jobs:
 
       - name: Build & Package Windows Installer
         env:
-          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-        run: npm run package
+          SECRET_WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          SECRET_WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          if ($env:SECRET_WIN_CSC_LINK) {
+            $env:CSC_LINK = $env:SECRET_WIN_CSC_LINK
+            $env:CSC_KEY_PASSWORD = $env:SECRET_WIN_CSC_KEY_PASSWORD
+          } else {
+            $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
+          }
+          npm run package
 
       - name: Upload Windows Installer Artifact
         uses: actions/upload-artifact@v4
@@ -49,16 +54,23 @@ jobs:
 
       - name: Build & Package macOS DMG + ZIP
         env:
-          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          SECRET_MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          SECRET_MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           npm run build
-          if [ -n "$MAC_CSC_LINK" ] && [ -n "$APPLE_ID" ]; then
-            npx --prefix desktop electron-builder --mac dmg zip -c.mac.notarize=true
+          if [ -n "$SECRET_MAC_CSC_LINK" ]; then
+            export CSC_LINK="$SECRET_MAC_CSC_LINK"
+            export CSC_KEY_PASSWORD="$SECRET_MAC_CSC_KEY_PASSWORD"
+            if [ -n "$APPLE_ID" ]; then
+              npx --prefix desktop electron-builder --mac dmg zip -c.mac.notarize=true
+            else
+              npm --prefix desktop run dist:mac
+            fi
           else
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
             npm --prefix desktop run dist:mac
           fi
 
