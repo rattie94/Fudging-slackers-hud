@@ -1,11 +1,32 @@
 import type { ChaseEngine } from '../chase/engine.js';
-import type { SauceAthlete, SauceGroup, ZwiftEventInfo, ZwiftEventSubgroup } from '../types.js';
+import type {
+  SauceAthlete,
+  SauceGroup,
+  SauceNearbyRider,
+  ZwiftEventInfo,
+  ZwiftEventSubgroup,
+} from '../types.js';
 import { decodePlayerState } from './zwiftProto.js';
 
 const ZWIFT_AUTH_URL =
   'https://secure.zwift.com/auth/realms/zwift/protocol/openid-connect/token';
 const ZWIFT_HOST = 'https://us-or-rly101.zwift.com';
 const ZWIFT_API_BASE = `${ZWIFT_HOST}/api`;
+
+const WORLD_NAMES: Record<number, string> = {
+  1: 'Watopia',
+  2: 'Richmond',
+  3: 'London',
+  4: 'New York',
+  5: 'Innsbruck',
+  6: 'Bologna',
+  7: 'Yorkshire',
+  8: 'Crit City',
+  9: 'Makuri Islands',
+  10: 'France',
+  11: 'Paris',
+  13: 'Scotland',
+};
 
 interface ZwiftTokens {
   accessToken: string;
@@ -419,6 +440,9 @@ export class ZwiftApiProvider {
     const patch: Record<string, number> = {};
     if (frame.chaser?.speed !== undefined) patch.speedKmh = frame.chaser.speed;
     if (frame.chaser?.power !== undefined) patch.powerW = frame.chaser.power;
+    if (frame.chaser?.elapsedSec !== undefined && !current.config.autoStartEnabled) {
+      patch.elapsedSec = frame.chaser.elapsedSec;
+    }
     if (frame.gapSec !== undefined) patch.gapSec = frame.gapSec;
     if (frame.closingSecPerKm !== undefined) patch.closingSecPerKm = frame.closingSecPerKm;
     if (frame.courseRemainingKm !== undefined) patch.courseKm = frame.courseRemainingKm;
@@ -430,11 +454,14 @@ export class ZwiftApiProvider {
     this.onBroadcast();
   }
 
+  private pollCount = 0;
+
   private startPolling() {
     this.stopPolling();
+    void this.pollOnce();
     this.pollTimer = setInterval(() => {
       void this.pollOnce();
-    }, 3000);
+    }, 1500);
   }
 
   private stopPolling() {
@@ -449,14 +476,106 @@ export class ZwiftApiProvider {
     const res = await fetch(`${ZWIFT_HOST}/relay/worlds/${worldId}/players/${playerId}`, {
       headers: {
         Authorization: `Bearer ${token}`,
-        Accept: 'application/x-protobuf',
-        'User-Agent': 'Zwift/1.0 (StandaloneChaseAPI)',
+        Accept: '*/*',
+        'User-Agent': 'Zwift/115 CFNetwork/758.0.2 Darwin/15.0.0',
       },
     });
     if (!res.ok) return null;
     const arrayBuf = await res.arrayBuffer();
     if (arrayBuf.byteLength === 0) return null;
     return decodePlayerState(new Uint8Array(arrayBuf));
+  }
+
+  private async pollWorldFriendsAndRoster(worldId: number, selfId: number, selfDistKm: number) {
+    try {
+      const token = await this.getValidToken(false);
+      const res = await fetch(`${ZWIFT_HOST}/relay/worlds/${worldId}`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+          'User-Agent': 'Zwift/115 CFNetwork/758.0.2 Darwin/15.0.0',
+        },
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          name?: string;
+          friendsInWorld?: Array<{
+            playerId: number;
+            firstName?: string;
+            lastName?: string;
+            mapId?: number;
+            totalDistanceInMeters?: number;
+            rideDurationInSeconds?: number;
+            ftp?: number;
+          }>;
+        };
+        if (data.name) {
+          this.engine.setRouteMeta({ worldName: data.name.replace(/^Public\s+/i, '') });
+        }
+
+        const tel = this.engine.getTelemetry();
+        const sameWorldFriends = (data.friendsInWorld ?? [])
+          .filter((f) => !f.mapId || f.mapId === worldId)
+          .slice(0, 12);
+
+        if (sameWorldFriends.length > 0) {
+          const nearby: SauceNearbyRider[] = sameWorldFriends.map((f, idx) => ({
+            athleteId: f.playerId,
+            fullName: `${f.firstName ?? ''} ${f.lastName ?? ''}`.trim() || `Rider #${f.playerId}`,
+            pen: '—',
+            gapSec: (idx - Math.floor(sameWorldFriends.length / 2)) * 3,
+            speedKmh: 0,
+            powerW: 0,
+            wkg: null,
+            heartrate: null,
+            distanceKm: Number(((f.totalDistanceInMeters ?? 0) / 1000).toFixed(2)),
+            isWatching: f.playerId === selfId,
+          }));
+
+          if (!nearby.some((n) => n.isWatching)) {
+            nearby.unshift({
+              athleteId: selfId,
+              fullName: tel.watching.fullName,
+              pen: tel.config.chaserPen.replace(/^PEN\s+/i, ''),
+              gapSec: 0,
+              speedKmh: tel.watching.state.speed,
+              powerW: tel.watching.state.power,
+              wkg:
+                tel.config.riderWeightKg && tel.config.riderWeightKg > 0
+                  ? Number((tel.watching.state.power / tel.config.riderWeightKg).toFixed(1))
+                  : null,
+              heartrate: tel.watching.state.heartrate || null,
+              distanceKm: selfDistKm,
+              isWatching: true,
+            });
+          }
+          this.engine.setNearby(nearby);
+        }
+      }
+    } catch {
+      // ignore non-critical world friend refresh errors
+    }
+
+    // Poll live PlayerState for up to 6 roster riders
+    const roster = this.engine.getRoster().slice(0, 6);
+    await Promise.all(
+      roster.map(async (rider) => {
+        const st = await this.fetchRelayPlayerState(worldId, rider.id).catch(() => null);
+        if (!st || (st.id === undefined && st.distance === undefined && st.timeSec === undefined)) {
+          return;
+        }
+        const powerW = st.power ?? 0;
+        const speedKmh = st.speedKmh ?? 0;
+        const weight = rider.weightKg || 75;
+        this.engine.updateRosterRider(rider.id, {
+          status: 'Riding',
+          powerW,
+          speedKmh,
+          wkg: Number((powerW / weight).toFixed(2)),
+          distanceM: st.distance ?? rider.distanceM,
+        });
+      })
+    );
   }
 
   private async pollOnce() {
@@ -476,24 +595,41 @@ export class ZwiftApiProvider {
 
       if (me.riding && me.worldId) {
         const player = await this.fetchRelayPlayerState(me.worldId, me.id).catch(() => null);
-        if (player && (player.power !== undefined || player.speedKmh !== undefined)) {
+        if (
+          player &&
+          (player.id !== undefined ||
+            player.distance !== undefined ||
+            player.timeSec !== undefined ||
+            player.power !== undefined ||
+            player.speedKmh !== undefined)
+        ) {
           gotLiveRelay = true;
           const totalKm = this.engine.getConfig().courseTotalKm;
           const riddenKm =
-            player.distance !== undefined ? Number((player.distance / 1000).toFixed(2)) : undefined;
+            player.distance !== undefined ? Number((player.distance / 1000).toFixed(2)) : 0;
           const remainingKm =
-            riddenKm !== undefined && totalKm > 0
-              ? Number(Math.max(0, totalKm - riddenKm).toFixed(2))
-              : undefined;
+            totalKm > 0 ? Number(Math.max(0, totalKm - riddenKm).toFixed(2)) : 0;
+
+          const powerW = player.power ?? 0;
+          const speedKmh = player.speedKmh ?? 0;
+          const heartrate = player.heartrate ?? 0;
+          const cadence = player.cadenceRpm ?? 0;
+
+          if (player.climbing !== undefined || WORLD_NAMES[me.worldId]) {
+            this.engine.setRouteMeta({
+              ...(player.climbing !== undefined ? { climbingM: player.climbing } : {}),
+              ...(WORLD_NAMES[me.worldId] ? { worldName: WORLD_NAMES[me.worldId] } : {}),
+            });
+          }
 
           this.ingestTelemetryFrame({
             chaser: {
-              speed: player.speedKmh,
-              power: player.power,
-              heartrate: player.heartrate,
-              cadence: player.cadenceRpm,
+              speed: speedKmh,
+              power: powerW,
+              heartrate,
+              cadence,
               distanceKm: riddenKm,
-              elapsedSec: player.timeSec,
+              elapsedSec: player.timeSec ?? 0,
               eventSubgroupId: player.groupId ?? me.eventSubgroupId,
             },
             courseRemainingKm: remainingKm,
@@ -501,8 +637,13 @@ export class ZwiftApiProvider {
 
           this.engine.setStatus({
             lastUpdateTs: now,
-            message: `Zwift Live · World ${me.worldId} (${player.power ?? 0}W · ${player.speedKmh ?? 0} km/h)`,
+            message: `Zwift Live · ${WORLD_NAMES[me.worldId] || `World ${me.worldId}`} (${powerW}W · ${speedKmh} km/h)`,
           });
+
+          if (this.pollCount % 3 === 0) {
+            void this.pollWorldFriendsAndRoster(me.worldId, me.id, riddenKm);
+          }
+          this.pollCount++;
         }
       }
 

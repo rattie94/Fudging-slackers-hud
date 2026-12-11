@@ -473,7 +473,7 @@ export class ChaseEngine {
     }
     next.gapSec = Math.max(-600, next.gapSec);
     next.courseKm = Math.max(0, next.courseKm);
-    next.speedKmh = Math.max(1, Math.min(95, next.speedKmh));
+    next.speedKmh = Math.max(0, Math.min(95, next.speedKmh));
     next.powerW = Math.max(0, Math.min(2000, next.powerW));
     this.config = next;
     if (
@@ -737,13 +737,18 @@ export class ChaseEngine {
     const safeSpeed = Math.max(5, this.config.speedKmh);
     const expectedFinishSec = remainingKm > 0 ? Math.round((remainingKm / safeSpeed) * 3600) : 0;
 
+    const simClimbing =
+      this.status.source === 'simulator'
+        ? Math.round(this.routeMeta.climbingM + riddenKm * 4.5)
+        : this.routeMeta.climbingM;
+
     return {
       worldName: this.routeMeta.worldName,
       routeName: this.routeMeta.routeName,
       totalKm: Number(totalKm.toFixed(2)),
       riddenKm,
       remainingKm: Number(remainingKm.toFixed(2)),
-      climbingM: Math.round(this.routeMeta.climbingM + riddenKm * 4.5),
+      climbingM: simClimbing,
       expectedFinishSec,
       progressPct,
       elevationProfile: this.routeMeta.elevationProfile,
