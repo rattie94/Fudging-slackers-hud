@@ -1,0 +1,464 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Settings, X, Pin, PinOff, Flame, Heart, Gauge, Wind, Mountain } from 'lucide-react';
+import type { ChaseTelemetry } from '../types';
+import { FsLogoMark } from './FudgingSlackersDock';
+
+export interface LiveDataSettings {
+  theme: 'FS Neon' | 'Semi' | 'Transparent';
+  fontScale: number;
+  direction: 'horizontal' | 'vertical';
+  alignment: 'left' | 'center' | 'right';
+  showSpeed: boolean;
+  showPower: boolean;
+  showPowerWkg: boolean;
+  powerSmooth5s: boolean;
+  showDraft: boolean;
+  showDraftWkg: boolean;
+  showCadence: boolean;
+  showHeartrate: boolean;
+  showGrade: boolean;
+  solidBackground: boolean;
+  bgColor: string;
+  bgOpacity: number;
+}
+
+export const DEFAULT_LIVEDATA_SETTINGS: LiveDataSettings = {
+  theme: 'FS Neon',
+  fontScale: 1.0,
+  direction: 'horizontal',
+  alignment: 'center',
+  showSpeed: true,
+  showPower: true,
+  showPowerWkg: true,
+  powerSmooth5s: true,
+  showDraft: true,
+  showDraftWkg: false,
+  showCadence: true,
+  showHeartrate: true,
+  showGrade: true,
+  solidBackground: true,
+  bgColor: '#0c0612',
+  bgOpacity: 92,
+};
+
+const STORAGE_KEY = 'fs-livedata-settings-v1';
+
+export function loadLiveDataSettings(): LiveDataSettings {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return DEFAULT_LIVEDATA_SETTINGS;
+    return { ...DEFAULT_LIVEDATA_SETTINGS, ...(JSON.parse(raw) as Partial<LiveDataSettings>) };
+  } catch {
+    return DEFAULT_LIVEDATA_SETTINGS;
+  }
+}
+
+interface LiveDataWindowProps {
+  telemetry: ChaseTelemetry;
+  standaloneWindow?: boolean;
+  initialSettingsOpen?: boolean;
+  onClose?: () => void;
+}
+
+export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
+  telemetry,
+  standaloneWindow = false,
+  initialSettingsOpen = false,
+  onClose,
+}) => {
+  const [settings, setSettings] = useState<LiveDataSettings>(loadLiveDataSettings);
+  const [settingsOpen, setSettingsOpen] = useState(initialSettingsOpen);
+  const [alwaysOnTop, setAlwaysOnTop] = useState(true);
+  const powerHistoryRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [settings]);
+
+  // Listen for settings changes from another window
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY && e.newValue) {
+        try {
+          setSettings({
+            ...DEFAULT_LIVEDATA_SETTINGS,
+            ...(JSON.parse(e.newValue) as Partial<LiveDataSettings>),
+          });
+        } catch {
+          // ignore
+        }
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  const rawPower = telemetry.watching.state.power;
+  useEffect(() => {
+    const buf = [...powerHistoryRef.current, rawPower].slice(-5);
+    powerHistoryRef.current = buf;
+  }, [rawPower, telemetry.timestamp]);
+
+  const smoothedPower = useMemo(() => {
+    if (!settings.powerSmooth5s || powerHistoryRef.current.length === 0) {
+      return Math.round(rawPower);
+    }
+    const sum = powerHistoryRef.current.reduce((a, b) => a + b, 0);
+    return Math.round(sum / powerHistoryRef.current.length);
+  }, [rawPower, settings.powerSmooth5s, telemetry.timestamp]);
+
+  const weightKg = telemetry.config.riderWeightKg || telemetry.watching.weightKg || 75;
+  const wkg = Number((smoothedPower / weightKg).toFixed(2));
+  const draftPct = telemetry.watching.state.draft;
+  const draftWatts = Math.round((smoothedPower * draftPct) / Math.max(1, 100 - draftPct));
+  const draftWkg = Number((draftWatts / weightKg).toFixed(2));
+
+  const update = <K extends keyof LiveDataSettings>(key: K, val: LiveDataSettings[K]) => {
+    setSettings((s) => ({ ...s, [key]: val }));
+  };
+
+  const bgAlpha = settings.solidBackground ? settings.bgOpacity / 100 : 0.15;
+  const hex = settings.bgColor.replace('#', '');
+  const r = parseInt(hex.slice(0, 2) || '0c', 16);
+  const g = parseInt(hex.slice(2, 4) || '06', 16);
+  const b = parseInt(hex.slice(4, 6) || '12', 16);
+  const containerBg =
+    settings.theme === 'Transparent'
+      ? 'transparent'
+      : `rgba(${r}, ${g}, ${b}, ${bgAlpha})`;
+
+  const borderStyle =
+    settings.theme === 'Transparent'
+      ? 'border-transparent'
+      : settings.theme === 'Semi'
+        ? 'border-pink-500/40'
+        : 'border-pink-500/75 shadow-[0_0_22px_rgba(236,72,153,0.28)]';
+
+  const alignCls =
+    settings.alignment === 'left'
+      ? 'justify-start text-left'
+      : settings.alignment === 'right'
+        ? 'justify-end text-right'
+        : 'justify-center text-center';
+
+  const metrics = [
+    settings.showPower && {
+      key: 'power',
+      label: settings.powerSmooth5s ? 'POWER (5S)' : 'POWER',
+      value: `${smoothedPower}`,
+      unit: 'W',
+      color: 'text-amber-400',
+      border: 'border-amber-500/40',
+      icon: Flame,
+    },
+    settings.showPowerWkg && {
+      key: 'wkg',
+      label: 'W/KG',
+      value: wkg.toFixed(2),
+      unit: 'W/KG',
+      color: 'text-amber-300',
+      border: 'border-amber-500/35',
+      icon: Flame,
+    },
+    settings.showHeartrate && {
+      key: 'hr',
+      label: 'HEARTRATE',
+      value: `${telemetry.watching.state.heartrate || '—'}`,
+      unit: 'BPM',
+      color: 'text-pink-400',
+      border: 'border-pink-500/45',
+      icon: Heart,
+    },
+    settings.showSpeed && {
+      key: 'speed',
+      label: 'SPEED',
+      value: telemetry.watching.state.speed.toFixed(1),
+      unit: 'KM/H',
+      color: 'text-zinc-100',
+      border: 'border-pink-500/30',
+      icon: Gauge,
+    },
+    settings.showCadence && {
+      key: 'cadence',
+      label: 'CADENCE',
+      value: `${telemetry.watching.state.cadence || '—'}`,
+      unit: 'RPM',
+      color: 'text-sky-300',
+      border: 'border-sky-500/30',
+      icon: Gauge,
+    },
+    settings.showDraft && {
+      key: 'draft',
+      label: 'DRAFT',
+      value: `${draftWatts}`,
+      unit: `W (${draftPct}%)`,
+      color: 'text-emerald-300',
+      border: 'border-emerald-500/30',
+      icon: Wind,
+    },
+    settings.showDraftWkg && {
+      key: 'draftWkg',
+      label: 'DRAFT W/KG',
+      value: draftWkg.toFixed(2),
+      unit: 'W/KG',
+      color: 'text-emerald-400',
+      border: 'border-emerald-500/30',
+      icon: Wind,
+    },
+    settings.showGrade && {
+      key: 'grade',
+      label: 'GRADE',
+      value: `${telemetry.watching.state.grade >= 0 ? '+' : ''}${telemetry.watching.state.grade.toFixed(1)}`,
+      unit: '%',
+      color: 'text-pink-300',
+      border: 'border-pink-500/30',
+      icon: Mountain,
+    },
+  ].filter(Boolean) as Array<{
+    key: string;
+    label: string;
+    value: string;
+    unit: string;
+    color: string;
+    border: string;
+    icon: React.FC<{ className?: string }>;
+  }>;
+
+  const isElectron = Boolean(window.electronOverlay?.isElectron);
+
+  return (
+    <div
+      className={`rounded-2xl border overflow-hidden ${borderStyle} ${
+        standaloneWindow ? 'min-h-screen flex flex-col' : ''
+      }`}
+      style={{ backgroundColor: containerBg }}
+    >
+      {/* Header Bar */}
+      <div
+        className={`flex items-center justify-between border-b border-pink-500/25 px-3.5 py-2 ${
+          standaloneWindow && isElectron ? 'drag-region' : ''
+        }`}
+      >
+        <div className="flex items-center gap-2.5">
+          <FsLogoMark size="sm" />
+          <span className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold tracking-[0.14em] uppercase text-amber-300">
+            LIVE DATA
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 no-drag">
+          {standaloneWindow && isElectron && (
+            <button
+              type="button"
+              onClick={async () => {
+                const next = !alwaysOnTop;
+                setAlwaysOnTop(next);
+                await window.electronOverlay?.setAlwaysOnTop(next);
+              }}
+              title="Toggle Always on Top"
+              className={`rounded-lg border p-1.5 transition ${
+                alwaysOnTop
+                  ? 'border-amber-400/60 bg-amber-500/15 text-amber-300'
+                  : 'border-zinc-700 text-zinc-400'
+              }`}
+            >
+              {alwaysOnTop ? <Pin className="h-3.5 w-3.5" /> : <PinOff className="h-3.5 w-3.5" />}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setSettingsOpen((o) => !o)}
+            title="Live Data Window Settings"
+            className={`rounded-lg border p-1.5 transition ${
+              settingsOpen
+                ? 'border-pink-400 bg-pink-500/20 text-pink-300'
+                : 'border-pink-500/35 bg-[#1b0b1e] text-zinc-200 hover:border-pink-400'
+            }`}
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              title="Close Live Data"
+              className="rounded-lg border border-pink-500/35 bg-[#1b0b1e] p-1.5 text-zinc-300 hover:border-red-500 hover:text-red-400 transition"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Metrics Strip / Grid */}
+      <div
+        className={`p-3 flex ${
+          settings.direction === 'vertical' ? 'flex-col gap-2' : 'flex-wrap gap-2'
+        } ${alignCls}`}
+      >
+        {metrics.map((m) => {
+          const Icon = m.icon;
+          const valPx = Math.round(26 * settings.fontScale);
+          const lblPx = Math.max(9, Math.round(10 * settings.fontScale));
+          return (
+            <div
+              key={m.key}
+              className={`rounded-xl border ${m.border} bg-[#140a1a]/90 px-3.5 py-2 min-w-[96px]`}
+            >
+              <div
+                className="flex items-center justify-center gap-1 font-bold tracking-[0.14em] uppercase text-zinc-400"
+                style={{ fontSize: `${lblPx}px` }}
+              >
+                <Icon className={`h-3 w-3 ${m.color}`} />
+                <span>{m.label}</span>
+              </div>
+              <div className="mt-0.5 flex items-baseline justify-center gap-1 font-mono-tabular font-bold leading-none">
+                <span className={m.color} style={{ fontSize: `${valPx}px` }}>
+                  {m.value}
+                </span>
+                <span className="text-[10px] text-zinc-500 font-semibold">{m.unit}</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Window Settings Drawer (matches O101: Livedata - Settings) */}
+      {settingsOpen && (
+        <div className="border-t border-pink-500/30 bg-[#0d0713]/95 p-4 space-y-3 text-xs overflow-y-auto max-h-[420px]">
+          <div className="text-[11px] font-bold tracking-[0.16em] uppercase text-amber-400">
+            WINDOW SETTINGS
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <label className="flex items-center justify-between gap-2">
+              <span className="text-zinc-300">Theme override:</span>
+              <select
+                value={settings.theme}
+                onChange={(e) =>
+                  update('theme', e.target.value as LiveDataSettings['theme'])
+                }
+                className="rounded border border-zinc-700 bg-[#180e22] px-2.5 py-1 text-zinc-100"
+              >
+                <option value="FS Neon">FS Neon</option>
+                <option value="Semi">Semi</option>
+                <option value="Transparent">Transparent</option>
+              </select>
+            </label>
+
+            <label className="flex items-center justify-between gap-2">
+              <span className="text-zinc-300">Font scaling:</span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min="0.6"
+                  max="1.6"
+                  step="0.1"
+                  value={settings.fontScale}
+                  onChange={(e) => update('fontScale', Number(e.target.value))}
+                  className="w-24 accent-pink-500"
+                />
+                <span className="w-8 font-mono-tabular text-amber-300">
+                  {settings.fontScale.toFixed(1)}
+                </span>
+              </div>
+            </label>
+
+            <label className="flex items-center justify-between gap-2">
+              <span className="text-zinc-300">Direction:</span>
+              <select
+                value={settings.direction}
+                onChange={(e) =>
+                  update('direction', e.target.value as LiveDataSettings['direction'])
+                }
+                className="rounded border border-zinc-700 bg-[#180e22] px-2.5 py-1 text-zinc-100"
+              >
+                <option value="horizontal">horizontal</option>
+                <option value="vertical">vertical</option>
+              </select>
+            </label>
+
+            <label className="flex items-center justify-between gap-2">
+              <span className="text-zinc-300">Alignment:</span>
+              <select
+                value={settings.alignment}
+                onChange={(e) =>
+                  update('alignment', e.target.value as LiveDataSettings['alignment'])
+                }
+                className="rounded border border-zinc-700 bg-[#180e22] px-2.5 py-1 text-zinc-100"
+              >
+                <option value="left">left</option>
+                <option value="center">center</option>
+                <option value="right">right</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="border-t border-zinc-800 pt-2.5 grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {[
+              { key: 'showSpeed', label: 'Show speed' },
+              { key: 'showPower', label: 'Show power' },
+              { key: 'showPowerWkg', label: 'Show power W/kg' },
+              { key: 'powerSmooth5s', label: 'Power smooth 5s' },
+              { key: 'showDraft', label: 'Show draft' },
+              { key: 'showDraftWkg', label: 'Show draft W/kg' },
+              { key: 'showCadence', label: 'Show cadence' },
+              { key: 'showHeartrate', label: 'Show heartrate' },
+              { key: 'showGrade', label: 'Show grade' },
+            ].map((opt) => (
+              <label
+                key={opt.key}
+                className="flex items-center justify-between gap-2 rounded border border-zinc-800/80 bg-[#140b1c] px-2.5 py-1.5 cursor-pointer"
+              >
+                <span className="text-zinc-300">{opt.label}:</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings[opt.key as keyof LiveDataSettings])}
+                  onChange={(e) =>
+                    update(opt.key as keyof LiveDataSettings, e.target.checked as never)
+                  }
+                  className="h-3.5 w-3.5 accent-sky-500 cursor-pointer"
+                />
+              </label>
+            ))}
+          </div>
+
+          <div className="border-t border-zinc-800 pt-2.5 flex flex-wrap items-center justify-between gap-3">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.solidBackground}
+                onChange={(e) => update('solidBackground', e.target.checked)}
+                className="h-3.5 w-3.5 accent-sky-500"
+              />
+              <span className="text-zinc-300">Solid background</span>
+            </label>
+
+            <div className="flex items-center gap-2">
+              <span className="text-zinc-400">Bg:</span>
+              <input
+                type="color"
+                value={settings.bgColor}
+                onChange={(e) => update('bgColor', e.target.value)}
+                className="h-6 w-8 rounded border border-zinc-700 bg-transparent cursor-pointer"
+              />
+              <input
+                type="number"
+                min="10"
+                max="100"
+                value={settings.bgOpacity}
+                onChange={(e) => update('bgOpacity', Math.max(10, Math.min(100, Number(e.target.value))))}
+                className="w-14 rounded border border-zinc-700 bg-[#180e22] px-2 py-0.5 text-center font-mono-tabular text-zinc-100"
+              />
+              <span className="text-zinc-500">%</span>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

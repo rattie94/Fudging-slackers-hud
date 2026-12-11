@@ -19,6 +19,8 @@ function getAppPaths() {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let liveDataWindow: BrowserWindow | null = null;
+let activePort = 1080;
 let serverHandle: { port: number; close: () => Promise<void> } | null = null;
 let clickThroughLocked = false;
 
@@ -50,7 +52,6 @@ async function startEmbeddedApi(): Promise<number> {
     });
     return serverHandle.port;
   } catch {
-    // If port 1080 is already running externally, fall back to ephemeral port
     serverHandle = await mod.startApiServer({
       port: 0,
       staticClientDir: clientDist,
@@ -61,18 +62,25 @@ async function startEmbeddedApi(): Promise<number> {
 
 function setClickThrough(locked: boolean) {
   clickThroughLocked = locked;
-  if (!mainWindow) return;
-  mainWindow.setIgnoreMouseEvents(locked, { forward: true });
-  mainWindow.webContents.send('overlay:clickThroughChanged', locked);
+  for (const win of [mainWindow, liveDataWindow]) {
+    if (!win || win.isDestroyed()) continue;
+    win.setIgnoreMouseEvents(locked, { forward: true });
+    win.webContents.send('overlay:clickThroughChanged', locked);
+  }
+}
+
+function getBaseUrl(): string {
+  return process.env.ELECTRON_DEV_URL || `http://localhost:${activePort}`;
 }
 
 async function createOverlayWindow(port: number) {
+  activePort = port;
   mainWindow = new BrowserWindow({
-    title: 'Zwift Chase HUD',
+    title: 'FS Slacker HUD',
     width: 960,
-    height: 820,
-    minWidth: 480,
-    minHeight: 340,
+    height: 850,
+    minWidth: 520,
+    minHeight: 82,
     center: true,
     show: true,
     frame: false,
@@ -105,7 +113,6 @@ async function createOverlayWindow(port: number) {
     console.error('[Electron] did-fail-load:', code, desc);
   });
 
-  // Enable Web Bluetooth device picker seamlessly in Electron
   mainWindow.webContents.on('select-bluetooth-device', (event, devices, callback) => {
     event.preventDefault();
     if (devices.length > 0) {
@@ -113,8 +120,7 @@ async function createOverlayWindow(port: number) {
     }
   });
 
-  const devUrl = process.env.ELECTRON_DEV_URL;
-  const targetUrl = devUrl || `http://localhost:${port}`;
+  const targetUrl = getBaseUrl();
   console.log('[Electron] Loading URL:', targetUrl);
   await mainWindow.loadURL(targetUrl);
   mainWindow.show();
@@ -123,18 +129,77 @@ async function createOverlayWindow(port: number) {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+    if (liveDataWindow && !liveDataWindow.isDestroyed()) {
+      liveDataWindow.close();
+    }
   });
 }
 
-ipcMain.handle('overlay:setAlwaysOnTop', (_evt, enabled: boolean) => {
-  if (!mainWindow) return false;
-  mainWindow.setAlwaysOnTop(enabled, enabled ? 'screen-saver' : 'normal');
+async function openOrToggleLiveDataWindow(openSettings = false): Promise<boolean> {
+  if (liveDataWindow && !liveDataWindow.isDestroyed()) {
+    if (openSettings) {
+      await liveDataWindow.loadURL(`${getBaseUrl()}/?panel=livedata&settings=1`);
+      liveDataWindow.setSize(760, 520, true);
+      liveDataWindow.show();
+      liveDataWindow.focus();
+      return true;
+    }
+    liveDataWindow.close();
+    return false;
+  }
+
+  liveDataWindow = new BrowserWindow({
+    title: 'FS Slacker HUD - Live Data',
+    width: 760,
+    height: openSettings ? 520 : 165,
+    minWidth: 260,
+    minHeight: 110,
+    show: true,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    alwaysOnTop: true,
+    hasShadow: true,
+    resizable: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  liveDataWindow.setAlwaysOnTop(true, 'screen-saver');
+  try {
+    liveDataWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  } catch {
+    // ignore
+  }
+
+  const query = openSettings ? '?panel=livedata&settings=1' : '?panel=livedata';
+  await liveDataWindow.loadURL(`${getBaseUrl()}/${query}`);
+  liveDataWindow.show();
+
+  liveDataWindow.on('closed', () => {
+    liveDataWindow = null;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('overlay:panelClosed', 'livedata');
+    }
+  });
+
+  return true;
+}
+
+ipcMain.handle('overlay:setAlwaysOnTop', (evt, enabled: boolean) => {
+  const win = BrowserWindow.fromWebContents(evt.sender);
+  if (!win) return false;
+  win.setAlwaysOnTop(enabled, enabled ? 'screen-saver' : 'normal');
   return enabled;
 });
 
-ipcMain.handle('overlay:setOpacity', (_evt, opacity: number) => {
-  if (!mainWindow) return;
-  mainWindow.setOpacity(Math.max(0.35, Math.min(1, opacity)));
+ipcMain.handle('overlay:setOpacity', (evt, opacity: number) => {
+  const win = BrowserWindow.fromWebContents(evt.sender);
+  if (!win) return;
+  win.setOpacity(Math.max(0.35, Math.min(1, opacity)));
 });
 
 ipcMain.handle('overlay:setCompact', (_evt, compact: boolean) => {
@@ -142,8 +207,29 @@ ipcMain.handle('overlay:setCompact', (_evt, compact: boolean) => {
   if (compact) {
     mainWindow.setSize(490, 360, true);
   } else {
-    mainWindow.setSize(1120, 760, true);
+    mainWindow.setSize(960, 850, true);
   }
+});
+
+ipcMain.handle('overlay:setHidePanels', (_evt, hidden: boolean) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (hidden) {
+      mainWindow.setSize(960, 88, true);
+    } else {
+      mainWindow.setSize(960, 850, true);
+    }
+  }
+  if (liveDataWindow && !liveDataWindow.isDestroyed()) {
+    if (hidden) liveDataWindow.hide();
+    else liveDataWindow.showInactive();
+  }
+});
+
+ipcMain.handle('overlay:togglePanel', async (_evt, panel: string, openSettings?: boolean) => {
+  if (panel === 'livedata') {
+    return openOrToggleLiveDataWindow(Boolean(openSettings));
+  }
+  return false;
 });
 
 ipcMain.handle('overlay:setClickThrough', (_evt, locked: boolean) => {
@@ -151,8 +237,12 @@ ipcMain.handle('overlay:setClickThrough', (_evt, locked: boolean) => {
   return locked;
 });
 
-ipcMain.on('overlay:close', () => {
-  mainWindow?.close();
+ipcMain.on('overlay:minimize', (evt) => {
+  BrowserWindow.fromWebContents(evt.sender)?.minimize();
+});
+
+ipcMain.on('overlay:close', (evt) => {
+  BrowserWindow.fromWebContents(evt.sender)?.close();
 });
 
 app
@@ -161,7 +251,6 @@ app
     const port = await startEmbeddedApi();
     await createOverlayWindow(port);
 
-    // Global Windows hotkey to toggle click-through lock even while Zwift has focus
     globalShortcut.register('CommandOrControl+Shift+L', () => {
       setClickThrough(!clickThroughLocked);
     });

@@ -27,10 +27,12 @@ jobs:
           if ($env:SECRET_WIN_CSC_LINK) {
             $env:CSC_LINK = $env:SECRET_WIN_CSC_LINK
             $env:CSC_KEY_PASSWORD = $env:SECRET_WIN_CSC_KEY_PASSWORD
+            npm run build
+            npx --prefix desktop electron-builder --win nsis -c.win.signAndEditExecutable=true
           } else {
             $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
+            npm run package
           }
-          npm run package
 
       - name: Upload Windows Installer Artifact
         uses: actions/upload-artifact@v4

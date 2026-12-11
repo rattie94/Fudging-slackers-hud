@@ -19,6 +19,8 @@ import { useChaseSocket } from './hooks/useChaseSocket';
 import { useBleTrainer } from './hooks/useBleTrainer';
 import { HeroGlowCards } from './components/HeroGlowCards';
 import { ConnectionModal } from './components/ConnectionModal';
+import { FudgingSlackersDock } from './components/FudgingSlackersDock';
+import { LiveDataWindow } from './components/LiveDataWindow';
 import { formatClockMmSs, formatMmSs } from './utils/format';
 import type { RosterRider } from './types';
 
@@ -28,7 +30,11 @@ interface ElectronOverlayBridge {
   setOpacity: (opacity: number) => Promise<void>;
   setCompact: (compact: boolean) => Promise<void>;
   setClickThrough: (locked: boolean) => Promise<boolean>;
+  togglePanel: (panel: string, openSettings?: boolean) => Promise<boolean>;
+  setHidePanels: (hidden: boolean) => Promise<void>;
+  minimizeApp: () => void;
   onClickThroughChanged: (cb: (locked: boolean) => void) => () => void;
+  onPanelClosed: (cb: (panel: string) => void) => () => void;
   closeApp: () => void;
 }
 
@@ -102,8 +108,15 @@ export function App() {
   const ble = useBleTrainer(apiBase);
 
   const isElectron = Boolean(window.electronOverlay?.isElectron);
+  const searchParams = new URLSearchParams(window.location.search);
+  const panelParam = searchParams.get('panel');
+  const openLiveSettingsParam = searchParams.get('settings') === '1';
+
   const [showRoster, setShowRoster] = useState(true);
   const [showSettings, setShowSettings] = useState(true);
+  const [panelsHidden, setPanelsHidden] = useState(false);
+  const [liveDataOpen, setLiveDataOpen] = useState(false);
+  const [liveDataSettingsOpen, setLiveDataSettingsOpen] = useState(false);
   const [glowSizePct, setGlowSizePct] = useState(100);
   const [statSizePct, setStatSizePct] = useState(100);
   const [zwiftIdInput, setZwiftIdInput] = useState('');
@@ -118,9 +131,16 @@ export function App() {
 
   useEffect(() => {
     if (!window.electronOverlay) return;
-    return window.electronOverlay.onClickThroughChanged((locked) => {
+    const offClick = window.electronOverlay.onClickThroughChanged((locked) => {
       setClickThrough(locked);
     });
+    const offPanel = window.electronOverlay.onPanelClosed((panel) => {
+      if (panel === 'livedata') setLiveDataOpen(false);
+    });
+    return () => {
+      offClick();
+      offPanel();
+    };
   }, []);
 
   // Global hotkeys: ↑/↓ nudge gap, Space pause/resume
@@ -224,6 +244,38 @@ export function App() {
     );
   }
 
+  // Dedicated standalone floating Live Data mod window
+  if (panelParam === 'livedata') {
+    return (
+      <LiveDataWindow
+        telemetry={telemetry}
+        standaloneWindow
+        initialSettingsOpen={openLiveSettingsParam}
+        onClose={() => window.electronOverlay?.closeApp()}
+      />
+    );
+  }
+
+  const handleToggleLiveData = async (openSettings = false) => {
+    if (isElectron && window.electronOverlay) {
+      const open = await window.electronOverlay.togglePanel('livedata', openSettings);
+      setLiveDataOpen(open);
+    } else {
+      if (openSettings) {
+        setLiveDataOpen(true);
+        setLiveDataSettingsOpen(true);
+      } else {
+        setLiveDataOpen((o) => !o);
+      }
+    }
+  };
+
+  const handleToggleHidePanels = async () => {
+    const next = !panelsHidden;
+    setPanelsHidden(next);
+    await window.electronOverlay?.setHidePanels(next);
+  };
+
   const { config, derived, roster, matchup } = telemetry;
   const isCaught = derived.gapStatus === 'CAUGHT';
   const gapDisplay =
@@ -251,14 +303,48 @@ export function App() {
       }}
     >
       <div className="mx-auto w-full max-w-5xl px-3 sm:px-4 py-3 space-y-2.5 flex-1 flex flex-col">
-        {/* Top Angled Glowing Cards */}
-        <HeroGlowCards
-          gapDisplay={gapDisplay}
-          timerDisplay={timerDisplay}
-          scalePct={glowSizePct}
-          isCaught={isCaught}
+        {/* FS Slacker HUD Top Dock Bar */}
+        <FudgingSlackersDock
+          statusText={telemetry.sourceLabel}
+          isLiveDataOpen={liveDataOpen}
+          panelsHidden={panelsHidden}
+          alwaysOnTop={alwaysOnTop}
+          clickThrough={clickThrough}
+          showSettings={showSettings}
           isElectron={isElectron}
+          onToggleLiveData={() => void handleToggleLiveData(false)}
+          onToggleLiveDataSettings={() => void handleToggleLiveData(true)}
+          onTogglePanelsHidden={() => void handleToggleHidePanels()}
+          onToggleSettings={() => setShowSettings((s) => !s)}
+          onOpenAuthModal={() => setModalOpen(true)}
+          onTogglePin={() => void handleTogglePin()}
+          onToggleClickThrough={() => void handleToggleClickThrough()}
+          onMinimize={() => window.electronOverlay?.minimizeApp()}
+          onQuit={() => (isElectron ? window.electronOverlay?.closeApp() : setModalOpen(true))}
         />
+
+        {!panelsHidden && (
+          <>
+            {/* Inline Live Data Panel when toggled in browser mode */}
+            {!isElectron && liveDataOpen && (
+              <LiveDataWindow
+                telemetry={telemetry}
+                initialSettingsOpen={liveDataSettingsOpen}
+                onClose={() => {
+                  setLiveDataOpen(false);
+                  setLiveDataSettingsOpen(false);
+                }}
+              />
+            )}
+
+            {/* Top Angled Glowing Cards */}
+            <HeroGlowCards
+              gapDisplay={gapDisplay}
+              timerDisplay={timerDisplay}
+              scalePct={glowSizePct}
+              isCaught={isCaught}
+              isElectron={isElectron}
+            />
 
         {/* Matchup & Toolbar Bar */}
         <div
@@ -892,6 +978,8 @@ export function App() {
               ))}
             </div>
           </div>
+        )}
+          </>
         )}
       </div>
 

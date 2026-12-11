@@ -581,29 +581,35 @@ export class ChaseEngine {
   }
 
   private buildWatchingAthlete(): SauceAthlete {
-    const wkg =
-      this.config.riderWeightKg && this.config.riderWeightKg > 0
-        ? this.config.powerW / this.config.riderWeightKg
-        : null;
+    const prev = this.watching?.state;
+    const isSim = this.status.source === 'simulator' && !this.config.paused;
+    const phase = this.config.elapsedSec * 0.25;
+    const simHr = isSim ? Math.round(156 + Math.sin(phase * 0.6) * 4) : (prev?.heartrate ?? 158);
+    const simCadence = isSim ? Math.round(90 + Math.cos(phase * 0.9) * 3) : (prev?.cadence ?? 91);
+    const simDraft = isSim
+      ? Math.round((1 - this.config.draftFactor) * 100 + Math.sin(phase) * 3)
+      : (prev?.draft ?? Math.round((1 - this.config.draftFactor) * 100));
+    const simGrade = isSim ? Number((0.6 + Math.sin(phase * 0.35) * 1.4).toFixed(1)) : (prev?.grade ?? 0.4);
+
     return {
-      id: 100001,
-      firstName: 'You',
-      lastName: '(Chaser)',
-      fullName: 'You (Chaser)',
+      id: this.watching?.id ?? 100001,
+      firstName: this.watching?.firstName ?? 'You',
+      lastName: this.watching?.lastName ?? '(Chaser)',
+      fullName: this.watching?.fullName ?? 'You (Chaser)',
       weightKg: this.config.riderWeightKg,
-      ftp: 285,
+      ftp: this.watching?.ftp ?? 285,
       pen: this.config.chaserPen,
       state: {
         power: Math.round(this.config.powerW),
         speed: Number(this.config.speedKmh.toFixed(1)),
-        heartrate: 158,
-        cadence: 91,
-        draft: Math.round((1 - this.config.draftFactor) * 100),
+        heartrate: this.status.source === 'zwift' ? (prev?.heartrate ?? 0) : simHr,
+        cadence: this.status.source === 'zwift' ? (prev?.cadence ?? 0) : simCadence,
+        draft: this.status.source === 'zwift' ? (prev?.draft ?? 0) : Math.max(0, simDraft),
         distanceKm: Number(
           Math.max(0, this.config.courseTotalKm - this.config.courseKm).toFixed(2)
         ),
         elapsedSec: Math.round(this.config.elapsedSec),
-        grade: 0.4,
+        grade: this.status.source === 'zwift' ? (prev?.grade ?? 0) : simGrade,
       },
       stats: {
         powerAvg: Math.round(this.config.powerW * 0.96),
