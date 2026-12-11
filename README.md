@@ -1,6 +1,6 @@
 # Zwift Chase Standalone API & Floating Overlay
 
-A 100% independent local Zwift telemetry API (`http://localhost:1080` + `ws://localhost:1080/api/ws/events`) and floating always-on-top F1-style chase timing HUD—no Sauce for Zwift required.
+A 100% independent local Zwift telemetry API (`http://localhost:1080` + `ws://localhost:1080/api/ws/events`) and floating always-on-top F1-style chase timing HUD.
 
 ## Live Data Sources (Standalone)
 
