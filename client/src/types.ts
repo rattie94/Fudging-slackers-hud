@@ -54,6 +54,31 @@ export interface MatchupState {
   deficitSec: number;
 }
 
+export interface SauceNearbyRider {
+  athleteId: number;
+  fullName: string;
+  pen: string;
+  gapSec: number;
+  speedKmh: number;
+  powerW: number;
+  wkg: number | null;
+  heartrate: number | null;
+  distanceKm: number;
+  isWatching?: boolean;
+}
+
+export interface RouteTelemetry {
+  worldName: string;
+  routeName: string;
+  totalKm: number;
+  riddenKm: number;
+  remainingKm: number;
+  climbingM: number;
+  expectedFinishSec: number | null;
+  progressPct: number;
+  elevationProfile: number[];
+}
+
 export interface ChaseTelemetry {
   timestamp: number;
   source: TelemetrySource;
@@ -96,6 +121,8 @@ export interface ChaseTelemetry {
       grade: number;
     };
   };
+  nearby: SauceNearbyRider[];
+  route: RouteTelemetry;
   roster: RosterRider[];
   matchup: MatchupState;
 }

@@ -19,8 +19,11 @@ import { useChaseSocket } from './hooks/useChaseSocket';
 import { useBleTrainer } from './hooks/useBleTrainer';
 import { HeroGlowCards } from './components/HeroGlowCards';
 import { ConnectionModal } from './components/ConnectionModal';
-import { FudgingSlackersDock } from './components/FudgingSlackersDock';
+import { FudgingSlackersDock, type ModPanelId } from './components/FudgingSlackersDock';
 import { LiveDataWindow } from './components/LiveDataWindow';
+import { VsMatchupPill } from './components/VsMatchupPill';
+import { RouteInfoWindow } from './components/RouteInfoWindow';
+import { NearbyRidersWindow } from './components/NearbyRidersWindow';
 import { formatClockMmSs, formatMmSs } from './utils/format';
 import type { RosterRider } from './types';
 
@@ -115,7 +118,12 @@ export function App() {
   const [showRoster, setShowRoster] = useState(true);
   const [showSettings, setShowSettings] = useState(true);
   const [panelsHidden, setPanelsHidden] = useState(false);
-  const [liveDataOpen, setLiveDataOpen] = useState(false);
+  const [openPanels, setOpenPanels] = useState<Record<ModPanelId, boolean>>({
+    livedata: false,
+    vs: false,
+    route: false,
+    nearby: false,
+  });
   const [liveDataSettingsOpen, setLiveDataSettingsOpen] = useState(false);
   const [glowSizePct, setGlowSizePct] = useState(100);
   const [statSizePct, setStatSizePct] = useState(100);
@@ -135,7 +143,9 @@ export function App() {
       setClickThrough(locked);
     });
     const offPanel = window.electronOverlay.onPanelClosed((panel) => {
-      if (panel === 'livedata') setLiveDataOpen(false);
+      if (panel === 'livedata' || panel === 'vs' || panel === 'route' || panel === 'nearby') {
+        setOpenPanels((prev) => ({ ...prev, [panel]: false }));
+      }
     });
     return () => {
       offClick();
@@ -244,7 +254,7 @@ export function App() {
     );
   }
 
-  // Dedicated standalone floating Live Data mod window
+  // Dedicated standalone floating mod windows
   if (panelParam === 'livedata') {
     return (
       <LiveDataWindow
@@ -255,17 +265,45 @@ export function App() {
       />
     );
   }
+  if (panelParam === 'vs') {
+    return (
+      <VsMatchupPill
+        telemetry={telemetry}
+        standaloneWindow
+        onSwap={() => void updateMatchup({ swap: true })}
+        onClose={() => window.electronOverlay?.closeApp()}
+      />
+    );
+  }
+  if (panelParam === 'route') {
+    return (
+      <RouteInfoWindow
+        telemetry={telemetry}
+        standaloneWindow
+        onClose={() => window.electronOverlay?.closeApp()}
+      />
+    );
+  }
+  if (panelParam === 'nearby') {
+    return (
+      <NearbyRidersWindow
+        telemetry={telemetry}
+        standaloneWindow
+        onClose={() => window.electronOverlay?.closeApp()}
+      />
+    );
+  }
 
-  const handleToggleLiveData = async (openSettings = false) => {
+  const handleTogglePanel = async (panel: ModPanelId, openSettings = false) => {
     if (isElectron && window.electronOverlay) {
-      const open = await window.electronOverlay.togglePanel('livedata', openSettings);
-      setLiveDataOpen(open);
+      const isOpen = await window.electronOverlay.togglePanel(panel, openSettings);
+      setOpenPanels((prev) => ({ ...prev, [panel]: isOpen }));
     } else {
-      if (openSettings) {
-        setLiveDataOpen(true);
+      if (panel === 'livedata' && openSettings) {
+        setOpenPanels((prev) => ({ ...prev, livedata: true }));
         setLiveDataSettingsOpen(true);
       } else {
-        setLiveDataOpen((o) => !o);
+        setOpenPanels((prev) => ({ ...prev, [panel]: !prev[panel] }));
       }
     }
   };
@@ -306,14 +344,13 @@ export function App() {
         {/* FS Slacker HUD Top Dock Bar */}
         <FudgingSlackersDock
           statusText={telemetry.sourceLabel}
-          isLiveDataOpen={liveDataOpen}
+          openPanels={openPanels}
           panelsHidden={panelsHidden}
           alwaysOnTop={alwaysOnTop}
           clickThrough={clickThrough}
           showSettings={showSettings}
           isElectron={isElectron}
-          onToggleLiveData={() => void handleToggleLiveData(false)}
-          onToggleLiveDataSettings={() => void handleToggleLiveData(true)}
+          onTogglePanel={(panel, openSettings) => void handleTogglePanel(panel, openSettings)}
           onTogglePanelsHidden={() => void handleToggleHidePanels()}
           onToggleSettings={() => setShowSettings((s) => !s)}
           onOpenAuthModal={() => setModalOpen(true)}
@@ -325,16 +362,41 @@ export function App() {
 
         {!panelsHidden && (
           <>
-            {/* Inline Live Data Panel when toggled in browser mode */}
-            {!isElectron && liveDataOpen && (
+            {/* Inline Mod Panel Previews when toggled in browser mode */}
+            {!isElectron && openPanels.livedata && (
               <LiveDataWindow
                 telemetry={telemetry}
                 initialSettingsOpen={liveDataSettingsOpen}
                 onClose={() => {
-                  setLiveDataOpen(false);
+                  setOpenPanels((p) => ({ ...p, livedata: false }));
                   setLiveDataSettingsOpen(false);
                 }}
               />
+            )}
+
+            {!isElectron && openPanels.vs && (
+              <VsMatchupPill
+                telemetry={telemetry}
+                onSwap={() => void updateMatchup({ swap: true })}
+                onClose={() => setOpenPanels((p) => ({ ...p, vs: false }))}
+              />
+            )}
+
+            {!isElectron && (openPanels.route || openPanels.nearby) && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {openPanels.route && (
+                  <RouteInfoWindow
+                    telemetry={telemetry}
+                    onClose={() => setOpenPanels((p) => ({ ...p, route: false }))}
+                  />
+                )}
+                {openPanels.nearby && (
+                  <NearbyRidersWindow
+                    telemetry={telemetry}
+                    onClose={() => setOpenPanels((p) => ({ ...p, nearby: false }))}
+                  />
+                )}
+              </div>
             )}
 
             {/* Top Angled Glowing Cards */}

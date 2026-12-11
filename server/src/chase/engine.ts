@@ -7,8 +7,10 @@ import type {
   ProviderStatus,
   RacePhase,
   RosterRider,
+  RouteTelemetry,
   SauceAthlete,
   SauceGroup,
+  SauceNearbyRider,
   TimingRow,
 } from '../types.js';
 
@@ -254,6 +256,15 @@ export function computeDerivedChase(config: ChaseConfig, deficitSec = 540) {
 export class ChaseEngine {
   private config: ChaseConfig;
   private groups: SauceGroup[] = [];
+  private nearby: SauceNearbyRider[] = [];
+  private routeMeta = {
+    worldName: 'Watopia',
+    routeName: 'Fuego Flats / Chase Course',
+    climbingM: 12,
+    elevationProfile: [
+      12, 14, 18, 22, 19, 15, 13, 16, 28, 42, 39, 25, 18, 14, 15, 21, 33, 46, 52, 38, 22, 16, 14, 12,
+    ],
+  };
   private watching: SauceAthlete;
   private roster: RosterRider[] = [];
   private matchup: MatchupState = {
@@ -512,6 +523,14 @@ export class ChaseEngine {
     this.groups = groups;
   }
 
+  public setNearby(riders: SauceNearbyRider[]) {
+    this.nearby = riders;
+  }
+
+  public setRouteMeta(patch: Partial<typeof this.routeMeta>) {
+    this.routeMeta = { ...this.routeMeta, ...patch };
+  }
+
   public setWatching(athlete: SauceAthlete) {
     this.watching = athlete;
   }
@@ -663,6 +682,74 @@ export class ChaseEngine {
     }
   }
 
+  private buildSimulatedNearby(): SauceNearbyRider[] {
+    const myDist = Math.max(0, this.config.courseTotalKm - this.config.courseKm);
+    const myWeight = this.config.riderWeightKg ?? 75;
+    const myWkg = Number((this.config.powerW / myWeight).toFixed(1));
+    const names = [
+      'A. Rider (FS)',
+      'L. Van Der Berg',
+      'M. Novak [SYN]',
+      'K. Lindqvist',
+      'J. Morales',
+      'S. Okafor',
+      'T. Becker',
+    ];
+
+    const list: SauceNearbyRider[] = names.map((name, idx) => {
+      const gapOffset = (idx - 3) * 4 + (idx < 3 ? -2 : 2);
+      const riderWkg = Number(Math.max(1.2, myWkg + (3 - idx) * 0.2).toFixed(1));
+      return {
+        athleteId: 900100 + idx,
+        fullName: name,
+        pen: this.config.chaserPen.replace(/^PEN\s+/i, ''),
+        gapSec: gapOffset,
+        speedKmh: Number((this.config.speedKmh + (3 - idx) * 0.4).toFixed(1)),
+        powerW: Math.round(riderWkg * 74),
+        wkg: riderWkg,
+        heartrate: 142 + idx * 4,
+        distanceKm: Number((myDist + (gapOffset * -0.01)).toFixed(2)),
+        isWatching: false,
+      };
+    });
+
+    list.push({
+      athleteId: this.watching.id,
+      fullName: this.watching.fullName,
+      pen: this.config.chaserPen.replace(/^PEN\s+/i, ''),
+      gapSec: 0,
+      speedKmh: this.watching.state.speed,
+      powerW: this.watching.state.power,
+      wkg: myWkg,
+      heartrate: this.watching.state.heartrate || null,
+      distanceKm: myDist,
+      isWatching: true,
+    });
+
+    return list.sort((a, b) => a.gapSec - b.gapSec);
+  }
+
+  private buildRouteTelemetry(): RouteTelemetry {
+    const totalKm = Math.max(0.1, this.config.courseTotalKm);
+    const remainingKm = Math.max(0, this.config.courseKm);
+    const riddenKm = Math.max(0, Number((totalKm - remainingKm).toFixed(2)));
+    const progressPct = Math.min(100, Math.max(0, Number(((riddenKm / totalKm) * 100).toFixed(1))));
+    const safeSpeed = Math.max(5, this.config.speedKmh);
+    const expectedFinishSec = remainingKm > 0 ? Math.round((remainingKm / safeSpeed) * 3600) : 0;
+
+    return {
+      worldName: this.routeMeta.worldName,
+      routeName: this.routeMeta.routeName,
+      totalKm: Number(totalKm.toFixed(2)),
+      riddenKm,
+      remainingKm: Number(remainingKm.toFixed(2)),
+      climbingM: Math.round(this.routeMeta.climbingM + riddenKm * 4.5),
+      expectedFinishSec,
+      progressPct,
+      elevationProfile: this.routeMeta.elevationProfile,
+    };
+  }
+
   public getTelemetry(): ChaseTelemetry {
     const derived = computeDerivedChase(this.config, this.matchup.deficitSec);
 
@@ -687,6 +774,9 @@ export class ChaseEngine {
       };
     });
 
+    const activeNearby =
+      this.nearby.length > 0 ? this.nearby : this.buildSimulatedNearby();
+
     return {
       timestamp: Date.now(),
       source: this.status.source,
@@ -699,6 +789,8 @@ export class ChaseEngine {
       timingRows,
       watching: this.watching,
       groups: sortedGroups,
+      nearby: activeNearby,
+      route: this.buildRouteTelemetry(),
       roster: [...this.roster],
       matchup: { ...this.matchup },
     };

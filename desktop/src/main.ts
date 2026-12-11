@@ -1,9 +1,26 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, globalShortcut, ipcMain } from 'electron';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
+
+interface SavedBounds {
+  x?: number;
+  y?: number;
+  width: number;
+  height: number;
+}
+
+type PanelId = 'livedata' | 'vs' | 'route' | 'nearby';
+
+const PANEL_DEFAULTS: Record<PanelId, { title: string; width: number; height: number; minW: number; minH: number }> = {
+  livedata: { title: 'FS Slacker HUD - Live Data', width: 740, height: 145, minW: 260, minH: 85 },
+  vs: { title: 'FS Slacker HUD - VS Matchup', width: 560, height: 112, minW: 360, minH: 90 },
+  route: { title: 'FS Slacker HUD - Route Info', width: 310, height: 380, minW: 250, minH: 280 },
+  nearby: { title: 'FS Slacker HUD - Nearby Riders', width: 310, height: 390, minW: 250, minH: 220 },
+};
 
 function getAppPaths() {
   if (app.isPackaged) {
@@ -18,8 +35,36 @@ function getAppPaths() {
   };
 }
 
+function getBoundsFile(): string {
+  return path.join(app.getPath('userData'), 'window-bounds.json');
+}
+
+function loadAllBounds(): Record<string, SavedBounds> {
+  try {
+    const file = getBoundsFile();
+    if (fs.existsSync(file)) {
+      return JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, SavedBounds>;
+    }
+  } catch {
+    // ignore
+  }
+  return {};
+}
+
+function saveWindowBounds(id: string, win: BrowserWindow) {
+  try {
+    const all = loadAllBounds();
+    all[id] = win.getBounds();
+    const dir = path.dirname(getBoundsFile());
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(getBoundsFile(), JSON.stringify(all, null, 2), 'utf8');
+  } catch {
+    // ignore
+  }
+}
+
 let mainWindow: BrowserWindow | null = null;
-let liveDataWindow: BrowserWindow | null = null;
+const panelWindows = new Map<PanelId, BrowserWindow>();
 let activePort = 1080;
 let serverHandle: { port: number; close: () => Promise<void> } | null = null;
 let clickThroughLocked = false;
@@ -62,8 +107,12 @@ async function startEmbeddedApi(): Promise<number> {
 
 function setClickThrough(locked: boolean) {
   clickThroughLocked = locked;
-  for (const win of [mainWindow, liveDataWindow]) {
-    if (!win || win.isDestroyed()) continue;
+  const allWindows: BrowserWindow[] = [
+    ...(mainWindow ? [mainWindow] : []),
+    ...Array.from(panelWindows.values()),
+  ];
+  for (const win of allWindows) {
+    if (win.isDestroyed()) continue;
     win.setIgnoreMouseEvents(locked, { forward: true });
     win.webContents.send('overlay:clickThroughChanged', locked);
   }
@@ -75,13 +124,15 @@ function getBaseUrl(): string {
 
 async function createOverlayWindow(port: number) {
   activePort = port;
+  const saved = loadAllBounds().main;
+
   mainWindow = new BrowserWindow({
     title: 'FS Slacker HUD',
-    width: 960,
-    height: 850,
+    width: saved?.width ?? 960,
+    height: saved?.height ?? 850,
+    ...(saved?.x !== undefined && saved?.y !== undefined ? { x: saved.x, y: saved.y } : { center: true }),
     minWidth: 520,
     minHeight: 82,
-    center: true,
     show: true,
     frame: false,
     transparent: true,
@@ -104,14 +155,12 @@ async function createOverlayWindow(port: number) {
   }
 
   mainWindow.once('ready-to-show', () => {
-    console.log('[Electron] Window ready-to-show');
     mainWindow?.show();
     mainWindow?.focus();
   });
 
-  mainWindow.webContents.on('did-fail-load', (_e, code, desc) => {
-    console.error('[Electron] did-fail-load:', code, desc);
-  });
+  mainWindow.on('moved', () => mainWindow && saveWindowBounds('main', mainWindow));
+  mainWindow.on('resized', () => mainWindow && saveWindowBounds('main', mainWindow));
 
   mainWindow.webContents.on('select-bluetooth-device', (event, devices, callback) => {
     event.preventDefault();
@@ -120,40 +169,43 @@ async function createOverlayWindow(port: number) {
     }
   });
 
-  const targetUrl = getBaseUrl();
-  console.log('[Electron] Loading URL:', targetUrl);
-  await mainWindow.loadURL(targetUrl);
+  await mainWindow.loadURL(getBaseUrl());
   mainWindow.show();
   mainWindow.focus();
-  console.log('[Electron] Window visible:', mainWindow.isVisible(), 'bounds:', mainWindow.getBounds());
 
   mainWindow.on('closed', () => {
     mainWindow = null;
-    if (liveDataWindow && !liveDataWindow.isDestroyed()) {
-      liveDataWindow.close();
+    for (const win of panelWindows.values()) {
+      if (!win.isDestroyed()) win.close();
     }
+    panelWindows.clear();
   });
 }
 
-async function openOrToggleLiveDataWindow(openSettings = false): Promise<boolean> {
-  if (liveDataWindow && !liveDataWindow.isDestroyed()) {
-    if (openSettings) {
-      await liveDataWindow.loadURL(`${getBaseUrl()}/?panel=livedata&settings=1`);
-      liveDataWindow.setSize(760, 520, true);
-      liveDataWindow.show();
-      liveDataWindow.focus();
+async function openOrTogglePanelWindow(panelId: PanelId, openSettings = false): Promise<boolean> {
+  const existing = panelWindows.get(panelId);
+  if (existing && !existing.isDestroyed()) {
+    if (openSettings && panelId === 'livedata') {
+      await existing.loadURL(`${getBaseUrl()}/?panel=livedata&settings=1`);
+      existing.setSize(760, 520, true);
+      existing.show();
+      existing.focus();
       return true;
     }
-    liveDataWindow.close();
+    existing.close();
     return false;
   }
 
-  liveDataWindow = new BrowserWindow({
-    title: 'FS Slacker HUD - Live Data',
-    width: 760,
-    height: openSettings ? 520 : 165,
-    minWidth: 260,
-    minHeight: 110,
+  const def = PANEL_DEFAULTS[panelId];
+  const saved = loadAllBounds()[panelId];
+
+  const win = new BrowserWindow({
+    title: def.title,
+    width: openSettings ? 760 : (saved?.width ?? def.width),
+    height: openSettings ? 520 : (saved?.height ?? def.height),
+    ...(saved?.x !== undefined && saved?.y !== undefined ? { x: saved.x, y: saved.y } : {}),
+    minWidth: def.minW,
+    minHeight: def.minH,
     show: true,
     frame: false,
     transparent: true,
@@ -168,21 +220,29 @@ async function openOrToggleLiveDataWindow(openSettings = false): Promise<boolean
     },
   });
 
-  liveDataWindow.setAlwaysOnTop(true, 'screen-saver');
+  win.setAlwaysOnTop(true, 'screen-saver');
   try {
-    liveDataWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   } catch {
     // ignore
   }
 
-  const query = openSettings ? '?panel=livedata&settings=1' : '?panel=livedata';
-  await liveDataWindow.loadURL(`${getBaseUrl()}/${query}`);
-  liveDataWindow.show();
+  panelWindows.set(panelId, win);
 
-  liveDataWindow.on('closed', () => {
-    liveDataWindow = null;
+  win.on('moved', () => saveWindowBounds(panelId, win));
+  win.on('resized', () => saveWindowBounds(panelId, win));
+
+  const query = openSettings ? `?panel=${panelId}&settings=1` : `?panel=${panelId}`;
+  await win.loadURL(`${getBaseUrl()}/${query}`);
+  win.show();
+  if (clickThroughLocked) {
+    win.setIgnoreMouseEvents(true, { forward: true });
+  }
+
+  win.on('closed', () => {
+    panelWindows.delete(panelId);
     if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('overlay:panelClosed', 'livedata');
+      mainWindow.webContents.send('overlay:panelClosed', panelId);
     }
   });
 
@@ -213,21 +273,23 @@ ipcMain.handle('overlay:setCompact', (_evt, compact: boolean) => {
 
 ipcMain.handle('overlay:setHidePanels', (_evt, hidden: boolean) => {
   if (mainWindow && !mainWindow.isDestroyed()) {
+    const saved = loadAllBounds().main;
     if (hidden) {
-      mainWindow.setSize(960, 88, true);
+      mainWindow.setSize(saved?.width ?? 960, 88, true);
     } else {
-      mainWindow.setSize(960, 850, true);
+      mainWindow.setSize(saved?.width ?? 960, Math.max(400, saved?.height ?? 850), true);
     }
   }
-  if (liveDataWindow && !liveDataWindow.isDestroyed()) {
-    if (hidden) liveDataWindow.hide();
-    else liveDataWindow.showInactive();
+  for (const win of panelWindows.values()) {
+    if (win.isDestroyed()) continue;
+    if (hidden) win.hide();
+    else win.showInactive();
   }
 });
 
 ipcMain.handle('overlay:togglePanel', async (_evt, panel: string, openSettings?: boolean) => {
-  if (panel === 'livedata') {
-    return openOrToggleLiveDataWindow(Boolean(openSettings));
+  if (panel === 'livedata' || panel === 'vs' || panel === 'route' || panel === 'nearby') {
+    return openOrTogglePanelWindow(panel, Boolean(openSettings));
   }
   return false;
 });

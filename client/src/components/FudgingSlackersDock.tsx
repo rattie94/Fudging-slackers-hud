@@ -1,29 +1,33 @@
 import React, { useState } from 'react';
 import {
+  Activity,
+  ArrowLeftRight,
+  ChevronDown,
   Eye,
   EyeOff,
   KeyRound,
   LayoutGrid,
   Lock,
+  Map as MapIcon,
   Minus,
   Power,
   Settings,
   Star,
   Unlock,
-  Activity,
-  ChevronDown,
+  Users,
 } from 'lucide-react';
+
+export type ModPanelId = 'livedata' | 'vs' | 'route' | 'nearby';
 
 interface FudgingSlackersDockProps {
   statusText: string;
-  isLiveDataOpen: boolean;
+  openPanels: Record<ModPanelId, boolean>;
   panelsHidden: boolean;
   alwaysOnTop: boolean;
   clickThrough: boolean;
   showSettings: boolean;
   isElectron: boolean;
-  onToggleLiveData: () => void;
-  onToggleLiveDataSettings?: () => void;
+  onTogglePanel: (panel: ModPanelId, openSettings?: boolean) => void;
   onTogglePanelsHidden: () => void;
   onToggleSettings: () => void;
   onOpenAuthModal: () => void;
@@ -54,14 +58,13 @@ export const FsLogoMark: React.FC<{ size?: 'sm' | 'md' }> = ({ size = 'md' }) =>
 
 export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
   statusText,
-  isLiveDataOpen,
+  openPanels,
   panelsHidden,
   alwaysOnTop,
   clickThrough,
   showSettings,
   isElectron,
-  onToggleLiveData,
-  onToggleLiveDataSettings,
+  onTogglePanel,
   onTogglePanelsHidden,
   onToggleSettings,
   onOpenAuthModal,
@@ -71,6 +74,18 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
   onQuit,
 }) => {
   const [panelsOpen, setPanelsOpen] = useState(false);
+
+  const panelItems: Array<{
+    id: ModPanelId;
+    label: string;
+    icon: React.FC<{ className?: string }>;
+    color: string;
+  }> = [
+    { id: 'livedata', label: 'Live Data Strip', icon: Activity, color: 'text-pink-400' },
+    { id: 'vs', label: 'VS Head-to-Head Pill', icon: ArrowLeftRight, color: 'text-amber-400' },
+    { id: 'route', label: 'Route & Finish Info', icon: MapIcon, color: 'text-pink-300' },
+    { id: 'nearby', label: 'Nearby Riders', icon: Users, color: 'text-emerald-400' },
+  ];
 
   return (
     <div
@@ -104,43 +119,50 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
           </button>
 
           {panelsOpen && (
-            <div className="absolute right-0 mt-2 w-56 rounded-xl border border-pink-500/50 bg-[#130819] p-1.5 shadow-2xl z-50">
+            <div className="absolute right-0 mt-2 w-64 rounded-xl border border-pink-500/50 bg-[#130819] p-1.5 shadow-2xl z-50 space-y-0.5">
+              {panelItems.map((item) => {
+                const Icon = item.icon;
+                const isOpen = openPanels[item.id];
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      onTogglePanel(item.id, false);
+                      setPanelsOpen(false);
+                    }}
+                    className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs font-semibold text-zinc-100 hover:bg-pink-500/15 transition"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Icon className={`h-3.5 w-3.5 ${item.color}`} />
+                      {item.label}
+                    </span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-mono-tabular ${
+                        isOpen
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-zinc-800 text-zinc-400'
+                      }`}
+                    >
+                      {isOpen ? 'OPEN' : 'OFF'}
+                    </span>
+                  </button>
+                );
+              })}
+
+              <div className="my-1 border-t border-pink-500/20" />
+
               <button
                 type="button"
                 onClick={() => {
-                  onToggleLiveData();
+                  onTogglePanel('livedata', true);
                   setPanelsOpen(false);
                 }}
-                className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs font-semibold text-zinc-100 hover:bg-pink-500/15 transition"
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-zinc-300 hover:bg-amber-500/15 hover:text-amber-300 transition"
               >
-                <span className="inline-flex items-center gap-2">
-                  <Activity className="h-3.5 w-3.5 text-pink-400" />
-                  Live Data Window
-                </span>
-                <span
-                  className={`rounded px-1.5 py-0.5 text-[10px] font-mono-tabular ${
-                    isLiveDataOpen
-                      ? 'bg-emerald-500/20 text-emerald-300'
-                      : 'bg-zinc-800 text-zinc-400'
-                  }`}
-                >
-                  {isLiveDataOpen ? 'OPEN' : 'OFF'}
-                </span>
+                <Settings className="h-3.5 w-3.5 text-amber-400" />
+                Live Data Settings
               </button>
-
-              {onToggleLiveDataSettings && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onToggleLiveDataSettings();
-                    setPanelsOpen(false);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-zinc-300 hover:bg-amber-500/15 hover:text-amber-300 transition"
-                >
-                  <Settings className="h-3.5 w-3.5 text-amber-400" />
-                  Live Data Settings
-                </button>
-              )}
             </div>
           )}
         </div>

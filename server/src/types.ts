@@ -48,7 +48,21 @@ export interface SauceNearbyRider {
   speedKmh: number;
   powerW: number;
   wkg: number | null;
+  heartrate: number | null;
   distanceKm: number;
+  isWatching?: boolean;
+}
+
+export interface RouteTelemetry {
+  worldName: string;
+  routeName: string;
+  totalKm: number;
+  riddenKm: number;
+  remainingKm: number;
+  climbingM: number;
+  expectedFinishSec: number | null;
+  progressPct: number;
+  elevationProfile: number[];
 }
 
 export interface ZwiftEventSubgroup {
@@ -158,6 +172,8 @@ export interface ChaseTelemetry {
   timingRows: TimingRow[];
   watching: SauceAthlete;
   groups: SauceGroup[];
+  nearby: SauceNearbyRider[];
+  route: RouteTelemetry;
   roster: RosterRider[];
   matchup: MatchupState;
 }

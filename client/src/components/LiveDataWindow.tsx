@@ -4,7 +4,8 @@ import type { ChaseTelemetry } from '../types';
 import { FsLogoMark } from './FudgingSlackersDock';
 
 export interface LiveDataSettings {
-  theme: 'FS Neon' | 'Semi' | 'Transparent';
+  theme: 'FS Neon' | 'FS Compact' | 'Semi' | 'Transparent';
+  compactStrip: boolean;
   fontScale: number;
   direction: 'horizontal' | 'vertical';
   alignment: 'left' | 'center' | 'right';
@@ -24,6 +25,7 @@ export interface LiveDataSettings {
 
 export const DEFAULT_LIVEDATA_SETTINGS: LiveDataSettings = {
   theme: 'FS Neon',
+  compactStrip: false,
   fontScale: 1.0,
   direction: 'horizontal',
   alignment: 'center',
@@ -229,18 +231,23 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
   }>;
 
   const isElectron = Boolean(window.electronOverlay?.isElectron);
+  const isCompactMode = settings.compactStrip || settings.theme === 'FS Compact';
 
   return (
     <div
-      className={`rounded-2xl border overflow-hidden ${borderStyle} ${
+      className={`group relative rounded-2xl border overflow-hidden ${borderStyle} ${
         standaloneWindow ? 'min-h-screen flex flex-col' : ''
       }`}
       style={{ backgroundColor: containerBg }}
     >
-      {/* Header Bar */}
+      {/* Header Bar (hidden in compact mode unless hovering or settings open) */}
       <div
-        className={`flex items-center justify-between border-b border-pink-500/25 px-3.5 py-2 ${
+        className={`flex items-center justify-between border-b border-pink-500/25 px-3.5 py-2 transition-opacity ${
           standaloneWindow && isElectron ? 'drag-region' : ''
+        } ${
+          isCompactMode && !settingsOpen
+            ? 'hidden group-hover:flex'
+            : 'flex'
         }`}
       >
         <div className="flex items-center gap-2.5">
@@ -296,14 +303,31 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
 
       {/* Metrics Strip / Grid */}
       <div
-        className={`p-3 flex ${
+        className={`${isCompactMode ? 'px-2.5 py-2' : 'p-3'} flex ${
           settings.direction === 'vertical' ? 'flex-col gap-2' : 'flex-wrap gap-2'
-        } ${alignCls}`}
+        } ${alignCls} ${isCompactMode && standaloneWindow && isElectron ? 'drag-region' : ''}`}
       >
         {metrics.map((m) => {
           const Icon = m.icon;
-          const valPx = Math.round(26 * settings.fontScale);
+          const valPx = Math.round((isCompactMode ? 30 : 26) * settings.fontScale);
           const lblPx = Math.max(9, Math.round(10 * settings.fontScale));
+
+          if (isCompactMode) {
+            return (
+              <div
+                key={m.key}
+                className={`rounded-lg border ${m.border} bg-[#140a1a]/90 px-3 py-1.5 flex items-baseline gap-1 font-mono-tabular font-bold leading-none`}
+              >
+                <span className={m.color} style={{ fontSize: `${valPx}px` }}>
+                  {m.value}
+                </span>
+                <span className="text-[11px] text-zinc-300 font-semibold lowercase">
+                  {m.unit.replace('KM/H', 'kph').replace('W/KG', 'wkg')}
+                </span>
+              </div>
+            );
+          }
+
           return (
             <div
               key={m.key}
@@ -345,6 +369,7 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
                 className="rounded border border-zinc-700 bg-[#180e22] px-2.5 py-1 text-zinc-100"
               >
                 <option value="FS Neon">FS Neon</option>
+                <option value="FS Compact">FS Compact</option>
                 <option value="Semi">Semi</option>
                 <option value="Transparent">Transparent</option>
               </select>
@@ -428,6 +453,16 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
           </div>
 
           <div className="border-t border-zinc-800 pt-2.5 flex flex-wrap items-center justify-between gap-3">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.compactStrip}
+                onChange={(e) => update('compactStrip', e.target.checked)}
+                className="h-3.5 w-3.5 accent-pink-500"
+              />
+              <span className="text-zinc-300">Compact strip (hover header)</span>
+            </label>
+
             <label className="flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"

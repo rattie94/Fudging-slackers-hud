@@ -357,6 +357,9 @@ export class ZwiftApiProvider {
         ? new Date(new Date(targetStartIso).getTime() + delaySec * 1000).toISOString()
         : null);
 
+    this.engine.setRouteMeta({
+      routeName: found.name,
+    });
     this.engine.updateMatchup({ deficitSec: delaySec });
     this.engine.updateConfig({
       chaserPen: `PEN ${clean(chaserPenLabel)}`,

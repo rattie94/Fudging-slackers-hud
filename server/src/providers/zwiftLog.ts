@@ -189,7 +189,9 @@ export class ZwiftLogWatcher {
     if (loadLevelMatch) {
       const id = Number(loadLevelMatch[1]);
       if (id > 0) {
-        this.snapshot.detectedWorld = WORLD_NAMES[id] || `World ${id}`;
+        const worldName = WORLD_NAMES[id] || `World ${id}`;
+        this.snapshot.detectedWorld = worldName;
+        this.engine.setRouteMeta({ worldName });
         updated = true;
       }
     }
@@ -197,7 +199,9 @@ export class ZwiftLogWatcher {
     // Fallback live world hint from HUD_Notify lines
     const hudWorldMatch = line.match(/HUD_Notify:.*\bis now riding in\s+([A-Za-z0-9 ]+)/i);
     if (hudWorldMatch && !this.snapshot.detectedWorld) {
-      this.snapshot.detectedWorld = hudWorldMatch[1].trim();
+      const worldName = hudWorldMatch[1].trim();
+      this.snapshot.detectedWorld = worldName;
+      this.engine.setRouteMeta({ worldName });
       updated = true;
     }
 
