@@ -16,7 +16,8 @@ export type PinStyleId =
   | 'heart'
   | 'bolt'
   | 'flame'
-  | 'leaf';
+  | 'leaf'
+  | 'fs-logo';
 
 export interface PinSettings {
   pinSize: number; // 0.5..2.5 (default 1)
@@ -106,6 +107,7 @@ export const PIN_STYLES: Array<{ id: PinStyleId; label: string }> = [
   { id: 'bolt', label: 'Lightning' },
   { id: 'flame', label: 'Flame' },
   { id: 'leaf', label: 'Leaf' },
+  { id: 'fs-logo', label: 'FS Logo' },
 ];
 
 export function getCategoryColor(pen: string, wkg: number | null): string {
@@ -163,6 +165,38 @@ export const PinGlyph: React.FC<{
       >
         {val.slice(0, 4)}
       </span>
+    );
+  }
+
+  if (styleId === 'fs-logo') {
+    const iconDim = Math.max(14, Math.round(sizePx * 0.78));
+    const stemH = Math.max(5, Math.round(sizePx * 0.28));
+    return (
+      <div className="flex flex-col items-center leading-none">
+        <div
+          style={{
+            width: iconDim,
+            height: iconDim,
+            borderColor: color,
+            boxShadow: `0 0 8px ${color}aa`,
+          }}
+          className="rounded-full border-[1.5px] bg-[#120616]/90 p-[1.5px] flex items-center justify-center overflow-hidden"
+        >
+          <img
+            src="/fs-logo.png"
+            alt="FS"
+            draggable={false}
+            className="h-full w-full object-contain"
+          />
+        </div>
+        <div
+          style={{
+            height: stemH,
+            backgroundColor: color,
+          }}
+          className="w-[2px] rounded-b-full shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
+        />
+      </div>
     );
   }
 
@@ -631,7 +665,7 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
         {/* Choose your pin style — 15 selectable pin icons (Photo 1 exact row) */}
         <div className="space-y-2">
           <div className="font-semibold text-zinc-200">Choose your pin style</div>
-          <div className="grid grid-cols-5 sm:grid-cols-8 md:grid-cols-15 gap-1.5">
+          <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
             {PIN_STYLES.map((st) => {
               const selected = pins.pinStyle === st.id && !pins.useCustomPin;
               return (
