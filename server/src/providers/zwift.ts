@@ -1918,23 +1918,43 @@ export class ZwiftApiProvider {
           activePlayer.speedKmh !== undefined)
       ) {
         gotLiveRelay = true;
-        const loopMeta = this.engine.getRouteLoopMeta();
         const rawRiddenKm =
           activePlayer.distance !== undefined ? Number((activePlayer.distance / 1000).toFixed(2)) : 0;
+        if (activePlayer.altitudeM !== undefined) {
+          this.engine.recordLiveElevation(rawRiddenKm, activePlayer.altitudeM, athleteMeta.id);
+        }
 
+        const freshLoopMeta = this.engine.getRouteLoopMeta();
         let totalKm = this.engine.getConfig().courseTotalKm;
         let effectiveRiddenKm = rawRiddenKm;
         let nextTotalKm: number | undefined;
+        let shouldUpdateCourseKm = true;
 
-        if (loopMeta.lap && loopMeta.lapKm > 0 && !this.engine.getStatus().zwiftUser?.activeEventId) {
-          if (rawRiddenKm > loopMeta.firstLapKm) {
-            const wrapped = (rawRiddenKm - loopMeta.leadInKm) % loopMeta.lapKm;
-            effectiveRiddenKm = Number(wrapped.toFixed(2));
-            totalKm = loopMeta.lapKm;
-            nextTotalKm = loopMeta.lapKm;
+        // If riding yourself and Zwift Log.txt reported an exact route checkpoint recently (<20s),
+        // preserve that exact checkpoint position instead of overwriting with raw odometer modulo!
+        const hasFreshLogCheckpoint =
+          !isWatchingOther &&
+          freshLoopMeta.lastCheckpointAtMs > 0 &&
+          now - freshLoopMeta.lastCheckpointAtMs < 20_000;
+
+        if (hasFreshLogCheckpoint) {
+          shouldUpdateCourseKm = false;
+        } else if (
+          freshLoopMeta.lap &&
+          freshLoopMeta.lapKm > 0 &&
+          !this.engine.getStatus().zwiftUser?.activeEventId
+        ) {
+          const lapKm = freshLoopMeta.lapKm;
+          const freeLeadIn = freshLoopMeta.leadInFreeRideKm ?? 0;
+          if (rawRiddenKm > freshLoopMeta.firstLapKm) {
+            const baseMod = ((rawRiddenKm - freeLeadIn) % lapKm + lapKm) % lapKm;
+            const phase = freshLoopMeta.lapPhaseOffsetKm ?? 0;
+            effectiveRiddenKm = Number((((baseMod + phase) % lapKm + lapKm) % lapKm).toFixed(2));
+            totalKm = lapKm;
+            nextTotalKm = lapKm;
           } else {
-            totalKm = loopMeta.firstLapKm;
-            nextTotalKm = loopMeta.firstLapKm;
+            totalKm = freshLoopMeta.firstLapKm;
+            nextTotalKm = freshLoopMeta.firstLapKm;
           }
         }
 
@@ -1952,9 +1972,6 @@ export class ZwiftApiProvider {
             ...(WORLD_NAMES[activeWorldId] ? { worldName: WORLD_NAMES[activeWorldId] } : {}),
           });
         }
-        if (activePlayer.altitudeM !== undefined) {
-          this.engine.recordLiveElevation(rawRiddenKm, activePlayer.altitudeM, athleteMeta.id);
-        }
 
         this.ingestTelemetryFrame({
           athlete: athleteMeta,
@@ -1969,7 +1986,7 @@ export class ZwiftApiProvider {
               activePlayer.groupId ?? (isWatchingOther ? watchedSubgroupId : me.eventSubgroupId) ?? 0,
           },
           ...(nextTotalKm !== undefined ? { courseTotalKm: nextTotalKm } : {}),
-          courseRemainingKm: remainingKm,
+          ...(shouldUpdateCourseKm ? { courseRemainingKm: remainingKm } : {}),
         });
 
         const worldLabel = WORLD_NAMES[activeWorldId] || `World ${activeWorldId}`;

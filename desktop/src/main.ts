@@ -245,7 +245,8 @@ function applyPositionsLock(locked: boolean) {
     if (id === 'settings' || win.isDestroyed()) continue;
     try {
       win.setMovable(!locked);
-      win.setResizable(!locked);
+      // Note: Do NOT call win.setResizable(false) on Windows transparent frameless windows,
+      // as toggling resizable triggers a Win32 DWM white titlebar glitch.
     } catch {
       // ignore
     }
@@ -382,9 +383,9 @@ async function openPanelWindow(
       await existing.loadURL(`${getBaseUrl()}/?panel=${panelId}&settings=1`);
       if (panelId === 'chasehud') {
         const b = existing.getBounds();
-        existing.setSize(Math.max(b.width, 820), Math.max(b.height, 700), true);
+        existing.setSize(Math.max(b.width, 820), Math.max(b.height, 700), false);
       } else {
-        existing.setSize(panelId === 'route' ? 860 : 760, 560, true);
+        existing.setSize(panelId === 'route' ? 860 : 760, 560, false);
       }
     }
     existing.show();
@@ -426,7 +427,7 @@ async function openPanelWindow(
     ...(isTransparent ? {} : { backgroundColor: '#120616' }),
     alwaysOnTop: true,
     hasShadow: !isTransparent,
-    resizable: !lockThis,
+    resizable: true,
     movable: !lockThis,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -555,7 +556,7 @@ ipcMain.handle('overlay:resetPanelBounds', (_evt, panel: string) => {
   const win = panelWindows.get(panel as PanelId);
   if (win && !win.isDestroyed()) {
     const def = PANEL_DEFAULTS[panel as PanelId];
-    win.setSize(def.width, def.height, true);
+    win.setSize(def.width, def.height, false);
     win.center();
   }
   return true;
@@ -566,7 +567,7 @@ ipcMain.handle('overlay:resetAllBounds', () => {
   for (const [id, win] of panelWindows.entries()) {
     if (win.isDestroyed()) continue;
     const def = PANEL_DEFAULTS[id];
-    win.setSize(def.width, def.height, true);
+    win.setSize(def.width, def.height, false);
     win.center();
   }
   return true;
@@ -702,7 +703,10 @@ ipcMain.handle('overlay:resizeSelf', (evt, width: number | null, height: number)
     preExpandY.delete(win);
   }
 
-  win.setBounds({ x: current.x, y: nextY, width: nextW, height: nextH }, true);
+  if (nextW !== current.width || nextH !== current.height || nextY !== current.y) {
+    // Always pass animate=false on Windows to prevent Win32 DWM white titlebar flash
+    win.setBounds({ x: current.x, y: nextY, width: nextW, height: nextH }, false);
+  }
 });
 
 ipcMain.on('overlay:minimize', (evt) => {

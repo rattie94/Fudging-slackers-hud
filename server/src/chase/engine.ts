@@ -425,6 +425,8 @@ export class ChaseEngine {
     lap: boolean;
     lapKm: number;
     leadInKm: number;
+    leadInFreeRideKm: number;
+    lastCheckpointAtMs: number;
     climbingM: number;
     gradePct: number;
     currentAltM?: number;
@@ -436,12 +438,17 @@ export class ChaseEngine {
     lap: true,
     lapKm: 25.46,
     leadInKm: 2.28,
+    leadInFreeRideKm: 0,
+    lastCheckpointAtMs: 0,
     climbingM: 12,
     gradePct: 0.0,
     segments: [],
     elevationProfile: [],
   };
   private lastAltSample: { km: number; alt: number; riderId?: number } | null = null;
+  private altTrackHistory: Array<{ km: number; alt: number }> = [];
+  private altTrackRiderId: number | null = null;
+  private lapPhaseOffsetKm: number | null = null;
   private watching: SauceAthlete;
   private roster: RosterRider[] = [];
   private matchup: MatchupState = {
@@ -1167,7 +1174,10 @@ export class ChaseEngine {
       lap: this.routeMeta.lap,
       lapKm: this.routeMeta.lapKm,
       leadInKm: this.routeMeta.leadInKm,
-      firstLapKm: Number((this.routeMeta.lapKm + this.routeMeta.leadInKm).toFixed(2)),
+      leadInFreeRideKm: this.routeMeta.leadInFreeRideKm,
+      lastCheckpointAtMs: this.routeMeta.lastCheckpointAtMs,
+      lapPhaseOffsetKm: this.lapPhaseOffsetKm,
+      firstLapKm: Number((this.routeMeta.lapKm + this.routeMeta.leadInFreeRideKm).toFixed(2)),
     };
   }
 
@@ -1184,12 +1194,18 @@ export class ChaseEngine {
       this.routeMeta.lap = resolved.lap;
       this.routeMeta.lapKm = resolved.totalKm;
       this.routeMeta.leadInKm = resolved.leadInKm;
+      this.routeMeta.leadInFreeRideKm = resolved.leadInFreeRideKm;
       this.routeMeta.segments = resolved.segments;
       if (!sameRoute || this.routeMeta.elevationProfile.length === 0) {
         this.routeMeta.elevationProfile = resolved.baselineProfile;
         this.lastAltSample = null;
+        this.altTrackHistory = [];
+        this.lapPhaseOffsetKm = null;
       }
-      this.config.courseTotalKm = Number((resolved.totalKm + resolved.leadInKm).toFixed(2));
+      const effectiveLeadIn = this.status.zwiftUser?.activeEventId
+        ? resolved.leadInKm
+        : resolved.leadInFreeRideKm;
+      this.config.courseTotalKm = Number((resolved.totalKm + effectiveLeadIn).toFixed(2));
     } else if (query.name) {
       this.routeMeta.routeName = query.name;
     }
@@ -1202,14 +1218,35 @@ export class ChaseEngine {
       const frac = Math.max(0, Math.min(1, checkpoint / totalCheckpoints));
       const remaining = Math.max(0, this.config.courseTotalKm * (1 - frac));
       this.config.courseKm = Number(remaining.toFixed(2));
+      this.routeMeta.lastCheckpointAtMs = Date.now();
     }
+  }
+
+  private sampleProfileAlt(km: number): number {
+    const pts = this.routeMeta.elevationProfile;
+    if (pts.length === 0) return 0;
+    const total = this.routeMeta.lapKm || pts[pts.length - 1].km || 1;
+    const wrapped = ((km % total) + total) % total;
+    if (wrapped <= pts[0].km) return pts[0].alt;
+    if (wrapped >= pts[pts.length - 1].km) return pts[pts.length - 1].alt;
+    // Binary search for fast correlation
+    let lo = 0;
+    let hi = pts.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (pts[mid].km <= wrapped) lo = mid;
+      else hi = mid;
+    }
+    const span = Math.max(0.0001, pts[hi].km - pts[lo].km);
+    const t = (wrapped - pts[lo].km) / span;
+    return pts[lo].alt + t * (pts[hi].alt - pts[lo].alt);
   }
 
   public recordLiveElevation(distanceKm: number, altitudeM: number, riderId?: number) {
     if (!Number.isFinite(altitudeM) || !Number.isFinite(distanceKm)) return;
     this.routeMeta.currentAltM = Number(altitudeM.toFixed(1));
 
-    // Reset grade baseline when switching watched riders or jumping in distance
+    // Reset grade & altitude correlation track when switching watched riders or jumping in distance
     if (
       !this.lastAltSample ||
       (riderId !== undefined && this.lastAltSample.riderId !== riderId) ||
@@ -1218,6 +1255,11 @@ export class ChaseEngine {
       this.lastAltSample = { km: distanceKm, alt: altitudeM, riderId };
       this.routeMeta.gradePct = 0;
       this.watching.state.grade = 0;
+      if (riderId !== undefined && riderId !== this.altTrackRiderId) {
+        this.altTrackRiderId = riderId;
+        this.altTrackHistory = [{ km: distanceKm, alt: altitudeM }];
+        this.lapPhaseOffsetKm = null;
+      }
       return;
     }
 
@@ -1230,6 +1272,50 @@ export class ChaseEngine {
       this.routeMeta.gradePct = finalGrade;
       this.watching.state.grade = finalGrade;
       this.lastAltSample = { km: distanceKm, alt: altitudeM, riderId };
+
+      // Record rolling altitude fingerprint for automatic multi-lap/RoboPacer phase locking
+      this.altTrackHistory.push({ km: distanceKm, alt: altitudeM });
+      if (this.altTrackHistory.length > 24) {
+        this.altTrackHistory.shift();
+      }
+
+      const lapKm = this.routeMeta.lapKm;
+      if (
+        this.routeMeta.lap &&
+        lapKm > 2 &&
+        distanceKm > lapKm &&
+        this.routeMeta.elevationProfile.length >= 40 &&
+        this.altTrackHistory.length >= 6
+      ) {
+        const latest = this.altTrackHistory[this.altTrackHistory.length - 1];
+        const spanKm = latest.km - this.altTrackHistory[0].km;
+        if (spanKm >= 0.2) {
+          // Search across the lap in 0.1km steps for the best-fitting real elevation window
+          let bestErr = Infinity;
+          let bestRouteKm = 0;
+          const step = 0.1;
+          for (let candKm = 0; candKm < lapKm; candKm += step) {
+            let err = 0;
+            for (const s of this.altTrackHistory) {
+              const deltaBack = latest.km - s.km;
+              const expectedAlt = this.sampleProfileAlt(candKm - deltaBack);
+              const diff = s.alt - expectedAlt;
+              err += diff * diff;
+              if (err > bestErr) break;
+            }
+            if (err < bestErr) {
+              bestErr = err;
+              bestRouteKm = candKm;
+            }
+          }
+          const rmsErr = Math.sqrt(bestErr / this.altTrackHistory.length);
+          if (rmsErr <= 3.5) {
+            const rawMod = ((latest.km % lapKm) + lapKm) % lapKm;
+            const offset = ((bestRouteKm - rawMod) % lapKm + lapKm) % lapKm;
+            this.lapPhaseOffsetKm = Number(offset.toFixed(2));
+          }
+        }
+      }
     }
   }
 

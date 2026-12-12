@@ -320,8 +320,9 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const routeMaxAlt = Math.max(...pts.map((p) => p.alt));
   const displayedMaxAlt = settings.showRouteMaxZoomed ? rawMaxAlt : routeMaxAlt;
 
-  // Y-Axis minimum (e.g. 200m) keeps flat courses low and sleek at the bottom just like Photo 4!
-  const yRange = Math.max(rawMaxAlt - minAlt, Math.max(20, settings.yAxisMin));
+  // Scale Y-axis cleanly so flat routes like Big Flat 8 (-6m..28m) show real terrain contours
+  // without getting squished flat, while steep climbs like Alpe du Zwift fill the full height!
+  const yRange = Math.max(rawMaxAlt - minAlt, Math.max(25, settings.yAxisMin * 0.45));
   const currentAlt = route.currentAltM ?? interpolateAlt(pts, riddenKm);
 
   const W = 1200;
@@ -587,8 +588,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const dataFontPx = Math.max(12, Math.round(14 + settings.fontScale * 6));
   const controlsVisibility =
     settingsOpen || pinsOpen || styleOpen || !theme.autoHideHeader
-      ? 'opacity-100 pointer-events-auto'
-      : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto';
+      ? 'flex'
+      : 'hidden group-hover:flex';
 
   return (
     <div
@@ -604,7 +605,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
     >
       {/* Sleek Auto-Hide Hover Titlebar (drag-region ONLY on left title so buttons ALWAYS click cleanly!) */}
       <div
-        className={`absolute top-0 left-0 right-0 z-40 flex items-center justify-between bg-[#1e1e24]/95 px-3 py-1 border-b border-white/10 transition-opacity ${controlsVisibility}`}
+        className={`absolute top-0 left-0 right-0 z-40 items-center justify-between bg-[#1e1e24]/95 px-3 py-1 border-b border-white/10 ${controlsVisibility}`}
       >
         <div
           className={`flex items-center gap-2 flex-1 min-w-0 pr-2 ${

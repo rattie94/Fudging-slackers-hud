@@ -1,4 +1,5 @@
 import { routes, segments } from 'zwift-data';
+import { routes as routeStreams, segments as segmentStreams } from 'zwift-data/streams';
 import type { RouteElevationPoint, RouteSegmentInfo } from '../types.js';
 
 export interface ResolvedZwiftRoute {
@@ -7,6 +8,7 @@ export interface ResolvedZwiftRoute {
   world: string;
   totalKm: number;
   leadInKm: number;
+  leadInFreeRideKm: number;
   elevationM: number;
   lap: boolean;
   segments: RouteSegmentInfo[];
@@ -14,6 +16,14 @@ export interface ResolvedZwiftRoute {
 }
 
 const segmentBySlug = new Map(segments.map((s) => [s.slug, s]));
+const routeStreamMap = routeStreams as Record<
+  string,
+  { distance?: number[]; altitude?: number[]; latlng?: Array<[number, number]> } | undefined
+>;
+const segStreamMap = segmentStreams as Record<
+  string,
+  { distance?: number[]; altitude?: number[]; latlng?: Array<[number, number]> } | undefined
+>;
 
 function normalizeName(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -34,6 +44,104 @@ const WORLD_DISPLAY: Record<string, string> = {
   scotland: 'Scotland',
 };
 
+function buildRealProfileFromStream(
+  slug: string,
+  totalKm: number
+): RouteElevationPoint[] | null {
+  const stream = routeStreamMap[slug];
+  if (!stream?.distance?.length || !stream?.altitude?.length) return null;
+
+  const dist = stream.distance;
+  const alt = stream.altitude;
+  const n = Math.min(dist.length, alt.length);
+  if (n < 10) return null;
+
+  const maxStreamM = dist[n - 1] || totalKm * 1000;
+  const scaleToRoute = maxStreamM > 100 ? (totalKm * 1000) / maxStreamM : 1;
+
+  // Resample smoothly to ~220 crisp points with true smoothed local climb grade
+  const targetCount = 220;
+  const pts: RouteElevationPoint[] = [];
+  let cursor = 0;
+
+  for (let i = 0; i <= targetCount; i++) {
+    const targetM = (i / targetCount) * maxStreamM;
+    while (cursor < n - 2 && dist[cursor + 1] < targetM) {
+      cursor++;
+    }
+    const d0 = dist[cursor];
+    const d1 = dist[cursor + 1] ?? d0 + 1;
+    const t = d1 > d0 ? Math.max(0, Math.min(1, (targetM - d0) / (d1 - d0))) : 0;
+    const a = alt[cursor] + t * ((alt[cursor + 1] ?? alt[cursor]) - alt[cursor]);
+    const km = Number(((targetM * scaleToRoute) / 1000).toFixed(3));
+    pts.push({ km, alt: Number(a.toFixed(1)), grade: 0 });
+  }
+
+  // Compute smoothed local grade across ±2 sample window (~150-300m depending on route)
+  for (let i = 0; i < pts.length; i++) {
+    const i0 = Math.max(0, i - 2);
+    const i1 = Math.min(pts.length - 1, i + 2);
+    const dkM = (pts[i1].km - pts[i0].km) * 1000;
+    const dAlt = pts[i1].alt - pts[i0].alt;
+    const rawGrade = dkM > 5 ? (dAlt / dkM) * 100 : 0;
+    pts[i].grade = Number(Math.max(-20, Math.min(22, rawGrade)).toFixed(1));
+  }
+
+  return pts;
+}
+
+function detectArchSegmentsFromStream(
+  slug: string,
+  world: string,
+  existingSlugs: Set<string>,
+  totalKm: number
+): RouteSegmentInfo[] {
+  const rs = routeStreamMap[slug];
+  if (!rs?.latlng?.length || !rs?.distance?.length) return [];
+
+  const maxStreamM = rs.distance[rs.distance.length - 1] || totalKm * 1000;
+  const scaleToRoute = maxStreamM > 100 ? (totalKm * 1000) / maxStreamM : 1;
+  const found: RouteSegmentInfo[] = [];
+
+  for (const seg of segments) {
+    if (seg.world !== world || existingSlugs.has(seg.slug)) continue;
+    const ss = segStreamMap[seg.slug];
+    if (!ss?.latlng?.length) continue;
+    const [sLat, sLng] = ss.latlng[0];
+    const [eLat, eLng] = ss.latlng[ss.latlng.length - 1];
+
+    let bestDistM = Infinity;
+    let bestKm = 0;
+    for (let i = 0; i < rs.latlng.length; i += 2) {
+      const [la, ln] = rs.latlng[i];
+      const dm = Math.hypot((la - sLat) * 111000, (ln - sLng) * 109000);
+      if (dm < bestDistM) {
+        bestDistM = dm;
+        bestKm = (rs.distance[i] * scaleToRoute) / 1000;
+      }
+    }
+
+    // Match arch checkpoints (like Hilly Loop Reverse arch at 13.84km on Big Flat 8)
+    const isLoopArch = Math.hypot((eLat - sLat) * 111000, (eLng - sLng) * 109000) < 25;
+    if (bestDistM <= 12 && isLoopArch && bestKm > 0.5 && bestKm < totalKm - 0.5) {
+      // Avoid adding both forward and reverse loop arches at the exact same coordinate
+      const alreadyNear = found.some((f) => Math.abs(f.fromKm - bestKm) < 0.25);
+      if (!alreadyNear) {
+        found.push({
+          name: seg.name,
+          slug: seg.slug,
+          type: 'segment',
+          fromKm: Number(bestKm.toFixed(3)),
+          toKm: Number(Math.min(totalKm, bestKm + 0.05).toFixed(3)),
+          lengthM: 50,
+          avgIncline: seg.avgIncline ?? 0,
+        });
+      }
+    }
+  }
+  return found;
+}
+
 function buildBaselineProfile(
   totalKm: number,
   elevationM: number,
@@ -47,13 +155,11 @@ function buildBaselineProfile(
     const km = Number(((i / count) * totalKm).toFixed(2));
     const stepKm = totalKm / count;
 
-    // Check if inside any known route segment (sprint/climb) to shape accurate grade
     const activeSeg = routeSegs.find((seg) => km >= seg.fromKm && km <= seg.toKm);
     let grade = 0.2;
     if (activeSeg) {
       grade = activeSeg.avgIncline;
     } else {
-      // Gentle rolling undulation scaled by total route elevation
       const amp = Math.min(4.5, Math.max(0.4, (elevationM / Math.max(5, totalKm)) * 0.14));
       grade = Number((Math.sin((i / count) * Math.PI * 5) * amp).toFixed(1));
     }
@@ -74,30 +180,35 @@ export function findZwiftRoute(query: { id?: number; name?: string }): ResolvedZ
   }
   if (!match) return null;
 
-  const routeSegs: RouteSegmentInfo[] = (match.segmentsOnRoute ?? [])
-    .map((entry) => {
-      const seg = segmentBySlug.get(entry.segment);
-      const lengthM = Math.max(
-        50,
-        Math.round((entry.to - entry.from) * 1000) || Math.round((seg?.distance ?? 0.4) * 1000)
-      );
-      const rawType = seg?.type ?? 'segment';
-      const type: RouteSegmentInfo['type'] =
-        rawType === 'sprint' ? 'sprint' : rawType === 'climb' ? 'climb' : 'segment';
-      return {
-        name: seg?.name ?? entry.segment,
-        slug: entry.segment,
-        type,
-        fromKm: Number(entry.from.toFixed(3)),
-        toKm: Number(entry.to.toFixed(3)),
-        lengthM,
-        avgIncline: seg?.avgIncline ?? (type === 'climb' ? 5.2 : 0.2),
-      };
-    })
-    .sort((a, b) => a.fromKm - b.fromKm);
-
   const totalKm = Math.max(1, match.distance || 20);
+  const routeSegs: RouteSegmentInfo[] = (match.segmentsOnRoute ?? []).map((entry) => {
+    const seg = segmentBySlug.get(entry.segment);
+    const lengthM = Math.max(
+      50,
+      Math.round((entry.to - entry.from) * 1000) || Math.round((seg?.distance ?? 0.4) * 1000)
+    );
+    const rawType = seg?.type ?? 'segment';
+    const type: RouteSegmentInfo['type'] =
+      rawType === 'sprint' ? 'sprint' : rawType === 'climb' ? 'climb' : 'segment';
+    return {
+      name: seg?.name ?? entry.segment,
+      slug: entry.segment,
+      type,
+      fromKm: Number(entry.from.toFixed(3)),
+      toKm: Number(entry.to.toFixed(3)),
+      lengthM,
+      avgIncline: seg?.avgIncline ?? (type === 'climb' ? 5.2 : 0.2),
+    };
+  });
+
+  const existingSlugs = new Set(routeSegs.map((s) => s.slug));
+  const extraArches = match.slug
+    ? detectArchSegmentsFromStream(match.slug, match.world, existingSlugs, totalKm)
+    : [];
+  const allSegments = [...routeSegs, ...extraArches].sort((a, b) => a.fromKm - b.fromKm);
+
   const elevationM = match.elevation ?? 50;
+  const realProfile = match.slug ? buildRealProfileFromStream(match.slug, totalKm) : null;
 
   return {
     id: match.id ?? 0,
@@ -105,9 +216,10 @@ export function findZwiftRoute(query: { id?: number; name?: string }): ResolvedZ
     world: WORLD_DISPLAY[match.world] || match.world,
     totalKm,
     leadInKm: match.leadInDistance ?? 0,
+    leadInFreeRideKm: match.leadInDistanceFreeRide ?? 0,
     elevationM,
     lap: Boolean(match.lap),
-    segments: routeSegs,
-    baselineProfile: buildBaselineProfile(totalKm, elevationM, routeSegs),
+    segments: allSegments,
+    baselineProfile: realProfile ?? buildBaselineProfile(totalKm, elevationM, allSegments),
   };
 }
