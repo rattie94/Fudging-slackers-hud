@@ -44,6 +44,15 @@ export interface ZwiftLoginRequest {
   monitorPassword?: string;
 }
 
+function parseZwiftWeightKg(
+  p?: { weight?: number | null; weightInGrams?: number | null } | null
+): number | null {
+  const raw = (p?.weight && p.weight > 0 ? p.weight : p?.weightInGrams) ?? 0;
+  if (!raw || raw <= 0) return null;
+  const kg = raw > 300 ? raw / 1000 : raw;
+  return kg >= 20 && kg <= 250 ? Number(kg.toFixed(1)) : null;
+}
+
 export class ZwiftApiProvider {
   private mainTokens: ZwiftTokens | null = null;
   private monitorTokens: ZwiftTokens | null = null;
@@ -52,6 +61,7 @@ export class ZwiftApiProvider {
     id: number;
     firstName: string;
     lastName: string;
+    weight?: number;
     weightInGrams?: number;
     ftp?: number;
     worldId?: number;
@@ -453,6 +463,8 @@ export class ZwiftApiProvider {
     }
 
     // Update watched rider's real-time power/speed/HR/cadence/draft directly from the relay stream
+    const watchedProfEarly = watchedId ? this.profileCache.get(watchedId) : undefined;
+    const watchedWeightKg = watchedProfEarly?.weightKg ?? tel.watching.weightKg ?? null;
     if (watchedUdp && watchedId) {
       const estDraftPct = Math.min(34, draftersAhead > 0 ? Math.min(34, 14 + draftersAhead * 4) : 0);
       // Zwift PlayerState.draft (f10) is a 0..250 draft factor (~0.2% per unit -> 120 = 24%, max ~40%)
@@ -464,9 +476,10 @@ export class ZwiftApiProvider {
         ...tel.watching,
         id: watchedId,
         fullName:
-          (watchedId ? this.profileCache.get(watchedId)?.fullName : undefined) ||
+          watchedProfEarly?.fullName ||
           this.activeWatchedName ||
           tel.watching.fullName,
+        weightKg: watchedWeightKg,
         state: {
           ...tel.watching.state,
           power: watchedUdp.power ?? tel.watching.state.power,
@@ -512,8 +525,8 @@ export class ZwiftApiProvider {
     }
 
     const wPower = watchedEntry?.power ?? tel.watching.state.power;
-    const wWeight = tel.watching.weightKg || 75;
-    const watchedProf = watchedId ? this.profileCache.get(watchedId) : undefined;
+    const watchedProf = watchedProfEarly;
+    const wWeight = watchedWeightKg || 75;
     const watchedAvatar =
       watchedProf?.avatarUrl ??
       (watchedId && this.profile?.id === watchedId ? this.profile.imageSrc ?? null : null);
@@ -783,6 +796,7 @@ export class ZwiftApiProvider {
       id: number;
       firstName: string;
       lastName: string;
+      weight?: number;
       weightInGrams?: number;
       ftp?: number;
       worldId?: number;
@@ -790,18 +804,19 @@ export class ZwiftApiProvider {
       imageSrc?: string;
     }>('/profiles/me');
 
+    const meWeightKg = parseZwiftWeightKg(me);
     this.profile = me;
     this.profileCache.set(me.id, {
       id: me.id,
       firstName: me.firstName ?? '',
       lastName: me.lastName ?? '',
       fullName: `${me.firstName ?? ''} ${me.lastName ?? ''}`.trim() || `Rider #${me.id}`,
-      weightKg: me.weightInGrams ? Number((me.weightInGrams / 1000).toFixed(1)) : null,
+      weightKg: meWeightKg,
       ftp: me.ftp ?? null,
       avatarUrl: me.imageSrc && /^https?:\/\//i.test(me.imageSrc) ? me.imageSrc : null,
     });
 
-    const weightKg = me.weightInGrams ? Number((me.weightInGrams / 1000).toFixed(1)) : null;
+    const weightKg = meWeightKg;
     if (weightKg) {
       this.engine.updateConfig({ riderWeightKg: weightKg });
     }
@@ -957,6 +972,7 @@ export class ZwiftApiProvider {
       id: number;
       firstName: string;
       lastName: string;
+      weight?: number;
       weightInGrams?: number;
       riding?: boolean;
       worldId?: number;
@@ -985,13 +1001,14 @@ export class ZwiftApiProvider {
           id: number;
           firstName?: string;
           lastName?: string;
+          weight?: number;
           weightInGrams?: number;
         }>
       >(`/events/subgroups/entrants/${sg.id}?limit=30`).catch(() => []);
 
       for (const e of entrants) {
         const name = `${e.firstName ?? ''} ${e.lastName ?? ''}`.trim() || `ZWIFT #${e.id}`;
-        const weightKg = e.weightInGrams ? Number((e.weightInGrams / 1000).toFixed(1)) : null;
+        const weightKg = parseZwiftWeightKg(e);
         this.engine.addRosterRider({
           id: e.id,
           name: name.toUpperCase(),
@@ -1123,7 +1140,7 @@ export class ZwiftApiProvider {
         firstName: p.firstName ?? '',
         lastName: p.lastName ?? '',
         fullName,
-        weightKg: p.weightInGrams ? Number((p.weightInGrams / 1000).toFixed(1)) : null,
+        weightKg: parseZwiftWeightKg(p),
         ftp: null as number | null,
         avatarUrl,
       };
@@ -1780,9 +1797,7 @@ export class ZwiftApiProvider {
         firstName: this.profile.firstName,
         lastName: this.profile.lastName,
         fullName: `${this.profile.firstName} ${this.profile.lastName}`.trim(),
-        weightKg: this.profile.weightInGrams
-          ? Number((this.profile.weightInGrams / 1000).toFixed(1))
-          : null,
+        weightKg: parseZwiftWeightKg(this.profile),
       };
 
       let watchedSubgroupId: number | undefined = me.eventSubgroupId;

@@ -138,7 +138,7 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
     return Math.round(sum / powerHistoryRef.current.length);
   }, [rawPower, settings.powerSmooth5s, telemetry.timestamp]);
 
-  const weightKg = telemetry.config.riderWeightKg || telemetry.watching.weightKg || 75;
+  const weightKg = telemetry.watching.weightKg || telemetry.config.riderWeightKg || 75;
   const wkg = Number((smoothedPower / weightKg).toFixed(2));
   const draftPct = Math.min(45, Math.max(0, Math.round(telemetry.watching.state.draft)));
   const draftWatts = Math.round((smoothedPower * draftPct) / Math.max(1, 100 - draftPct));
