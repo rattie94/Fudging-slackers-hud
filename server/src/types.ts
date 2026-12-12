@@ -45,12 +45,53 @@ export interface SauceNearbyRider {
   fullName: string;
   pen: string;
   gapSec: number;
+  gapMeters?: number;
   speedKmh: number;
   powerW: number;
   wkg: number | null;
   heartrate: number | null;
   distanceKm: number;
+  avatarUrl?: string | null;
   isWatching?: boolean;
+}
+
+export interface PelotonRadarDot {
+  athleteId: number;
+  name: string;
+  dxM: number;
+  dzM: number;
+  wkg: number;
+  powerW: number;
+  gapSec: number;
+  isAhead: boolean;
+  avatarUrl?: string | null;
+  isWatching?: boolean;
+}
+
+export interface PelotonGroup {
+  id: string;
+  label: string;
+  gapSec: number;
+  riders: number;
+  avgWkg: number;
+  speedKmh: number;
+  isWatchingGroup?: boolean;
+}
+
+export interface ChatMessage {
+  id: string;
+  ts: number;
+  from: string;
+  message: string;
+}
+
+export interface PelotonSummary {
+  totalNearby: number;
+  aheadCount: number;
+  behindCount: number;
+  groups: PelotonGroup[];
+  radarDots: PelotonRadarDot[];
+  trail: Array<{ dxM: number; dzM: number }>;
 }
 
 export interface RouteSegmentInfo {
@@ -187,7 +228,11 @@ export interface ChaseTelemetry {
     racePhase: RacePhase;
     targetCountdownSec: number | null;
     chaserCountdownSec: number | null;
+    chaserElapsedSec: number;
     gapStatus: GapTrend;
+    gapDistanceM: number | null;
+    netTimeSec: number;
+    liveGapSource: 'road' | 'delta' | 'pace';
     targetSpeedKmh: number;
     timeToCatchSec: number | null;
     distanceToCatchKm: number | null;
@@ -204,6 +249,8 @@ export interface ChaseTelemetry {
   watching: SauceAthlete;
   groups: SauceGroup[];
   nearby: SauceNearbyRider[];
+  peloton?: PelotonSummary;
+  chat?: ChatMessage[];
   route: RouteTelemetry;
   roster: RosterRider[];
   matchup: MatchupState;

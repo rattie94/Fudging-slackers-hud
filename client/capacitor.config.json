@@ -1,0 +1,12 @@
+{
+  "appId": "com.fudgingslacker.hud",
+  "appName": "Fudging Slacker Hud",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

@@ -3,6 +3,8 @@ node_modules/
 dist/
 */dist/
 desktop/release/
+client/android/
+*.tsbuildinfo
 *.log
 .DS_Store
 Thumbs.db

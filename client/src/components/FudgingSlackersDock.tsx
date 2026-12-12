@@ -1,23 +1,45 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ArrowLeftRight,
   ChevronDown,
+  Compass,
   Eye,
   EyeOff,
+  Flag,
+  Gauge,
   KeyRound,
+  Layers,
   LayoutGrid,
   Lock,
   Map as MapIcon,
+  MessageSquare,
   Minus,
+  Palette,
   Power,
+  Radar,
+  RefreshCw,
   Settings,
+  SlidersHorizontal,
   Star,
   Unlock,
   Users,
 } from 'lucide-react';
+import { PanelAppearanceBar } from './PanelAppearanceBar';
+import { getReadableTextShadow, hexToRgba, usePanelTheme } from '../utils/panelTheme';
 
-export type ModPanelId = 'livedata' | 'vs' | 'route' | 'nearby';
+export type ModPanelId =
+  | 'chasecards'
+  | 'chasehud'
+  | 'livedata'
+  | 'packradar'
+  | 'routecard'
+  | 'vs'
+  | 'route'
+  | 'nearby'
+  | 'groups'
+  | 'map'
+  | 'chat';
 
 interface FudgingSlackersDockProps {
   statusText: string;
@@ -25,32 +47,35 @@ interface FudgingSlackersDockProps {
   panelsHidden: boolean;
   alwaysOnTop: boolean;
   clickThrough: boolean;
-  showSettings: boolean;
   isElectron: boolean;
   onTogglePanel: (panel: ModPanelId, openSettings?: boolean) => void;
   onTogglePanelsHidden: () => void;
-  onToggleSettings: () => void;
+  onOpenSettingsHub: () => void;
   onOpenAuthModal: () => void;
+  settingsOpen?: boolean;
+  onRefresh: () => Promise<void>;
   onTogglePin: () => void;
   onToggleClickThrough: () => void;
   onMinimize: () => void;
   onQuit: () => void;
+  onPanelsMenuChange?: (open: boolean) => void;
+  onStyleDrawerChange?: (open: boolean) => void;
 }
 
 export const FsLogoMark: React.FC<{ size?: 'sm' | 'md' }> = ({ size = 'md' }) => {
-  const textCls = size === 'sm' ? 'text-lg' : 'text-2xl';
-  const subCls = size === 'sm' ? 'text-[8px]' : 'text-[10px]';
+  const imgCls = size === 'sm' ? 'h-6 w-6' : 'h-8 w-8';
+  const subCls = size === 'sm' ? 'text-[8px]' : 'text-[9.5px]';
   return (
-    <div className="inline-flex items-center gap-2 select-none">
-      <span
-        className={`${textCls} font-black italic tracking-tighter leading-none text-[#ff1f8e]`}
-        style={{ textShadow: '0 0 12px rgba(255,31,142,0.8), 0 0 22px rgba(255,31,142,0.45)' }}
-      >
-        FS
-      </span>
-      <div className={`flex flex-col leading-[1.05] font-extrabold tracking-[0.06em] text-white uppercase ${subCls}`}>
-        <span>SLACKER</span>
-        <span>HUD</span>
+    <div className="inline-flex items-center gap-2 select-none shrink-0">
+      <img
+        src="/fs-logo.png"
+        alt="FS"
+        className={`${imgCls} object-contain drop-shadow-[0_0_8px_rgba(255,31,142,0.55)]`}
+        draggable={false}
+      />
+      <div className={`flex flex-col leading-[1.08] font-extrabold tracking-[0.06em] text-white uppercase ${subCls}`}>
+        <span>FUDGING</span>
+        <span>SLACKER HUD</span>
       </div>
     </div>
   );
@@ -62,18 +87,73 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
   panelsHidden,
   alwaysOnTop,
   clickThrough,
-  showSettings,
   isElectron,
   onTogglePanel,
   onTogglePanelsHidden,
-  onToggleSettings,
+  onOpenSettingsHub,
   onOpenAuthModal,
+  settingsOpen = false,
+  onRefresh,
   onTogglePin,
   onToggleClickThrough,
   onMinimize,
   onQuit,
+  onPanelsMenuChange,
+  onStyleDrawerChange,
 }) => {
   const [panelsOpen, setPanelsOpen] = useState(false);
+  const [styleOpen, setStyleOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const { theme, updateTheme, resetTheme } = usePanelTheme('maindock', {
+    bgColor: '#120616',
+    bgOpacity: 92,
+    borderColor: '#ec4899',
+    accentColor: '#f5b700',
+    textColor: '#ffffff',
+    showBorders: true,
+    autoHideHeader: false,
+  });
+
+  const setMenuOpen = (next: boolean) => {
+    setPanelsOpen(next);
+    if (next && styleOpen) {
+      setStyleOpen(false);
+      onStyleDrawerChange?.(false);
+    }
+    onPanelsMenuChange?.(next);
+  };
+
+  const toggleStyleOpen = () => {
+    const next = !styleOpen;
+    setStyleOpen(next);
+    if (next && panelsOpen) {
+      setPanelsOpen(false);
+      onPanelsMenuChange?.(false);
+    }
+    onStyleDrawerChange?.(next);
+  };
+
+  const handleRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await onRefresh();
+    } finally {
+      setTimeout(() => setRefreshing(false), 350);
+    }
+  };
+
+  useEffect(() => {
+    if (!panelsOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [panelsOpen]);
 
   const panelItems: Array<{
     id: ModPanelId;
@@ -81,36 +161,61 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
     icon: React.FC<{ className?: string }>;
     color: string;
   }> = [
-    { id: 'livedata', label: 'Live Data Strip', icon: Activity, color: 'text-pink-400' },
-    { id: 'vs', label: 'VS Head-to-Head Pill', icon: ArrowLeftRight, color: 'text-amber-400' },
-    { id: 'route', label: 'Elevation & Sprints Strip', icon: MapIcon, color: 'text-pink-300' },
-    { id: 'nearby', label: 'Nearby Riders', icon: Users, color: 'text-emerald-400' },
+    { id: 'livedata', label: 'Live Data Strip', icon: Activity, color: 'text-pink-300' },
+    { id: 'packradar', label: 'Peloton Rider Strip', icon: Radar, color: 'text-sky-300' },
+    { id: 'nearby', label: 'Zwifters Nearby', icon: Users, color: 'text-emerald-400' },
+    { id: 'routecard', label: 'Route & Segments Sidebar', icon: Flag, color: 'text-amber-300' },
+    { id: 'route', label: 'Elevation & Sprints Strip', icon: MapIcon, color: 'text-fuchsia-300' },
+    { id: 'groups', label: 'Groups (Pack Gaps)', icon: Layers, color: 'text-cyan-300' },
+    { id: 'map', label: 'Live Pack Map (2D Radar)', icon: Compass, color: 'text-teal-300' },
+    { id: 'chat', label: 'Live Chat Feed', icon: MessageSquare, color: 'text-yellow-300' },
+    { id: 'chasecards', label: 'Chase Gap & Timer', icon: Gauge, color: 'text-amber-400' },
+    { id: 'chasehud', label: 'Chase Control & Roster', icon: SlidersHorizontal, color: 'text-pink-400' },
+    { id: 'vs', label: 'VS Head-to-Head Pill', icon: ArrowLeftRight, color: 'text-amber-300' },
   ];
+
+  const noBg = theme.bgOpacity <= 1;
+  const textShadow = getReadableTextShadow(theme.bgOpacity);
+  const autoHideActive = theme.autoHideHeader && !panelsOpen && !styleOpen;
 
   return (
     <div
-      className={`relative z-30 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-pink-500/75 bg-[#120616]/95 px-3.5 py-2 shadow-[0_0_20px_rgba(236,72,153,0.28)] ${
-        isElectron ? 'drag-region' : ''
-      }`}
+      style={{ opacity: theme.windowOpacity }}
+      className="group relative z-30 space-y-2"
     >
-      {/* Left: FS Logo + Relay Status */}
-      <div className="flex items-center gap-3 min-w-0">
+      <div
+        style={{
+          backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
+          borderColor: theme.showBorders ? `${theme.borderColor}cc` : 'transparent',
+          boxShadow: noBg ? 'none' : `0 0 20px ${theme.borderColor}45`,
+        }}
+        className={`flex flex-nowrap items-center justify-between gap-2 rounded-2xl border px-3.5 py-2 transition-opacity duration-200 ${
+          isElectron ? 'drag-region' : ''
+        } ${autoHideActive ? 'opacity-20 hover:opacity-100 group-hover:opacity-100' : 'opacity-100'}`}
+      >
+      {/* Left: FS Logo + Live Status */}
+      <div className="flex items-center gap-2.5 min-w-0 flex-1">
         <FsLogoMark />
         <div
           title={statusText}
-          className="hidden sm:block max-w-[230px] truncate rounded bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 text-xs font-bold tracking-tight text-amber-400"
+          style={{
+            color: theme.accentColor,
+            borderColor: `${theme.accentColor}40`,
+            textShadow,
+          }}
+          className="min-w-0 truncate rounded bg-amber-500/10 border px-2 py-0.5 text-xs font-bold tracking-tight"
         >
           {statusText}
         </div>
       </div>
 
-      {/* Right: Panels Menu + Controls */}
-      <div className="flex items-center gap-1.5 no-drag flex-wrap">
+      {/* Right: Panels Menu + Compact Controls (single row) */}
+      <div className="flex items-center gap-1.5 no-drag shrink-0">
         {/* Panels Dropdown */}
-        <div className="relative">
+        <div className="relative" ref={menuRef}>
           <button
             type="button"
-            onClick={() => setPanelsOpen((o) => !o)}
+            onClick={() => setMenuOpen(!panelsOpen)}
             className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-400/90 bg-[#191020] px-3 text-xs font-bold text-amber-400 shadow-[0_0_12px_rgba(245,183,0,0.22)] hover:bg-amber-500/10 transition"
           >
             <LayoutGrid className="h-3.5 w-3.5" />
@@ -119,7 +224,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
           </button>
 
           {panelsOpen && (
-            <div className="absolute right-0 mt-2 w-64 rounded-xl border border-pink-500/50 bg-[#130819] p-1.5 shadow-2xl z-50 space-y-0.5">
+            <div className="absolute right-0 mt-2 w-68 max-h-[380px] overflow-y-auto rounded-xl border border-pink-500/55 bg-[#130819]/98 p-1.5 shadow-2xl z-50 space-y-0.5">
               {panelItems.map((item) => {
                 const Icon = item.icon;
                 const isOpen = openPanels[item.id];
@@ -129,16 +234,16 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
                     type="button"
                     onClick={() => {
                       onTogglePanel(item.id, false);
-                      setPanelsOpen(false);
+                      setMenuOpen(false);
                     }}
-                    className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs font-semibold text-zinc-100 hover:bg-pink-500/15 transition"
+                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-semibold text-zinc-100 hover:bg-pink-500/15 transition"
                   >
-                    <span className="inline-flex items-center gap-2">
-                      <Icon className={`h-3.5 w-3.5 ${item.color}`} />
-                      {item.label}
+                    <span className="inline-flex items-center gap-2 truncate pr-2">
+                      <Icon className={`h-3.5 w-3.5 shrink-0 ${item.color}`} />
+                      <span className="truncate">{item.label}</span>
                     </span>
                     <span
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-mono-tabular ${
+                      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-mono-tabular ${
                         isOpen
                           ? 'bg-emerald-500/20 text-emerald-300'
                           : 'bg-zinc-800 text-zinc-400'
@@ -155,35 +260,23 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  onTogglePanel('livedata', true);
-                  setPanelsOpen(false);
+                  onOpenSettingsHub();
+                  setMenuOpen(false);
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-zinc-300 hover:bg-amber-500/15 hover:text-amber-300 transition"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-bold text-amber-300 hover:bg-amber-500/15 transition"
               >
                 <Settings className="h-3.5 w-3.5 text-amber-400" />
-                Live Data Settings
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onTogglePanel('route', true);
-                  setPanelsOpen(false);
-                }}
-                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-zinc-300 hover:bg-pink-500/15 hover:text-pink-300 transition"
-              >
-                <Settings className="h-3.5 w-3.5 text-pink-400" />
-                Elevation &amp; Sprints Settings
+                Settings, Windows &amp; Profiles...
               </button>
             </div>
           )}
         </div>
 
-        {/* Hide / Show Panels */}
+        {/* Hide / Show Open Panels */}
         <button
           type="button"
           onClick={onTogglePanelsHidden}
-          title={panelsHidden ? 'Show Panels' : 'Hide Panels'}
+          title={panelsHidden ? 'Show Open Panels' : 'Hide Open Panels'}
           className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition ${
             panelsHidden
               ? 'border-amber-400 bg-amber-500/15 text-amber-300'
@@ -198,13 +291,37 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
           <span>{panelsHidden ? 'Show' : 'Hide'}</span>
         </button>
 
-        {/* Settings */}
+        {/* Refresh Live Zwift Data */}
         <button
           type="button"
-          onClick={onToggleSettings}
-          title="Chase & Slider Settings"
+          onClick={() => void handleRefresh()}
+          title="Refresh live Zwift telemetry & riders"
+          className="flex h-9 w-9 items-center justify-center rounded-xl border border-pink-500/45 bg-[#1b0b1e] text-emerald-300 hover:border-emerald-400 transition"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+        </button>
+
+        {/* Dock Colors / Transparency / Auto-Hide */}
+        <button
+          type="button"
+          onClick={toggleStyleOpen}
+          title="Dock Colors, Transparency & Auto-Hide"
           className={`flex h-9 w-9 items-center justify-center rounded-xl border transition ${
-            showSettings
+            styleOpen
+              ? 'border-pink-400 bg-pink-500/20 text-pink-200'
+              : 'border-pink-500/45 bg-[#1b0b1e] text-zinc-200 hover:border-pink-400'
+          }`}
+        >
+          <Palette className="h-3.5 w-3.5" />
+        </button>
+
+        {/* Unified 5-Tab Settings Control Center */}
+        <button
+          type="button"
+          onClick={onOpenSettingsHub}
+          title="Open Settings, Windows & Profiles"
+          className={`flex h-9 w-9 items-center justify-center rounded-xl border transition ${
+            settingsOpen
               ? 'border-amber-400 bg-amber-500/15 text-amber-300'
               : 'border-pink-500/45 bg-[#1b0b1e] text-zinc-200 hover:border-pink-400'
           }`}
@@ -270,12 +387,23 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
         <button
           type="button"
           onClick={onQuit}
-          title={isElectron ? 'Close FS Slacker HUD' : 'Connection Settings'}
+          title={isElectron ? 'Close Fudging Slacker Hud' : 'Connection Settings'}
           className="flex h-9 w-9 items-center justify-center rounded-xl border border-pink-500/45 bg-[#1b0b1e] text-orange-400 hover:border-red-500 hover:text-red-400 transition"
         >
           <Power className="h-3.5 w-3.5" />
         </button>
       </div>
+      </div>
+
+      {styleOpen && (
+        <PanelAppearanceBar
+          theme={theme}
+          onChange={updateTheme}
+          onReset={resetTheme}
+          borderLabel="Border"
+          accentLabel="Status"
+        />
+      )}
     </div>
   );
 };

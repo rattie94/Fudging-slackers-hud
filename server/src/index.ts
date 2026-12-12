@@ -6,6 +6,7 @@ import cors from 'cors';
 import { ChaseEngine } from './chase/engine.js';
 import { ZwiftApiProvider } from './providers/zwift.js';
 import { ZwiftLogWatcher } from './providers/zwiftLog.js';
+import { SauceBridgeProvider } from './providers/sauceBridge.js';
 import { LocalStore } from './storage/store.js';
 import { SauceWsHub } from './ws/hub.js';
 import { createApiRouter } from './routes/api.js';
@@ -32,13 +33,14 @@ export function startApiServer(options?: {
 
   const broadcast = () => wsHub.broadcast();
   const zwiftProvider = new ZwiftApiProvider(engine, broadcast);
+  const sauceBridge = new SauceBridgeProvider(engine, broadcast);
   const savedLogPath = store.getState().preferences?.customLogPath;
   const zwiftLogWatcher = new ZwiftLogWatcher(engine, broadcast, savedLogPath);
   zwiftLogWatcher.start();
 
   app.use(
     '/api',
-    createApiRouter(engine, zwiftProvider, zwiftLogWatcher, store, broadcast, () =>
+    createApiRouter(engine, zwiftProvider, zwiftLogWatcher, sauceBridge, store, broadcast, () =>
       wsHub.getClientCount()
     )
   );
@@ -64,6 +66,7 @@ export function startApiServer(options?: {
       clearInterval(tickInterval);
       zwiftLogWatcher.stop();
       zwiftProvider.disconnect();
+      sauceBridge.disconnect(false);
       wsHub.close();
       reject(err);
     });
@@ -91,6 +94,7 @@ export function startApiServer(options?: {
             clearInterval(tickInterval);
             zwiftLogWatcher.stop();
             zwiftProvider.disconnect();
+            sauceBridge.disconnect(false);
             wsHub.close();
             httpServer.close(() => res());
             setTimeout(() => res(), 800);

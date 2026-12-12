@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Settings, X, Pin, PinOff, Flame, Heart, Gauge, Wind, Mountain } from 'lucide-react';
+import { Settings, X, Pin, PinOff, Flame, Heart, Gauge, Wind, Mountain, Palette, RefreshCw } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { FsLogoMark } from './FudgingSlackersDock';
+import { PanelAppearanceBar } from './PanelAppearanceBar';
+import { getReadableTextShadow, hexToRgba, usePanelTheme } from '../utils/panelTheme';
 
 export interface LiveDataSettings {
   theme: 'FS Neon' | 'FS Compact' | 'Semi' | 'Transparent';
@@ -59,6 +61,7 @@ interface LiveDataWindowProps {
   telemetry: ChaseTelemetry;
   standaloneWindow?: boolean;
   initialSettingsOpen?: boolean;
+  onRefresh?: () => Promise<void>;
   onClose?: () => void;
 }
 
@@ -66,12 +69,34 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
   telemetry,
   standaloneWindow = false,
   initialSettingsOpen = false,
+  onRefresh,
   onClose,
 }) => {
   const [settings, setSettings] = useState<LiveDataSettings>(loadLiveDataSettings);
   const [settingsOpen, setSettingsOpen] = useState(initialSettingsOpen);
+  const [styleOpen, setStyleOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const powerHistoryRef = useRef<number[]>([]);
+  const { theme, updateTheme, resetTheme } = usePanelTheme('livedata', {
+    bgColor: '#0c0612',
+    bgOpacity: 0,
+    borderColor: '#ec4899',
+    accentColor: '#f5b700',
+    textColor: '#ffffff',
+    showBorders: true,
+    autoHideHeader: true,
+  });
+
+  const handleRefresh = async () => {
+    if (!onRefresh || refreshing) return;
+    setRefreshing(true);
+    try {
+      await onRefresh();
+    } finally {
+      setTimeout(() => setRefreshing(false), 350);
+    }
+  };
 
   useEffect(() => {
     try {
@@ -115,7 +140,7 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
 
   const weightKg = telemetry.config.riderWeightKg || telemetry.watching.weightKg || 75;
   const wkg = Number((smoothedPower / weightKg).toFixed(2));
-  const draftPct = telemetry.watching.state.draft;
+  const draftPct = Math.min(45, Math.max(0, Math.round(telemetry.watching.state.draft)));
   const draftWatts = Math.round((smoothedPower * draftPct) / Math.max(1, 100 - draftPct));
   const draftWkg = Number((draftWatts / weightKg).toFixed(2));
 
@@ -123,22 +148,10 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
     setSettings((s) => ({ ...s, [key]: val }));
   };
 
-  const bgAlpha = settings.solidBackground ? settings.bgOpacity / 100 : 0.15;
-  const hex = settings.bgColor.replace('#', '');
-  const r = parseInt(hex.slice(0, 2) || '0c', 16);
-  const g = parseInt(hex.slice(2, 4) || '06', 16);
-  const b = parseInt(hex.slice(4, 6) || '12', 16);
-  const containerBg =
-    settings.theme === 'Transparent'
-      ? 'transparent'
-      : `rgba(${r}, ${g}, ${b}, ${bgAlpha})`;
-
-  const borderStyle =
-    settings.theme === 'Transparent'
-      ? 'border-transparent'
-      : settings.theme === 'Semi'
-        ? 'border-pink-500/40'
-        : 'border-pink-500/75 shadow-[0_0_22px_rgba(236,72,153,0.28)]';
+  const noBg = theme.bgOpacity <= 1;
+  const containerBg = noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity);
+  const tileBg = noBg ? 'transparent' : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 8));
+  const textShadow = getReadableTextShadow(theme.bgOpacity);
 
   const alignCls =
     settings.alignment === 'left'
@@ -234,35 +247,81 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
 
   useEffect(() => {
     if (!standaloneWindow || !isElectron) return;
-    void window.electronOverlay?.resizeSelf(null, settingsOpen ? 520 : 145);
-  }, [settingsOpen, standaloneWindow, isElectron]);
+    const h = settingsOpen ? 520 : styleOpen ? 265 : 145;
+    void window.electronOverlay?.resizeSelf(null, h);
+  }, [settingsOpen, styleOpen, standaloneWindow, isElectron]);
   const isCompactMode = settings.compactStrip || settings.theme === 'FS Compact';
+  const hideHeader = (theme.autoHideHeader || isCompactMode) && !settingsOpen && !styleOpen;
 
   return (
     <div
-      className={`group relative rounded-2xl border overflow-hidden ${borderStyle} ${
+      className={`group relative rounded-2xl border overflow-hidden ${
         standaloneWindow ? 'min-h-screen flex flex-col' : ''
       }`}
-      style={{ backgroundColor: containerBg }}
+      style={{
+        opacity: theme.windowOpacity,
+        backgroundColor: containerBg,
+        borderColor: theme.showBorders && !noBg ? `${theme.borderColor}88` : 'transparent',
+        boxShadow: noBg ? 'none' : `0 0 20px ${theme.borderColor}35`,
+      }}
     >
-      {/* Header Bar (hidden in compact mode unless hovering or settings open) */}
+      {/* Auto-Hiding Header Bar */}
       <div
-        className={`flex items-center justify-between border-b border-pink-500/25 px-3.5 py-2 transition-opacity ${
+        style={{
+          backgroundColor: noBg ? 'rgba(18, 7, 24, 0.86)' : 'transparent',
+          borderColor: `${theme.borderColor}35`,
+        }}
+        className={`items-center justify-between border-b px-3.5 py-1.5 transition-all ${
           standaloneWindow && isElectron ? 'drag-region' : ''
-        } ${
-          isCompactMode && !settingsOpen
-            ? 'hidden group-hover:flex'
-            : 'flex'
-        }`}
+        } ${hideHeader ? 'hidden group-hover:flex' : 'flex'}`}
       >
         <div className="flex items-center gap-2.5">
           <FsLogoMark size="sm" />
-          <span className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold tracking-[0.14em] uppercase text-amber-300">
+          <span
+            style={{ borderColor: `${theme.accentColor}66`, color: theme.accentColor }}
+            className="rounded border bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold tracking-[0.14em] uppercase"
+          >
             LIVE DATA
           </span>
         </div>
 
         <div className="flex items-center gap-1.5 no-drag">
+          <button
+            type="button"
+            onClick={() => updateTheme({ bgOpacity: noBg ? 85 : 0 })}
+            className={`rounded-lg border px-2 py-1 text-[10px] font-bold uppercase transition ${
+              noBg
+                ? 'border-amber-400 bg-amber-500/20 text-amber-300'
+                : 'border-zinc-700 bg-[#1b0b1e] text-zinc-300 hover:border-amber-400'
+            }`}
+          >
+            {noBg ? 'No BG' : 'BG'}
+          </button>
+          {onRefresh && (
+            <button
+              type="button"
+              onClick={() => void handleRefresh()}
+              title="Refresh live telemetry"
+              className="rounded-lg border border-zinc-700 bg-[#1b0b1e] p-1.5 text-zinc-300 hover:border-emerald-400 hover:text-emerald-300 transition"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setStyleOpen((o) => !o);
+              if (settingsOpen) setSettingsOpen(false);
+            }}
+            title="Colors, Transparency & Auto-Hide"
+            className={`rounded-lg border p-1.5 transition ${
+              styleOpen
+                ? 'border-pink-400 bg-pink-500/20 text-pink-200'
+                : 'border-pink-500/35 bg-[#1b0b1e] text-zinc-200 hover:border-pink-400'
+            }`}
+          >
+            <Palette className="h-3.5 w-3.5" />
+          </button>
           {standaloneWindow && isElectron && (
             <button
               type="button"
@@ -283,8 +342,11 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
           )}
           <button
             type="button"
-            onClick={() => setSettingsOpen((o) => !o)}
-            title="Live Data Window Settings"
+            onClick={() => {
+              setSettingsOpen((o) => !o);
+              if (styleOpen) setStyleOpen(false);
+            }}
+            title="Live Data Metrics Settings"
             className={`rounded-lg border p-1.5 transition ${
               settingsOpen
                 ? 'border-pink-400 bg-pink-500/20 text-pink-300'
@@ -308,25 +370,33 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
 
       {/* Metrics Strip / Grid */}
       <div
-        className={`${isCompactMode ? 'px-2.5 py-2' : 'p-3'} flex ${
+        className={`${isCompactMode ? 'px-2.5 py-2' : 'p-2.5'} flex ${
           settings.direction === 'vertical' ? 'flex-col gap-2' : 'flex-wrap gap-2'
-        } ${alignCls} ${isCompactMode && standaloneWindow && isElectron ? 'drag-region' : ''}`}
+        } ${alignCls} ${standaloneWindow && isElectron ? 'drag-region' : ''}`}
       >
         {metrics.map((m) => {
           const Icon = m.icon;
           const valPx = Math.round((isCompactMode ? 30 : 26) * settings.fontScale);
           const lblPx = Math.max(9, Math.round(10 * settings.fontScale));
+          const cardStyle: React.CSSProperties = {
+            backgroundColor: tileBg,
+            borderColor: theme.showBorders ? `${theme.borderColor}70` : 'transparent',
+          };
 
           if (isCompactMode) {
             return (
               <div
                 key={m.key}
-                className={`rounded-lg border ${m.border} bg-[#140a1a]/90 px-3 py-1.5 flex items-baseline gap-1 font-mono-tabular font-bold leading-none`}
+                style={cardStyle}
+                className="rounded-lg border px-3 py-1.5 flex items-baseline gap-1 font-mono-tabular font-bold leading-none"
               >
-                <span className={m.color} style={{ fontSize: `${valPx}px` }}>
+                <span className={m.color} style={{ fontSize: `${valPx}px`, textShadow }}>
                   {m.value}
                 </span>
-                <span className="text-[11px] text-zinc-300 font-semibold lowercase">
+                <span
+                  style={{ textShadow }}
+                  className="text-[11px] text-zinc-200 font-semibold lowercase"
+                >
                   {m.unit.replace('KM/H', 'kph').replace('W/KG', 'wkg')}
                 </span>
               </div>
@@ -336,25 +406,43 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
           return (
             <div
               key={m.key}
-              className={`rounded-xl border ${m.border} bg-[#140a1a]/90 px-3.5 py-2 min-w-[96px]`}
+              style={cardStyle}
+              className="rounded-xl border px-3.5 py-2 min-w-[96px]"
             >
               <div
-                className="flex items-center justify-center gap-1 font-bold tracking-[0.14em] uppercase text-zinc-400"
-                style={{ fontSize: `${lblPx}px` }}
+                className="flex items-center justify-center gap-1 font-bold tracking-[0.14em] uppercase text-zinc-300"
+                style={{ fontSize: `${lblPx}px`, textShadow }}
               >
                 <Icon className={`h-3 w-3 ${m.color}`} />
                 <span>{m.label}</span>
               </div>
               <div className="mt-0.5 flex items-baseline justify-center gap-1 font-mono-tabular font-bold leading-none">
-                <span className={m.color} style={{ fontSize: `${valPx}px` }}>
+                <span className={m.color} style={{ fontSize: `${valPx}px`, textShadow }}>
                   {m.value}
                 </span>
-                <span className="text-[10px] text-zinc-500 font-semibold">{m.unit}</span>
+                <span
+                  style={{ textShadow }}
+                  className="text-[10px] text-zinc-300/85 font-semibold"
+                >
+                  {m.unit}
+                </span>
               </div>
             </div>
           );
         })}
       </div>
+
+      {styleOpen && (
+        <div className="px-2.5 pb-2.5">
+          <PanelAppearanceBar
+            theme={theme}
+            onChange={updateTheme}
+            onReset={resetTheme}
+            borderLabel="Border"
+            accentLabel="Accent"
+          />
+        </div>
+      )}
 
       {/* Window Settings Drawer (matches O101: Livedata - Settings) */}
       {settingsOpen && (

@@ -1,14 +1,30 @@
+import os from 'node:os';
 import { Router } from 'express';
 import type { ChaseEngine } from '../chase/engine.js';
 import type { ZwiftApiProvider } from '../providers/zwift.js';
 import type { ZwiftLogWatcher } from '../providers/zwiftLog.js';
+import type { SauceBridgeProvider } from '../providers/sauceBridge.js';
 import type { LocalStore } from '../storage/store.js';
 import type { ChaseConfig } from '../types.js';
+
+function getLanServerUrl(reqHost?: string): string {
+  const port = reqHost?.includes(':') ? reqHost.split(':')[1] : String(process.env.PORT || 1080);
+  const nets = os.networkInterfaces();
+  for (const list of Object.values(nets)) {
+    for (const net of list ?? []) {
+      if (net.family === 'IPv4' && !net.internal) {
+        return `http://${net.address}:${port}`;
+      }
+    }
+  }
+  return `http://localhost:${port}`;
+}
 
 export function createApiRouter(
   engine: ChaseEngine,
   zwift: ZwiftApiProvider,
   zwiftLog: ZwiftLogWatcher,
+  sauceBridge: SauceBridgeProvider,
   store: LocalStore,
   onBroadcast: () => void,
   getWsClientCount: () => number
@@ -53,7 +69,7 @@ export function createApiRouter(
 
   router.patch('/chase/config', (req, res) => {
     const body = (req.body ?? {}) as Partial<ChaseConfig>;
-    const telemetry = engine.updateConfig(body);
+    const telemetry = engine.updateConfig(body, { manualGap: body.gapSec !== undefined });
     onBroadcast();
     res.json(telemetry);
   });
@@ -109,9 +125,13 @@ export function createApiRouter(
     res.json(engine.getTelemetry());
   });
 
-  router.get('/settings', (_req, res) => {
+  router.get('/settings', (req, res) => {
+    const mainProfile = zwift.getMainProfileInfo();
+    const statusUser = engine.getStatus().zwiftUser;
     res.json({
       zwiftAuth: store.getPublicAuthInfo(),
+      zwiftProfile: mainProfile ?? (statusUser ? { id: statusUser.id, name: statusUser.name, imageSrc: null } : null),
+      lanUrl: getLanServerUrl(req.headers.host),
       customLogPath: store.getState().preferences?.customLogPath ?? null,
     });
   });
@@ -188,6 +208,13 @@ export function createApiRouter(
 
   router.post('/zwift/forget', (_req, res) => {
     store.clearZwiftCredentials();
+    zwift.disconnect();
+    res.json({ success: true, zwiftAuth: store.getPublicAuthInfo(), zwiftProfile: null });
+  });
+
+  router.post('/zwift/forget-monitor', (_req, res) => {
+    store.clearMonitorCredentials();
+    zwift.disconnectMonitor();
     res.json({ success: true, zwiftAuth: store.getPublicAuthInfo() });
   });
 
@@ -249,6 +276,30 @@ export function createApiRouter(
     }
     const state = await zwift.setWatchTarget(parsed);
     res.json({ success: true, ...state, telemetry: engine.getTelemetry() });
+  });
+
+  router.post('/zwift/refresh', async (_req, res) => {
+    await zwift.forceRefresh();
+    res.json({ success: true, telemetry: engine.getTelemetry() });
+  });
+
+  router.get('/zwift/relay', (_req, res) => {
+    res.json({
+      relay: zwift.getRelayStatus(),
+      sauceBridge: sauceBridge.getStatus(),
+    });
+  });
+
+  router.post('/sauce/connect', (req, res) => {
+    const { url } = (req.body ?? {}) as { url?: string };
+    const targetUrl = (url || 'ws://127.0.0.1:1080/api/ws/events').trim();
+    sauceBridge.connect(targetUrl);
+    res.json({ success: true, sauceBridge: sauceBridge.getStatus() });
+  });
+
+  router.post('/sauce/disconnect', (_req, res) => {
+    sauceBridge.disconnect(true);
+    res.json({ success: true, sauceBridge: sauceBridge.getStatus() });
   });
 
   // Local Zwift Log.txt Watcher (Documents/Zwift/Logs/Log.txt)

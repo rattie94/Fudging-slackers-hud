@@ -163,6 +163,17 @@ export class LocalStore {
     this.save();
   }
 
+  public clearMonitorCredentials() {
+    if (this.state.zwiftAuth) {
+      this.state.zwiftAuth = {
+        ...this.state.zwiftAuth,
+        monitorUsername: undefined,
+        encryptedMonitorPassword: undefined,
+      };
+      this.save();
+    }
+  }
+
   public getSavedZwiftCredentials(): (SavedZwiftCredentials & { autoConnect: boolean }) | null {
     const rec = this.state.zwiftAuth;
     if (!rec) return null;

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Minus, Plus, Pause, Play, RotateCcw } from 'lucide-react';
 import type { ChaseConfig } from '../types';
+import { formatMinSec, parseTimeInputToSec } from '../utils/format';
 
 interface ControlDockProps {
   config: ChaseConfig;
@@ -77,20 +78,20 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   onAction,
 }) => {
   const [gapFocused, setGapFocused] = useState(false);
-  const [gapDraft, setGapDraft] = useState(String(config.gapSec));
+  const [gapDraft, setGapDraft] = useState(formatMinSec(config.gapSec));
 
   useEffect(() => {
     if (!gapFocused) {
-      setGapDraft(config.gapSec.toFixed(1));
+      setGapDraft(formatMinSec(config.gapSec));
     }
   }, [config.gapSec, gapFocused]);
 
   const commitGap = () => {
-    const parsed = Number(gapDraft);
-    if (!Number.isNaN(parsed)) {
+    const parsed = parseTimeInputToSec(gapDraft);
+    if (parsed !== null) {
       void onUpdateConfig({ gapSec: parsed });
     } else {
-      setGapDraft(config.gapSec.toFixed(1));
+      setGapDraft(formatMinSec(config.gapSec));
     }
   };
 
@@ -99,10 +100,10 @@ export const ControlDock: React.FC<ControlDockProps> = ({
       <div className="rounded-lg border border-zinc-800/80 bg-[#0d0d11] p-4 shadow-lg space-y-4">
         {/* Top Row */}
         <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 items-end">
-          {/* GAP S with +/- nudge */}
+          {/* GAP (M:S) with +/- nudge */}
           <div className="col-span-2">
             <label className="block text-[10px] font-medium tracking-[0.16em] uppercase text-zinc-500 mb-1.5">
-              GAP S
+              GAP (M:S)
             </label>
             <div className="flex items-center gap-1.5">
               <button
@@ -114,8 +115,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                 <Minus className="h-3.5 w-3.5" />
               </button>
               <input
-                type="number"
-                step="0.1"
+                type="text"
                 value={gapDraft}
                 onFocus={() => setGapFocused(true)}
                 onChange={(e) => setGapDraft(e.target.value)}

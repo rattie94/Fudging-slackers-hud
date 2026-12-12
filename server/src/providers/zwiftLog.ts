@@ -94,7 +94,7 @@ export class ZwiftLogWatcher {
 
   public setPath(newPath: string) {
     const trimmed = newPath.trim();
-    // If user passes a folder path (e.g. C:\Users\adamj\AppData\Local\Zwift\logs), append Log.txt
+    // If user passes a folder path (e.g. C:\Users\<user>\AppData\Local\Zwift\logs), append Log.txt
     const resolved =
       fs.existsSync(trimmed) && fs.statSync(trimmed).isDirectory()
         ? path.join(trimmed, 'Log.txt')

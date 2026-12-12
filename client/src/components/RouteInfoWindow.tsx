@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Mountain, Pin, PinOff, Settings, X, Zap } from 'lucide-react';
+import { Mountain, Palette, Pin, PinOff, RefreshCw, Settings, X, Zap } from 'lucide-react';
 import type { ChaseTelemetry, RouteElevationPoint } from '../types';
-import { formatClockMmSs } from '../utils/format';
+import { formatMinSec } from '../utils/format';
+import { PanelAppearanceBar } from './PanelAppearanceBar';
+import { getReadableTextShadow, hexToRgba, usePanelTheme } from '../utils/panelTheme';
 
 export interface ElevationSettings {
   showMaxElevation: boolean;
@@ -103,6 +105,7 @@ interface RouteInfoWindowProps {
   telemetry: ChaseTelemetry;
   standaloneWindow?: boolean;
   initialSettingsOpen?: boolean;
+  onRefresh?: () => Promise<void>;
   onClose?: () => void;
 }
 
@@ -150,12 +153,34 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   telemetry,
   standaloneWindow = false,
   initialSettingsOpen = false,
+  onRefresh,
   onClose,
 }) => {
   const [settings, setSettings] = useState<ElevationSettings>(loadElevationSettings);
   const [settingsOpen, setSettingsOpen] = useState(initialSettingsOpen);
+  const [styleOpen, setStyleOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
+  const { theme, updateTheme, resetTheme } = usePanelTheme('route', {
+    bgColor: '#0b0611',
+    bgOpacity: 0,
+    borderColor: '#ec4899',
+    accentColor: '#f5b700',
+    textColor: '#ffffff',
+    showBorders: true,
+    autoHideHeader: true,
+  });
+
+  const handleRefresh = async () => {
+    if (!onRefresh || refreshing) return;
+    setRefreshing(true);
+    try {
+      await onRefresh();
+    } finally {
+      setTimeout(() => setRefreshing(false), 350);
+    }
+  };
 
   useEffect(() => {
     try {
@@ -167,8 +192,9 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
   useEffect(() => {
     if (!standaloneWindow || !isElectron) return;
-    void window.electronOverlay?.resizeSelf(null, settingsOpen ? 560 : 122);
-  }, [settingsOpen, standaloneWindow, isElectron]);
+    const h = settingsOpen ? 560 : styleOpen ? 248 : 122;
+    void window.electronOverlay?.resizeSelf(null, h);
+  }, [settingsOpen, styleOpen, standaloneWindow, isElectron]);
 
   const update = <K extends keyof ElevationSettings>(key: K, val: ElevationSettings[K]) => {
     setSettings((s) => ({ ...s, [key]: val }));
@@ -251,46 +277,52 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
     ? route.segments.filter((s) => s.lengthM >= settings.minSegmentLength)
     : [];
 
-  const hex = settings.bgColor.replace('#', '');
-  const br = parseInt(hex.slice(0, 2) || '0b', 16);
-  const bg = parseInt(hex.slice(2, 4) || '06', 16);
-  const bb = parseInt(hex.slice(4, 6) || '11', 16);
-  const bgStyle =
-    settings.theme === 'Transparent'
-      ? 'transparent'
-      : `rgba(${br}, ${bg}, ${bb}, ${settings.solidBackground ? 0.96 : settings.dataTransparency})`;
-
-  const borderCls =
-    settings.theme === 'Transparent'
-      ? 'border-transparent'
-      : settings.theme === 'Semi'
-        ? 'border-pink-500/35'
-        : 'border-pink-500/55 shadow-[0_0_20px_rgba(236,72,153,0.24)]';
-
+  const noBg = theme.bgOpacity <= 1;
+  const bgStyle = noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity);
+  const pillBg = noBg ? 'transparent' : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 8));
+  const textShadow = getReadableTextShadow(theme.bgOpacity);
   const txtScale = Math.max(0.65, Math.min(1.4, settings.fontScale));
+  const controlsVisibility =
+    settingsOpen || styleOpen || !theme.autoHideHeader
+      ? 'opacity-100'
+      : 'opacity-0 group-hover:opacity-100';
 
   return (
     <div
-      className={`group relative rounded-xl border overflow-hidden select-none ${borderCls} ${
+      className={`group relative rounded-xl border overflow-hidden select-none ${
         standaloneWindow ? 'min-h-screen flex flex-col justify-between' : ''
       }`}
-      style={{ backgroundColor: bgStyle }}
+      style={{
+        opacity: theme.windowOpacity,
+        backgroundColor: bgStyle,
+        borderColor: theme.showBorders ? `${theme.borderColor}75` : 'transparent',
+        boxShadow: noBg ? 'none' : `0 0 20px ${theme.borderColor}35`,
+      }}
     >
       {/* Top Info Overlay Strip */}
       <div
         className={`flex flex-wrap items-center justify-between gap-2 px-3 pt-1.5 pb-1 z-10 ${
           standaloneWindow && isElectron ? 'drag-region' : ''
         }`}
-        style={{ fontSize: `${Math.round(11 * txtScale)}px` }}
+        style={{ fontSize: `${Math.round(11 * txtScale)}px`, textShadow }}
       >
         {/* Left: Route Finish + Next Sprint Countdown */}
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <div className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700/70 bg-[#140c1c]/90 px-2.5 py-0.5 font-mono-tabular">
-            <span className="font-bold uppercase text-zinc-100 truncate max-w-[180px]">
+          <div
+            style={{
+              backgroundColor: pillBg,
+              borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent',
+            }}
+            className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-0.5 font-mono-tabular"
+          >
+            <span
+              style={{ color: theme.textColor }}
+              className="font-bold uppercase truncate max-w-[180px]"
+            >
               {route.routeName}
             </span>
             <span className="text-zinc-500">·</span>
-            <span className="text-amber-300 font-semibold">
+            <span style={{ color: theme.accentColor }} className="font-semibold">
               Finish: {Math.max(0, rawTotalKm - riddenKm).toFixed(2)}km
             </span>
             {settings.showMaxElevation && (
@@ -339,7 +371,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 <>
                   <span className="text-zinc-400">·</span>
                   <span className="rounded bg-black/40 px-1.5 font-bold text-white">
-                    {formatClockMmSs(sprint.countdownSec)}
+                    {formatMinSec(sprint.countdownSec)}
                   </span>
                 </>
               )}
@@ -356,7 +388,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
               <span>In {formatMetersOrKm(climb.distanceToStartM)}</span>
               {climb.countdownSec !== null && (
                 <span className="rounded bg-black/40 px-1.5 font-bold text-white">
-                  {formatClockMmSs(climb.countdownSec)}
+                  {formatMinSec(climb.countdownSec)}
                 </span>
               )}
             </div>
@@ -387,16 +419,57 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             </div>
           )}
 
-          <div className="inline-flex items-center gap-1 rounded-md border border-zinc-700/70 bg-[#140c1c]/90 px-2 py-0.5 text-xs font-mono-tabular font-bold text-zinc-100">
+          <div
+            style={{
+              backgroundColor: pillBg,
+              borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent',
+              color: theme.textColor,
+            }}
+            className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-mono-tabular font-bold"
+          >
             <span>{route.gradePct.toFixed(1)}%</span>
-            <Mountain className="h-3 w-3 text-pink-400" />
+            <Mountain style={{ color: theme.borderColor }} className="h-3 w-3" />
           </div>
 
           <div
-            className={`flex items-center gap-1 transition-opacity ${
-              settingsOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-            }`}
+            className={`flex items-center gap-1 transition-opacity ${controlsVisibility}`}
           >
+            <button
+              type="button"
+              onClick={() => updateTheme({ bgOpacity: noBg ? 85 : 0 })}
+              className={`rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                noBg
+                  ? 'border-amber-400 bg-amber-500/20 text-amber-300'
+                  : 'border-zinc-700 bg-[#180d22] text-zinc-300'
+              }`}
+            >
+              {noBg ? 'No BG' : 'BG'}
+            </button>
+            {onRefresh && (
+              <button
+                type="button"
+                onClick={() => void handleRefresh()}
+                title="Refresh route & telemetry"
+                className="rounded border border-zinc-700 bg-[#180d22] p-1 text-zinc-300 hover:border-emerald-400 hover:text-emerald-300"
+              >
+                <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setStyleOpen((o) => !o);
+                if (settingsOpen) setSettingsOpen(false);
+              }}
+              title="Colors, Transparency & Auto-Hide"
+              className={`rounded border p-1 transition ${
+                styleOpen
+                  ? 'border-pink-400 bg-pink-500/20 text-pink-200'
+                  : 'border-pink-500/40 bg-[#180d22] text-zinc-200 hover:border-pink-400'
+              }`}
+            >
+              <Palette className="h-3 w-3" />
+            </button>
             {standaloneWindow && isElectron && (
               <button
                 type="button"
@@ -412,7 +485,10 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             )}
             <button
               type="button"
-              onClick={() => setSettingsOpen((o) => !o)}
+              onClick={() => {
+                setSettingsOpen((o) => !o);
+                if (styleOpen) setStyleOpen(false);
+              }}
               title="Elevation with Segments Settings"
               className={`rounded border p-1 transition ${
                 settingsOpen
@@ -586,6 +662,18 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
           />
         </svg>
       </div>
+
+      {styleOpen && (
+        <div className="px-2.5 pb-2">
+          <PanelAppearanceBar
+            theme={theme}
+            onChange={updateTheme}
+            onReset={resetTheme}
+            borderLabel="Border"
+            accentLabel="Accent"
+          />
+        </div>
+      )}
 
       {/* Elevation with Segments - Settings Drawer */}
       {settingsOpen && (

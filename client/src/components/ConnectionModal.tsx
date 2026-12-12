@@ -8,6 +8,7 @@ import {
   AlertCircle,
   Calendar,
   FileText,
+  Radio,
 } from 'lucide-react';
 import type { ChaseConfig, ChaseTelemetry, ZwiftEventInfo } from '../types';
 
@@ -29,6 +30,28 @@ interface ZwiftLogStatus {
   detectedSubgroup: string | null;
   detectedWorld: string | null;
   detectedRiderId: number | null;
+}
+
+interface ZwiftRelayStatus {
+  enabled: boolean;
+  state: 'idle' | 'connecting' | 'connected' | 'streaming' | 'error';
+  relayId: number | null;
+  tcpHost: string | null;
+  udpHost: string | null;
+  watchingRiderId: number | null;
+  worldId: number;
+  packetsTx: number;
+  packetsRx: number;
+  tcpRx?: number;
+  udpRx?: number;
+  udpPoolSize?: number;
+  rawBytesRx?: number;
+  decryptErrors: number;
+  nearbyTracked: number;
+  lastPacketTs: number | null;
+  lastError: string | null;
+  rxFields?: string | null;
+  simultLogin?: boolean;
 }
 
 interface ConnectionModalProps {
@@ -63,6 +86,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   const [eventFilter, setEventFilter] = useState('');
   const [logStatus, setLogStatus] = useState<ZwiftLogStatus | null>(null);
   const [customLogPath, setCustomLogPath] = useState('');
+  const [relayStatus, setRelayStatus] = useState<ZwiftRelayStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [chaserPen, setChaserPen] = useState(telemetry.config.chaserPen);
@@ -103,6 +127,19 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
         }
       })
       .catch(() => {});
+
+    const fetchRelay = () => {
+      void fetch(`${apiBase}/api/zwift/relay`)
+        .then((r) => r.json())
+        .then((d: { relay?: ZwiftRelayStatus }) => {
+          if (d.relay) setRelayStatus(d.relay);
+        })
+        .catch(() => {});
+    };
+
+    fetchRelay();
+    const timer = window.setInterval(fetchRelay, 2000);
+    return () => window.clearInterval(timer);
   }, [open, apiBase]);
 
   if (!open) return null;
@@ -237,7 +274,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
         {/* Tabs */}
         <div className="flex border-b border-zinc-800/80 bg-[#0b0b0e] px-5">
           {[
-            { id: 'zwift', label: 'Zwift Account', icon: Wifi },
+            { id: 'zwift', label: 'Zwift Account & Relay', icon: Wifi },
             { id: 'sensors', label: 'BLE Trainer & Log.txt', icon: Bluetooth },
             { id: 'api', label: 'Local API Spec', icon: Server },
           ].map(({ id, label, icon: Icon }) => (
@@ -355,31 +392,121 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[10px] tracking-[0.15em] uppercase text-zinc-500 mb-1">
-                      Secondary Monitor Email (Optional)
-                    </label>
-                    <input
-                      type="email"
-                      value={monitorUsername}
-                      onChange={(e) => setMonitorUsername(e.target.value)}
-                      placeholder="spectator@example.com"
-                      className="w-full rounded border border-zinc-800 bg-[#141418] px-3 py-2 text-xs text-zinc-100 focus:border-zinc-600 focus:outline-none"
-                    />
+                <div className="rounded border border-pink-500/25 bg-[#120a16] p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-pink-300">
+                      <Radio className="h-3.5 w-3.5 text-pink-400" />
+                      Monitor Account — Standalone Live Peloton Relay
+                    </div>
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-[10px] font-mono-tabular uppercase border ${
+                        relayStatus?.state === 'streaming'
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                          : relayStatus?.state === 'connected' || relayStatus?.state === 'connecting'
+                            ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                            : relayStatus?.state === 'error'
+                              ? 'border-red-500/40 bg-red-500/15 text-red-300'
+                              : 'border-zinc-700 bg-zinc-900/60 text-zinc-400'
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full bg-current ${
+                          relayStatus?.state === 'streaming' ? 'animate-pulse' : ''
+                        }`}
+                      />
+                      {relayStatus?.state === 'streaming'
+                        ? `RELAY LIVE · ${relayStatus.nearbyTracked} RIDERS`
+                        : relayStatus?.state === 'connected'
+                          ? 'HANDSHAKE OK'
+                          : relayStatus?.state === 'connecting'
+                            ? 'CONNECTING...'
+                            : relayStatus?.state === 'error'
+                              ? 'RELAY ERROR'
+                              : 'STANDBY'}
+                    </span>
                   </div>
-                  <div>
-                    <label className="block text-[10px] tracking-[0.15em] uppercase text-zinc-500 mb-1">
-                      Monitor Password (Optional)
-                    </label>
-                    <input
-                      type="password"
-                      value={monitorPassword}
-                      onChange={(e) => setMonitorPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="w-full rounded border border-zinc-800 bg-[#141418] px-3 py-2 text-xs text-zinc-100 focus:border-zinc-600 focus:outline-none"
-                    />
+                  <p className="text-[11px] text-zinc-400 leading-relaxed">
+                    Add a free secondary Zwift account (no subscription required) to connect directly to Zwift&apos;s encrypted TCP/UDP game servers and stream the full live peloton, signed time gaps, and real draft % around any rider you watch.
+                  </p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] tracking-[0.15em] uppercase text-zinc-400 mb-1">
+                        Monitor Zwift Email
+                      </label>
+                      <input
+                        type="email"
+                        value={monitorUsername}
+                        onChange={(e) => setMonitorUsername(e.target.value)}
+                        placeholder="free-monitor@example.com"
+                        className="w-full rounded border border-zinc-800 bg-[#141418] px-3 py-2 text-xs text-zinc-100 focus:border-pink-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] tracking-[0.15em] uppercase text-zinc-400 mb-1">
+                        Monitor Password
+                      </label>
+                      <input
+                        type="password"
+                        value={monitorPassword}
+                        onChange={(e) => setMonitorPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full rounded border border-zinc-800 bg-[#141418] px-3 py-2 text-xs text-zinc-100 focus:border-pink-500 focus:outline-none"
+                      />
+                    </div>
                   </div>
+                  {relayStatus?.enabled && (
+                    <div className="rounded border border-zinc-800/80 bg-[#0b0b0e] px-3 py-2 font-mono-tabular text-[10px] text-zinc-300 space-y-1">
+                      <div className="grid grid-cols-4 gap-2">
+                        <div>
+                          <span className="text-zinc-500 block">RELAY ID</span>
+                          <span className="text-zinc-100">{relayStatus.relayId ?? '—'}</span>
+                        </div>
+                        <div>
+                          <span className="text-zinc-500 block">TX / RX PKTS</span>
+                          <span className="text-emerald-300">
+                            {relayStatus.packetsTx} / {relayStatus.packetsRx}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-zinc-500 block">PELOTON</span>
+                          <span className="text-sky-300">{relayStatus.nearbyTracked} nearby</span>
+                        </div>
+                        <div>
+                          <span className="text-zinc-500 block">TARGET</span>
+                          <span className="text-amber-300">
+                            #{relayStatus.watchingRiderId ?? '—'} · W{relayStatus.worldId}
+                          </span>
+                        </div>
+                      </div>
+                      {(relayStatus.tcpHost || relayStatus.udpHost) && (
+                        <div className="text-zinc-500 truncate">
+                          TCP: <span className="text-zinc-300">{relayStatus.tcpHost ?? '—'}</span> ({relayStatus.tcpRx ?? 0}) · UDP:{' '}
+                          <span className="text-zinc-300">{relayStatus.udpHost ?? '—'}</span> ({relayStatus.udpRx ?? 0}
+                          {relayStatus.udpPoolSize ? `/${relayStatus.udpPoolSize}p` : ''})
+                          {(relayStatus.rawBytesRx ?? 0) > 0 && (
+                            <span className="ml-2 text-zinc-400">
+                              {relayStatus.rawBytesRx}B
+                            </span>
+                          )}
+                          {relayStatus.decryptErrors > 0 && (
+                            <span className="ml-2 text-amber-400">
+                              (err: {relayStatus.decryptErrors})
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      {relayStatus.rxFields && (
+                        <div className="text-zinc-500 truncate">
+                          UDP fields: <span className="text-zinc-300">{relayStatus.rxFields}</span>
+                        </div>
+                      )}
+                      {relayStatus.lastError && (
+                        <div className="text-red-400 break-words">
+                          Relay: {relayStatus.lastError}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-zinc-800/80 bg-[#0b0b0e] px-3 py-2">
@@ -563,7 +690,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                   )}
                 </div>
                 <p className="text-xs text-zinc-400">
-                  Streams live wattage &amp; speed directly from FTMS or Cycling Power BLE sensors straight into your local API—no Sauce required.
+                  Streams live wattage &amp; speed directly from FTMS or Cycling Power BLE sensors straight into your local Fudging Slacker Hud telemetry server.
                 </p>
                 {ble.error && <div className="text-xs text-red-400">{ble.error}</div>}
                 {ble.connected && (
@@ -628,13 +755,14 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
           )}
 
           {tab === 'api' && (
-            <div className="space-y-3 text-xs">
+            <div className="space-y-4 text-xs">
               <p className="text-zinc-400">
                 Your standalone local telemetry server runs on <code className="text-zinc-200">http://localhost:1080</code>.
               </p>
               <div className="rounded border border-zinc-800 bg-[#0b0b0e] p-3 font-mono-tabular text-[11px] space-y-1.5 text-zinc-300">
-                <div><span className="text-emerald-400">WS</span> &nbsp; ws://localhost:1080/api/ws/events &nbsp;<span className="text-zinc-500">(topics: chase, groups, athlete/watching)</span></div>
+                <div><span className="text-emerald-400">WS</span> &nbsp; ws://localhost:1080/api/ws/events &nbsp;<span className="text-zinc-500">(topics: chase, groups, athlete/watching, nearby)</span></div>
                 <div><span className="text-sky-400">GET</span> &nbsp;http://localhost:1080/api/chase</div>
+                <div><span className="text-sky-400">GET</span> &nbsp;http://localhost:1080/api/zwift/relay &nbsp;<span className="text-zinc-500">(live TCP/UDP relay status)</span></div>
                 <div><span className="text-sky-400">GET</span> &nbsp;http://localhost:1080/api/zwift/log</div>
                 <div><span className="text-amber-400">PATCH</span> http://localhost:1080/api/chase/config</div>
                 <div><span className="text-amber-400">POST</span> http://localhost:1080/api/zwift/ingest &nbsp;<span className="text-zinc-500">(push BLE / UDP telemetry)</span></div>

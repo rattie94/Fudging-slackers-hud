@@ -1,8 +1,8 @@
 {
-  "name": "zwift-chase-desktop",
+  "name": "fudging-slacker-hud",
   "version": "1.0.0",
-  "description": "Standalone Zwift Chase Telemetry API and Floating Always-on-Top HUD",
-  "author": "Zwift Chase HUD",
+  "description": "Fudging Slacker Hud — Standalone Zwift Chase Telemetry & Floating Always-on-Top HUD",
+  "author": "Fudging Slacker Hud",
   "private": true,
   "type": "module",
   "main": "dist/main.js",
@@ -13,8 +13,8 @@
     "dist:mac": "electron-builder --mac dmg zip"
   },
   "build": {
-    "appId": "com.zwiftchase.hud",
-    "productName": "Zwift Chase HUD",
+    "appId": "com.fudgingslacker.hud",
+    "productName": "Fudging Slacker Hud",
     "directories": {
       "output": "release"
     },
@@ -22,6 +22,10 @@
       "dist/**/*"
     ],
     "extraResources": [
+      {
+        "from": "build/icon.png",
+        "to": "icon.png"
+      },
       {
         "from": "../server/dist",
         "to": "server/dist"
@@ -40,6 +44,8 @@
       }
     ],
     "win": {
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false,
       "target": [
         {
           "target": "nsis",
@@ -47,24 +53,27 @@
             "x64"
           ]
         }
-      ],
-      "signAndEditExecutable": false
+      ]
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "artifactName": "Zwift-Chase-HUD-Setup-${version}.exe"
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
+      "artifactName": "Fudging-Slacker-Hud-Setup-${version}.exe"
     },
     "mac": {
+      "icon": "build/icon.png",
       "category": "public.app-category.sports",
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
-        "NSBluetoothAlwaysUsageDescription": "Zwift Chase HUD connects to your BLE smart trainer or power meter."
+        "NSBluetoothAlwaysUsageDescription": "Fudging Slacker Hud connects to your BLE smart trainer or power meter."
       },
       "target": [
         {
@@ -82,7 +91,7 @@
           ]
         }
       ],
-      "artifactName": "Zwift-Chase-HUD-${version}-${arch}.${ext}"
+      "artifactName": "Fudging-Slacker-Hud-${version}-${arch}.${ext}"
     }
   },
   "devDependencies": {

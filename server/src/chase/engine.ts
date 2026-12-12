@@ -7,6 +7,8 @@ import type {
   MatchupState,
   NextSegmentCountdown,
   ProviderStatus,
+  ChatMessage,
+  PelotonSummary,
   RacePhase,
   RosterRider,
   RouteElevationPoint,
@@ -142,10 +144,63 @@ export function estimatePowerForSpeed(
   return Math.round(Math.max(40, rawPower));
 }
 
+export interface LiveRiderSample {
+  riderId: number;
+  distanceM: number;
+  speedKmh: number;
+  powerW: number;
+  timeSec: number;
+  worldTime?: number;
+  eventSubgroupId?: number;
+  updatedAtMs: number;
+}
+
+interface DistanceBreadcrumb {
+  distanceM: number;
+  tsMs: number;
+}
+
+interface LiveDerivedContext {
+  gapDistanceM: number | null;
+  targetSpeedKmh: number | null;
+  chaserSpeedKmh: number | null;
+  liveGapSource: 'road' | 'delta' | 'pace';
+}
+
+function interpolateTimeAtDistance(
+  crumbs: DistanceBreadcrumb[],
+  targetDistM: number
+): number | null {
+  if (crumbs.length < 2) return null;
+  if (targetDistM < crumbs[0].distanceM || targetDistM > crumbs[crumbs.length - 1].distanceM) {
+    return null;
+  }
+  let lo = 0;
+  let hi = crumbs.length - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (crumbs[mid].distanceM <= targetDistM) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  const a = crumbs[lo];
+  const b = crumbs[hi];
+  const span = b.distanceM - a.distanceM;
+  if (span <= 0.001) return a.tsMs;
+  const frac = Math.max(0, Math.min(1, (targetDistM - a.distanceM) / span));
+  return a.tsMs + frac * (b.tsMs - a.tsMs);
+}
+
 /**
  * Computes chaser speed needed to catch target in the remaining course distance.
  */
-export function computeDerivedChase(config: ChaseConfig, deficitSec = 540) {
+export function computeDerivedChase(
+  config: ChaseConfig,
+  deficitSec = 540,
+  liveCtx?: LiveDerivedContext
+) {
   const autoPhase = computeAutoTimerPhase(config, deficitSec);
   const {
     gapSec,
@@ -158,20 +213,73 @@ export function computeDerivedChase(config: ChaseConfig, deficitSec = 540) {
     draftFactor,
   } = config;
 
-  const safeSpeed = Math.max(1, speedKmh);
-  const safeCourse = Math.max(0.01, courseKm);
+  const activeChaserSpeed =
+    liveCtx?.chaserSpeedKmh !== null &&
+    liveCtx?.chaserSpeedKmh !== undefined &&
+    liveCtx.chaserSpeedKmh > 0
+      ? liveCtx.chaserSpeedKmh
+      : speedKmh;
+  const safeSpeed = Math.max(1, activeChaserSpeed);
+  const hasCourseRemaining = courseKm >= 0.1;
+  const safeCourse = Math.max(0.1, courseKm);
   const chaserSecPerKm = 3600 / safeSpeed;
 
   // If closingSecPerKm > 0, target is slower in sec/km -> targetSecPerKm = chaserSecPerKm + closingSecPerKm
-  const targetSecPerKm = Math.max(20, chaserSecPerKm + closingSecPerKm);
-  const targetSpeedKmh = Number((3600 / targetSecPerKm).toFixed(2));
+  const derivedTargetSecPerKm = Math.max(20, chaserSecPerKm + closingSecPerKm);
+  const targetSpeedKmh =
+    liveCtx?.targetSpeedKmh !== null && liveCtx?.targetSpeedKmh !== undefined
+      ? Number(liveCtx.targetSpeedKmh.toFixed(1))
+      : Number((3600 / derivedTargetSecPerKm).toFixed(2));
+  const targetSecPerKm =
+    targetSpeedKmh > 1 ? Math.max(20, 3600 / targetSpeedKmh) : derivedTargetSecPerKm;
+
+  const liveGapSource = liveCtx?.liveGapSource ?? 'pace';
+
+  // Physical gap distance in meters (live road/delta gap if available, otherwise estimated from gapSec)
+  let gapDistanceM: number | null = null;
+  if (autoPhase.racePhase === 'PRE_TARGET') {
+    gapDistanceM = null;
+  } else if (liveCtx?.gapDistanceM !== null && liveCtx?.gapDistanceM !== undefined) {
+    gapDistanceM = Math.round(liveCtx.gapDistanceM);
+  } else if (Math.abs(gapSec) > 0.05) {
+    const refSpeedKmh = targetSpeedKmh > 5 ? targetSpeedKmh : safeSpeed > 5 ? safeSpeed : 34;
+    gapDistanceM = Math.round(gapSec * (refSpeedKmh / 3.6));
+  } else {
+    gapDistanceM = 0;
+  }
+
+  // Net time relative to starting deficit (negative = chaser clawed back time)
+  const netTimeSec =
+    autoPhase.racePhase === 'PRE_TARGET' || autoPhase.racePhase === 'TARGET_OUT_CHASER_WAITING'
+      ? 0
+      : Math.round(gapSec - deficitSec);
+
+  const liveSpeedDiffKmh =
+    liveCtx?.targetSpeedKmh !== null &&
+    liveCtx?.targetSpeedKmh !== undefined &&
+    activeChaserSpeed > 1
+      ? activeChaserSpeed - liveCtx.targetSpeedKmh
+      : null;
 
   let gapStatus: GapTrend = 'HOLDING';
   if (gapSec <= 0) {
     gapStatus = 'CAUGHT';
-  } else if (closingSecPerKm > 0.2) {
+  } else if (activeChaserSpeed <= 1) {
+    gapStatus =
+      liveCtx?.targetSpeedKmh !== null &&
+      liveCtx?.targetSpeedKmh !== undefined &&
+      liveCtx.targetSpeedKmh > 1
+        ? 'WIDENING'
+        : 'HOLDING';
+  } else if (
+    (liveSpeedDiffKmh !== null && liveSpeedDiffKmh > 0.3) ||
+    closingSecPerKm > 0.2
+  ) {
     gapStatus = 'CLOSING';
-  } else if (closingSecPerKm < -0.2) {
+  } else if (
+    (liveSpeedDiffKmh !== null && liveSpeedDiffKmh < -0.3) ||
+    closingSecPerKm < -0.2
+  ) {
     gapStatus = 'WIDENING';
   }
 
@@ -186,50 +294,87 @@ export function computeDerivedChase(config: ChaseConfig, deficitSec = 540) {
     gapStatus = 'CAUGHT';
     distanceToCatchKm = 0;
     timeToCatchSec = 0;
-    kmToSpare = Number(safeCourse.toFixed(2));
+    kmToSpare = hasCourseRemaining ? Number(safeCourse.toFixed(2)) : null;
     atTheLineGapSec = 0;
     atTheLineStatus = 'CAUGHT';
     catchPredicted = true;
-  } else if (closingSecPerKm > 0.05) {
+  } else if (
+    liveSpeedDiffKmh !== null &&
+    liveSpeedDiffKmh > 0.2 &&
+    gapDistanceM !== null &&
+    gapDistanceM > 0 &&
+    activeChaserSpeed > 1
+  ) {
+    // Exact direct closing physics: handles slow or stopped target cleanly without division-by-zero
+    const closingSpeedMps = liveSpeedDiffKmh / 3.6;
+    timeToCatchSec = gapDistanceM / closingSpeedMps;
+    distanceToCatchKm = (activeChaserSpeed * timeToCatchSec) / 3600;
+    if (hasCourseRemaining) {
+      const spare = safeCourse - distanceToCatchKm;
+      if (spare >= 0) {
+        atTheLineStatus = 'CAUGHT';
+        catchPredicted = true;
+        kmToSpare = Number(spare.toFixed(2));
+        atTheLineGapSec = Number((-spare * Math.max(0.1, closingSecPerKm)).toFixed(1));
+      } else {
+        atTheLineStatus = 'BEHIND';
+        catchPredicted = false;
+        kmToSpare = Number(spare.toFixed(2));
+        atTheLineGapSec = Number((gapSec - safeCourse * Math.max(0, closingSecPerKm)).toFixed(1));
+      }
+    }
+  } else if (closingSecPerKm > 0.2 && activeChaserSpeed > 1) {
     distanceToCatchKm = gapSec / closingSecPerKm;
     timeToCatchSec = (distanceToCatchKm / safeSpeed) * 3600;
-    const spare = safeCourse - distanceToCatchKm;
-    if (spare >= 0) {
-      atTheLineStatus = 'CAUGHT';
-      catchPredicted = true;
-      kmToSpare = Number(spare.toFixed(2));
-      atTheLineGapSec = Number((-spare * closingSecPerKm).toFixed(1));
-    } else {
-      atTheLineStatus = 'BEHIND';
-      catchPredicted = false;
-      kmToSpare = Number(spare.toFixed(2)); // negative means km short
-      atTheLineGapSec = Number((gapSec - safeCourse * closingSecPerKm).toFixed(1));
+    if (hasCourseRemaining) {
+      const spare = safeCourse - distanceToCatchKm;
+      if (spare >= 0) {
+        atTheLineStatus = 'CAUGHT';
+        catchPredicted = true;
+        kmToSpare = Number(spare.toFixed(2));
+        atTheLineGapSec = Number((-spare * closingSecPerKm).toFixed(1));
+      } else {
+        atTheLineStatus = 'BEHIND';
+        catchPredicted = false;
+        kmToSpare = Number(spare.toFixed(2)); // negative means km short
+        atTheLineGapSec = Number((gapSec - safeCourse * closingSecPerKm).toFixed(1));
+      }
     }
   } else {
-    atTheLineStatus = closingSecPerKm < -0.05 ? 'BEHIND' : 'HOLDING';
-    atTheLineGapSec = Number((gapSec - safeCourse * closingSecPerKm).toFixed(1));
+    atTheLineStatus = closingSecPerKm < -0.2 ? 'BEHIND' : 'HOLDING';
+    atTheLineGapSec = hasCourseRemaining
+      ? Number((gapSec - safeCourse * closingSecPerKm).toFixed(1))
+      : gapSec;
   }
 
-  // Required closing rate to catch exactly at the finish line
-  const requiredClosingSecPerKm = gapSec > 0 ? gapSec / safeCourse : 0;
-  const requiredChaserSecPerKm = Math.max(30, targetSecPerKm - requiredClosingSecPerKm);
-  const requiredSpeedKmh = 3600 / requiredChaserSecPerKm;
+  // Required closing rate to catch at the finish line (avoiding absurd 8000W+ spikes when courseKm = 0)
+  let powerNeededW: number | null = null;
+  if (gapSec <= 0) {
+    powerNeededW = powerW > 0 ? Math.round(powerW) : null;
+  } else if (activeChaserSpeed >= 5 && powerW >= 20) {
+    let requiredSpeedKmh: number;
+    if (hasCourseRemaining) {
+      const requiredClosingSecPerKm = gapSec / safeCourse;
+      // Cap required speed at a realistic cycling ceiling (60 km/h -> 60 s/km)
+      const requiredChaserSecPerKm = Math.max(60, targetSecPerKm - requiredClosingSecPerKm);
+      requiredSpeedKmh = Math.min(60, 3600 / requiredChaserSecPerKm);
+    } else {
+      // No course distance remaining: show watts required to actively close (+2.5 km/h over target)
+      requiredSpeedKmh = Math.min(60, Math.max(targetSpeedKmh + 2.5, safeSpeed + 1.5));
+    }
+    const estPower = estimatePowerForSpeed(
+      Math.max(requiredSpeedKmh, targetSpeedKmh + 2.5),
+      safeSpeed,
+      powerW,
+      riderWeightKg,
+      draftFactor
+    );
+    powerNeededW = Math.min(1800, estPower);
+  }
 
-  // Also compute power needed to match or catch at a decisive threshold
-  const powerNeededW =
-    gapSec <= 0
-      ? powerW
-      : estimatePowerForSpeed(
-          Math.max(requiredSpeedKmh, targetSpeedKmh + 2.5),
-          safeSpeed,
-          powerW,
-          riderWeightKg,
-          draftFactor
-        );
-
-  const powerDeltaW = powerNeededW - Math.round(powerW);
+  const powerDeltaW = powerNeededW !== null ? powerNeededW - Math.round(powerW) : null;
   const powerNeededWkg =
-    riderWeightKg && riderWeightKg > 0
+    powerNeededW !== null && riderWeightKg && riderWeightKg > 0
       ? Number((powerNeededW / riderWeightKg).toFixed(2))
       : null;
 
@@ -237,11 +382,22 @@ export function computeDerivedChase(config: ChaseConfig, deficitSec = 540) {
   const progressPct =
     gapSec <= 0 ? 100 : Math.max(0, Math.min(100, ((denom - gapSec) / denom) * 100));
 
+  const chaserElapsedSec =
+    autoPhase.racePhase === 'PRE_TARGET' || autoPhase.racePhase === 'TARGET_OUT_CHASER_WAITING'
+      ? 0
+      : autoPhase.racePhase === 'RACING' && autoPhase.chaserMs !== null
+        ? Math.max(0, Math.round((Date.now() - autoPhase.chaserMs) / 1000))
+        : Math.max(0, Math.round(config.elapsedSec));
+
   return {
     racePhase: autoPhase.racePhase,
     targetCountdownSec: autoPhase.targetCountdownSec,
     chaserCountdownSec: autoPhase.chaserCountdownSec,
+    chaserElapsedSec,
     gapStatus,
+    gapDistanceM,
+    netTimeSec,
+    liveGapSource,
     targetSpeedKmh,
     timeToCatchSec: timeToCatchSec !== null ? Math.round(timeToCatchSec) : null,
     distanceToCatchKm:
@@ -261,6 +417,8 @@ export class ChaseEngine {
   private config: ChaseConfig;
   private groups: SauceGroup[] = [];
   private nearby: SauceNearbyRider[] = [];
+  private peloton: PelotonSummary | null = null;
+  private chatMessages: ChatMessage[] = [];
   private routeMeta: {
     worldName: string;
     routeName: string;
@@ -304,6 +462,19 @@ export class ChaseEngine {
   private store?: LocalStore;
   private lastAutoPhase: RacePhase = 'MANUAL';
 
+  // Live Zwift gap tracking state (in-memory only, never persisted to disk)
+  private liveRiders = new Map<number, LiveRiderSample>();
+  private targetBreadcrumbs: DistanceBreadcrumb[] = [];
+  private chaserBreadcrumbs: DistanceBreadcrumb[] = [];
+  private prevPairDist: { targetM: number; chaserM: number } | null = null;
+  private liveGapDistanceM: number | null = null;
+  private liveTargetSpeedKmh: number | null = null;
+  private liveChaserSpeedKmh: number | null = null;
+  private liveGapSource: 'road' | 'delta' | 'pace' = 'pace';
+  private lastPairedGapUpdateMs = 0;
+  private smoothedClosingSecPerKm: number | null = null;
+  private manualGapOverride = false;
+
   constructor(initial?: Partial<ChaseConfig>, store?: LocalStore) {
     this.store = store;
     const saved = store?.getState();
@@ -322,7 +493,14 @@ export class ChaseEngine {
 
     this.roster =
       saved?.roster && Array.isArray(saved.roster)
-        ? saved.roster
+        ? saved.roster.map((r) => ({
+            ...r,
+            // Reset stale live session statuses on startup so offline riders don't look live
+            status: 'Ready' as const,
+            powerW: 0,
+            wkg: 0,
+            speedKmh: 0,
+          }))
         : this.buildDefaultRoster();
 
     if (saved?.matchup) {
@@ -431,7 +609,25 @@ export class ChaseEngine {
     this.store?.saveRoster(this.roster);
   }
 
+  private resetLiveGapTracking(clearOverride = false) {
+    this.targetBreadcrumbs = [];
+    this.chaserBreadcrumbs = [];
+    this.prevPairDist = null;
+    this.smoothedClosingSecPerKm = null;
+    this.liveGapDistanceM = null;
+    if (clearOverride) {
+      this.manualGapOverride = false;
+    }
+  }
+
   public updateMatchup(patch: Partial<MatchupState> & { swap?: boolean; deficitDeltaSec?: number }): ChaseTelemetry {
+    const pairingChanged = Boolean(
+      patch.swap ||
+        (patch.targetRiderId !== undefined && patch.targetRiderId !== this.matchup.targetRiderId) ||
+        (patch.chaserRiderId !== undefined && patch.chaserRiderId !== this.matchup.chaserRiderId) ||
+        (patch.mode !== undefined && patch.mode !== this.matchup.mode)
+    );
+
     if (patch.swap) {
       const prevTarget = this.matchup.targetRiderId;
       this.matchup.targetRiderId = this.matchup.chaserRiderId;
@@ -441,9 +637,15 @@ export class ChaseEngine {
     if (patch.chaserRiderId !== undefined) this.matchup.chaserRiderId = patch.chaserRiderId;
     if (patch.mode !== undefined) this.matchup.mode = patch.mode;
 
+    if (pairingChanged) {
+      this.resetLiveGapTracking(true);
+    }
+
     if (patch.deficitDeltaSec !== undefined) {
       const nextDef = Math.max(0, this.matchup.deficitSec + patch.deficitDeltaSec);
       this.matchup.deficitSec = nextDef;
+      this.prevPairDist = null;
+      this.manualGapOverride = this.status.source === 'zwift' && this.hasActivePairedLiveGap();
       this.updateConfig({
         startDelayMin: Number((nextDef / 60).toFixed(2)),
         gapSec: nextDef,
@@ -452,6 +654,8 @@ export class ChaseEngine {
     } else if (patch.deficitSec !== undefined) {
       const nextDef = Math.max(0, patch.deficitSec);
       this.matchup.deficitSec = nextDef;
+      this.prevPairDist = null;
+      this.manualGapOverride = this.status.source === 'zwift' && this.hasActivePairedLiveGap();
       this.updateConfig({
         startDelayMin: Number((nextDef / 60).toFixed(2)),
         gapSec: nextDef,
@@ -486,7 +690,14 @@ export class ChaseEngine {
     this.status = { ...this.status, ...patch };
   }
 
-  public updateConfig(patch: Partial<ChaseConfig>): ChaseTelemetry {
+  public updateConfig(
+    patch: Partial<ChaseConfig>,
+    options?: { manualGap?: boolean }
+  ): ChaseTelemetry {
+    if (options?.manualGap && patch.gapSec !== undefined) {
+      this.manualGapOverride = true;
+      this.prevPairDist = null;
+    }
     const next = { ...this.config, ...patch };
     if (patch.startDelayMin !== undefined && patch.initialGapSec === undefined) {
       next.initialGapSec = Math.max(60, patch.startDelayMin * 60);
@@ -518,6 +729,8 @@ export class ChaseEngine {
   }
 
   public nudgeGap(deltaSec: number): ChaseTelemetry {
+    this.manualGapOverride = true;
+    this.prevPairDist = null;
     return this.updateConfig({
       gapSec: Number((this.config.gapSec + deltaSec).toFixed(1)),
     });
@@ -530,6 +743,7 @@ export class ChaseEngine {
 
   public reset(): ChaseTelemetry {
     const resetGap = Math.max(60, this.config.startDelayMin * 60);
+    this.resetLiveGapTracking(true);
     return this.updateConfig({
       gapSec: resetGap,
       initialGapSec: resetGap,
@@ -539,12 +753,409 @@ export class ChaseEngine {
     });
   }
 
+  /**
+   * Returns prioritized Zwift rider IDs to poll on every live telemetry cycle:
+   * matchup target & chaser first, then all riders in the target & chaser pens,
+   * then any remaining roster riders (capped at 12).
+   */
+  public getActivePollRiderIds(maxCount = 12): number[] {
+    const ordered: number[] = [];
+    const seen = new Set<number>();
+    const add = (id: number | null | undefined) => {
+      if (id && id > 0 && !seen.has(id) && ordered.length < maxCount) {
+        seen.add(id);
+        ordered.push(id);
+      }
+    };
+
+    add(this.matchup.targetRiderId);
+    add(this.matchup.chaserRiderId);
+
+    const targetPenClean = this.config.targetPen.replace(/^PEN\s+/i, '').trim().toUpperCase();
+    const chaserPenClean = this.config.chaserPen.replace(/^PEN\s+/i, '').trim().toUpperCase();
+    for (const r of this.roster) {
+      const pen = r.pen.replace(/^PEN\s+/i, '').trim().toUpperCase();
+      if (pen === targetPenClean || pen === chaserPenClean) {
+        add(r.id);
+      }
+    }
+    for (const r of this.roster) {
+      add(r.id);
+    }
+    return ordered;
+  }
+
+  /**
+   * Records a live Zwift PlayerState sample for a rider in memory and updates
+   * their roster card without churning state.json on disk.
+   */
+  public recordLiveRiderState(sample: LiveRiderSample) {
+    this.liveRiders.set(sample.riderId, sample);
+    const found = this.roster.find((r) => r.id === sample.riderId);
+    if (found) {
+      const weight = found.weightKg || 75;
+      found.status = 'Riding';
+      found.powerW = Math.round(sample.powerW);
+      found.speedKmh = Number(sample.speedKmh.toFixed(1));
+      found.wkg = Number((sample.powerW / weight).toFixed(2));
+      if (sample.distanceM > 0 || found.distanceM === 0) {
+        found.distanceM = Math.round(sample.distanceM);
+      }
+    }
+  }
+
+  public markRiderOffline(riderId: number) {
+    this.liveRiders.delete(riderId);
+    const found = this.roster.find((r) => r.id === riderId);
+    if (found && found.status === 'Riding') {
+      found.status = found.distanceM > 0 ? 'Finished' : 'Ready';
+      found.powerW = 0;
+      found.wkg = 0;
+      found.speedKmh = 0;
+    }
+  }
+
+  public hasActivePairedLiveGap(nowMs = Date.now()): boolean {
+    return nowMs - this.lastPairedGapUpdateMs <= 6000;
+  }
+
+  private pushBreadcrumb(crumbs: DistanceBreadcrumb[], distanceM: number, tsMs: number) {
+    if (!Number.isFinite(distanceM) || distanceM < 0) return;
+    if (crumbs.length > 0) {
+      const last = crumbs[crumbs.length - 1];
+      // Rider started a brand-new ride/event (odometer reset)
+      if (distanceM < last.distanceM - 200) {
+        crumbs.length = 0;
+      } else if (distanceM < last.distanceM + 3) {
+        return;
+      }
+    }
+    crumbs.push({ distanceM, tsMs });
+    if (crumbs.length > 2400) {
+      crumbs.shift();
+    }
+  }
+
+  private resolveLiveSide(
+    role: 'target' | 'chaser',
+    nowMs: number
+  ): (LiveRiderSample & { riderCount: number }) | null {
+    const MAX_AGE_MS = 20_000;
+    const isFresh = (s: LiveRiderSample | undefined): s is LiveRiderSample =>
+      Boolean(s && nowMs - s.updatedAtMs <= MAX_AGE_MS);
+
+    const selectedId =
+      role === 'target' ? this.matchup.targetRiderId : this.matchup.chaserRiderId;
+
+    if (this.matchup.mode === 'Matchup') {
+      const sample = selectedId ? this.liveRiders.get(selectedId) : undefined;
+      return isFresh(sample) ? { ...sample, riderCount: 1 } : null;
+    }
+
+    // Pen vs Pen mode: aggregate live riders in the selected pen
+    const penClean = (role === 'target' ? this.config.targetPen : this.config.chaserPen)
+      .replace(/^PEN\s+/i, '')
+      .trim()
+      .toUpperCase();
+
+    const penSamples: LiveRiderSample[] = [];
+    for (const r of this.roster) {
+      const rPen = r.pen.replace(/^PEN\s+/i, '').trim().toUpperCase();
+      if (rPen !== penClean) continue;
+      const s = this.liveRiders.get(r.id);
+      if (isFresh(s)) penSamples.push(s);
+    }
+
+    if (penSamples.length === 0) {
+      const fallback = selectedId ? this.liveRiders.get(selectedId) : undefined;
+      return isFresh(fallback) ? { ...fallback, riderCount: 1 } : null;
+    }
+
+    // Prefer actively moving riders when available; otherwise riders with recorded distance
+    const moving = penSamples.filter((s) => s.speedKmh > 1);
+    const pool = moving.length > 0 ? moving : penSamples.filter((s) => s.distanceM > 0);
+    const active = pool.length > 0 ? pool : penSamples;
+
+    // Front of the pen (highest distance) + front pack within 150m
+    active.sort((a, b) => b.distanceM - a.distanceM);
+    const lead = active[0];
+    const frontPack = active.filter((s) => lead.distanceM - s.distanceM <= 150);
+
+    const avgDist =
+      frontPack.reduce((sum, s) => sum + s.distanceM, 0) / frontPack.length;
+    const avgSpeed =
+      frontPack.reduce((sum, s) => sum + s.speedKmh, 0) / frontPack.length;
+    const avgPower =
+      frontPack.reduce((sum, s) => sum + s.powerW, 0) / frontPack.length;
+
+    return {
+      riderId: lead.riderId,
+      distanceM: avgDist,
+      speedKmh: Number(avgSpeed.toFixed(1)),
+      powerW: Math.round(avgPower),
+      timeSec: lead.timeSec,
+      worldTime: lead.worldTime,
+      eventSubgroupId: lead.eventSubgroupId,
+      updatedAtMs: lead.updatedAtMs,
+      riderCount: active.length,
+    };
+  }
+
+  /**
+   * Recomputes the live chase gap, closing rate, and gap distance from real Zwift
+   * PlayerState telemetry for Target & Chaser (supporting both Matchup and Pen vs Pen).
+   */
+  public recomputeLiveGap(nowMs = Date.now()) {
+    if (this.status.source !== 'zwift') return;
+
+    const auto = computeAutoTimerPhase(this.config, this.matchup.deficitSec, nowMs);
+    if (auto.racePhase === 'PRE_TARGET') {
+      this.resetLiveGapTracking(false);
+      return;
+    }
+
+    const target = this.resolveLiveSide('target', nowMs);
+    const chaser = this.resolveLiveSide('chaser', nowMs);
+
+    // While Target is out on course and Chaser is still waiting in the pen,
+    // record Target's distance breadcrumbs so the virtual timing gate is warm at Chaser rollout!
+    if (auto.racePhase === 'TARGET_OUT_CHASER_WAITING') {
+      if (target && target.distanceM > 0) {
+        this.pushBreadcrumb(this.targetBreadcrumbs, target.distanceM, nowMs);
+        this.liveGapDistanceM = Math.round(target.distanceM);
+        this.liveTargetSpeedKmh = target.speedKmh;
+      }
+      this.prevPairDist = null;
+      return;
+    }
+
+    if (this.config.paused) return;
+
+    // Guard against accidentally selecting the exact same rider on both sides
+    if (
+      !target ||
+      !chaser ||
+      (this.matchup.mode === 'Matchup' && target.riderId === chaser.riderId)
+    ) {
+      this.prevPairDist = null;
+      if (chaser) {
+        this.liveChaserSpeedKmh = chaser.speedKmh;
+        if (chaser.speedKmh > 0) this.config.speedKmh = chaser.speedKmh;
+        if (chaser.powerW > 0) this.config.powerW = chaser.powerW;
+      } else {
+        this.liveChaserSpeedKmh = null;
+      }
+      this.liveTargetSpeedKmh = target ? target.speedKmh : null;
+      return;
+    }
+
+    // Both Target and Chaser are live in Zwift!
+    this.pushBreadcrumb(this.targetBreadcrumbs, target.distanceM, nowMs);
+    this.pushBreadcrumb(this.chaserBreadcrumbs, chaser.distanceM, nowMs);
+
+    this.liveTargetSpeedKmh = target.speedKmh;
+    this.liveChaserSpeedKmh = chaser.speedKmh;
+
+    // Keep chase engine chaser speed & power aligned with the actual Chaser side
+    if (chaser.speedKmh > 0 || this.watching.id === chaser.riderId) {
+      this.config.speedKmh = chaser.speedKmh;
+    }
+    if (chaser.powerW > 0 || this.watching.id === chaser.riderId) {
+      this.config.powerW = chaser.powerW;
+    }
+
+    // Update live closing rate (sec/km) from Target vs Chaser speed
+    if (chaser.speedKmh > 2 && target.speedKmh > 2) {
+      const rawClosing = Math.max(
+        -120,
+        Math.min(120, 3600 / target.speedKmh - 3600 / chaser.speedKmh)
+      );
+      this.smoothedClosingSecPerKm =
+        this.smoothedClosingSecPerKm === null
+          ? rawClosing
+          : this.smoothedClosingSecPerKm * 0.7 + rawClosing * 0.3;
+      this.config.closingSecPerKm = Number(this.smoothedClosingSecPerKm.toFixed(1));
+    } else if (chaser.speedKmh > 2 && target.speedKmh <= 2) {
+      // Target stopped, chaser closing at full speed
+      const closingFast = Math.min(120, 3600 / chaser.speedKmh);
+      this.smoothedClosingSecPerKm =
+        this.smoothedClosingSecPerKm === null
+          ? closingFast
+          : this.smoothedClosingSecPerKm * 0.7 + closingFast * 0.3;
+      this.config.closingSecPerKm = Number(this.smoothedClosingSecPerKm.toFixed(1));
+    } else if (chaser.speedKmh <= 2 && target.speedKmh > 2) {
+      const widening = -Math.min(120, 3600 / target.speedKmh);
+      this.smoothedClosingSecPerKm =
+        this.smoothedClosingSecPerKm === null
+          ? widening
+          : this.smoothedClosingSecPerKm * 0.7 + widening * 0.3;
+      this.config.closingSecPerKm = Number(this.smoothedClosingSecPerKm.toFixed(1));
+    }
+
+    const deficit = Math.max(0, this.matchup.deficitSec);
+    const sameEvent = Boolean(
+      target.eventSubgroupId &&
+        chaser.eventSubgroupId &&
+        target.eventSubgroupId > 0 &&
+        chaser.eventSubgroupId > 0
+    );
+    const timeDiffConsistent =
+      target.timeSec > 0 &&
+      chaser.timeSec > 0 &&
+      Math.abs(target.timeSec - chaser.timeSec - deficit) <= 300;
+    const distPlausible =
+      target.distanceM > 0 &&
+      chaser.distanceM > 0 &&
+      Math.abs(target.distanceM - chaser.distanceM) <= Math.max(18_000, deficit * 22);
+
+    const useRoadGap =
+      !this.manualGapOverride &&
+      target.distanceM > 0 &&
+      chaser.distanceM > 0 &&
+      (sameEvent || timeDiffConsistent || (distPlausible && target.timeSec > 0 && chaser.timeSec > 0 && Math.abs(target.timeSec - chaser.timeSec) <= Math.max(900, deficit + 300)));
+
+    const targetAvgMps =
+      target.timeSec >= 20 && target.distanceM >= 50
+        ? Math.max(3.5, Math.min(18, target.distanceM / target.timeSec))
+        : null;
+    const liveRefSpeedMps =
+      target.speedKmh > 5
+        ? target.speedKmh / 3.6
+        : chaser.speedKmh > 5
+          ? chaser.speedKmh / 3.6
+          : targetAvgMps ?? 9.5;
+    const roadRefSpeedMps = targetAvgMps ?? liveRefSpeedMps;
+
+    if (useRoadGap) {
+      const distGapM = target.distanceM - chaser.distanceM;
+      let computedGapSec: number;
+      let usedBreadcrumb = false;
+
+      if (distGapM >= 0) {
+        const targetPassedTs = interpolateTimeAtDistance(
+          this.targetBreadcrumbs,
+          chaser.distanceM
+        );
+        if (targetPassedTs !== null) {
+          computedGapSec = Math.max(0, (nowMs - targetPassedTs) / 1000);
+          usedBreadcrumb = true;
+        } else {
+          computedGapSec = distGapM / roadRefSpeedMps;
+        }
+      } else {
+        const chaserPassedTs = interpolateTimeAtDistance(
+          this.chaserBreadcrumbs,
+          target.distanceM
+        );
+        if (chaserPassedTs !== null) {
+          computedGapSec = -Math.max(0, (nowMs - chaserPassedTs) / 1000);
+          usedBreadcrumb = true;
+        } else {
+          const chaserRefMps =
+            chaser.speedKmh > 5 ? chaser.speedKmh / 3.6 : roadRefSpeedMps;
+          computedGapSec = distGapM / chaserRefMps;
+        }
+      }
+
+      const nextGap =
+        usedBreadcrumb || this.liveGapSource !== 'road'
+          ? computedGapSec
+          : this.config.gapSec * 0.35 + computedGapSec * 0.65;
+
+      this.config.gapSec = Math.max(-600, Number(nextGap.toFixed(1)));
+      this.liveGapDistanceM = Math.round(distGapM);
+      this.liveGapSource = 'road';
+    } else {
+      // Delta-distance tracking anchored to current gapSec (works for warmup offsets & manual nudges!)
+      if (this.prevPairDist) {
+        const dTargetM = Math.max(0, target.distanceM - this.prevPairDist.targetM);
+        const dChaserM = Math.max(0, chaser.distanceM - this.prevPairDist.chaserM);
+        // Guard against single-poll teleport/reset spikes (> 300m in 1.5s)
+        if (dTargetM < 300 && dChaserM < 300) {
+          const netClosedM = dChaserM - dTargetM;
+          const gapDeltaSec = netClosedM / liveRefSpeedMps;
+          this.config.gapSec = Math.max(
+            -600,
+            Number((this.config.gapSec - gapDeltaSec).toFixed(2))
+          );
+        }
+      }
+      this.liveGapDistanceM = Math.round(this.config.gapSec * liveRefSpeedMps);
+      this.liveGapSource = 'delta';
+    }
+
+    this.prevPairDist = { targetM: target.distanceM, chaserM: chaser.distanceM };
+    this.lastPairedGapUpdateMs = nowMs;
+
+    // Keep live pen groups updated for RPC / timing views
+    this.groups = [
+      {
+        id: 'pen-target',
+        label: this.config.targetPen,
+        pen: this.config.targetPen,
+        size: target.riderCount,
+        speedKmh: target.speedKmh,
+        powerW: target.powerW,
+        wkg: null,
+        gapSec: 0,
+        intervalSec: 0,
+        distanceRemainingKm: Number(
+          Math.max(
+            0,
+            this.config.courseKm - (this.config.gapSec / 3600) * Math.max(5, target.speedKmh)
+          ).toFixed(2)
+        ),
+        watching: this.watching.id === target.riderId,
+      },
+      {
+        id: 'pen-chaser',
+        label: this.config.chaserPen,
+        pen: this.config.chaserPen,
+        size: chaser.riderCount,
+        speedKmh: chaser.speedKmh,
+        powerW: chaser.powerW,
+        wkg:
+          this.config.riderWeightKg && this.config.riderWeightKg > 0
+            ? Number((chaser.powerW / this.config.riderWeightKg).toFixed(2))
+            : null,
+        gapSec: Number(this.config.gapSec.toFixed(1)),
+        intervalSec: Number(this.config.gapSec.toFixed(1)),
+        distanceRemainingKm: Number(this.config.courseKm.toFixed(2)),
+        watching: this.watching.id === chaser.riderId,
+      },
+    ];
+  }
+
   public setGroups(groups: SauceGroup[]) {
     this.groups = groups;
   }
 
   public setNearby(riders: SauceNearbyRider[]) {
     this.nearby = riders;
+  }
+
+  public setPeloton(summary: PelotonSummary) {
+    this.peloton = summary;
+  }
+
+  public addChatMessage(msg: { from: string; message: string; ts?: number }) {
+    const cleanText = msg.message.trim();
+    if (!cleanText) return;
+    const now = msg.ts ?? Date.now();
+    // Deduplicate identical messages within 5s
+    const dup = this.chatMessages.some(
+      (c) => c.from === msg.from && c.message === cleanText && Math.abs(now - c.ts) < 5000
+    );
+    if (dup) return;
+    this.chatMessages.push({
+      id: `${now}-${Math.random().toString(36).slice(2, 7)}`,
+      ts: now,
+      from: msg.from || 'Zwifter',
+      message: cleanText,
+    });
+    if (this.chatMessages.length > 40) {
+      this.chatMessages = this.chatMessages.slice(-40);
+    }
   }
 
   public setRouteMeta(patch: Partial<typeof this.routeMeta>) {
@@ -656,12 +1267,17 @@ export class ChaseEngine {
     if (auto.racePhase === 'RACING' && auto.targetMs !== null && auto.chaserMs !== null) {
       if (this.lastAutoPhase !== 'RACING') {
         // Chaser pen just rolled out!
-        const fullDelaySec = Math.max(0, (auto.chaserMs - auto.targetMs) / 1000);
+        const fullDelaySec = Math.max(0, Math.round((auto.chaserMs - auto.targetMs) / 1000));
         this.config.paused = false;
         this.config.initialGapSec = Math.max(60, fullDelaySec);
+        if (fullDelaySec > 0) {
+          this.matchup.deficitSec = fullDelaySec;
+        }
         if (this.lastAutoPhase === 'TARGET_OUT_CHASER_WAITING' || this.lastAutoPhase === 'PRE_TARGET') {
           this.config.gapSec = Number(fullDelaySec.toFixed(1));
           this.config.courseKm = this.config.courseTotalKm;
+          this.prevPairDist = null;
+          this.manualGapOverride = false;
         }
       }
       this.lastAutoPhase = 'RACING';
@@ -678,6 +1294,8 @@ export class ChaseEngine {
 
       this.config.courseKm = Number(nextCourseKm.toFixed(3));
       this.config.gapSec = Number(nextGap.toFixed(2));
+      this.liveGapSource = 'pace';
+      this.liveGapDistanceM = null;
       if (auto.racePhase === 'MANUAL') {
         this.config.elapsedSec = Number((this.config.elapsedSec + dtSec).toFixed(1));
       }
@@ -686,6 +1304,19 @@ export class ChaseEngine {
       }
       this.syncDefaultGroupsFromConfig();
       this.status.lastUpdateTs = now;
+    } else if (
+      !this.config.paused &&
+      this.status.source === 'zwift' &&
+      !this.hasActivePairedLiveGap(now) &&
+      this.config.speedKmh > 1
+    ) {
+      // Single-rider live Zwift fallback (Target offline/not in world):
+      // keep counting down the gap using live Zwift speed & configured closing rate
+      const distDeltaKm = (this.config.speedKmh / 3600) * dtSec;
+      const gapDelta = this.config.closingSecPerKm * distDeltaKm;
+      this.config.gapSec = Math.max(-600, Number((this.config.gapSec - gapDelta).toFixed(2)));
+      this.liveGapSource = 'pace';
+      this.liveGapDistanceM = null;
     }
     return this.getTelemetry();
   }
@@ -767,7 +1398,9 @@ export class ChaseEngine {
   }
 
   private syncDefaultGroupsFromConfig() {
-    this.watching = this.buildWatchingAthlete();
+    if (this.status.source !== 'zwift') {
+      this.watching = this.buildWatchingAthlete();
+    }
     if (this.status.source === 'simulator' || this.status.source === 'manual') {
       this.groups = this.buildDefaultGroups();
     }
@@ -907,7 +1540,25 @@ export class ChaseEngine {
   }
 
   public getTelemetry(): ChaseTelemetry {
-    const derived = computeDerivedChase(this.config, this.matchup.deficitSec);
+    const nowMs = Date.now();
+    const hasPaired = this.status.source === 'zwift' && this.hasActivePairedLiveGap(nowMs);
+    const derived = computeDerivedChase(
+      this.config,
+      this.matchup.deficitSec,
+      hasPaired
+        ? {
+            gapDistanceM: this.liveGapDistanceM,
+            targetSpeedKmh: this.liveTargetSpeedKmh,
+            chaserSpeedKmh: this.liveChaserSpeedKmh,
+            liveGapSource: this.liveGapSource,
+          }
+        : {
+            gapDistanceM: this.liveGapDistanceM,
+            targetSpeedKmh: null,
+            chaserSpeedKmh: null,
+            liveGapSource: 'pace',
+          }
+    );
 
     // Build ordered timing table from active groups
     const sortedGroups = [...this.groups].sort((a, b) => a.gapSec - b.gapSec);
@@ -931,7 +1582,11 @@ export class ChaseEngine {
     });
 
     const activeNearby =
-      this.nearby.length > 0 ? this.nearby : this.buildSimulatedNearby();
+      this.nearby.length > 0
+        ? this.nearby
+        : this.status.source === 'simulator'
+          ? this.buildSimulatedNearby()
+          : [];
 
     return {
       timestamp: Date.now(),
@@ -946,6 +1601,15 @@ export class ChaseEngine {
       watching: this.watching,
       groups: sortedGroups,
       nearby: activeNearby,
+      peloton: this.peloton ?? {
+        totalNearby: activeNearby.length,
+        aheadCount: activeNearby.filter((r) => !r.isWatching && r.gapSec < 0).length,
+        behindCount: activeNearby.filter((r) => !r.isWatching && r.gapSec > 0).length,
+        groups: [],
+        radarDots: [],
+        trail: [],
+      },
+      chat: this.chatMessages,
       route: this.buildRouteTelemetry(),
       roster: [...this.roster],
       matchup: { ...this.matchup },
