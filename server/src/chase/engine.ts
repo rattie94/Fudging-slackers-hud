@@ -1279,6 +1279,16 @@ export class ChaseEngine {
     if (!Number.isFinite(altitudeM) || !Number.isFinite(distanceKm)) return;
     this.routeMeta.currentAltM = Number(altitudeM.toFixed(1));
 
+    // Ignore slightly out-of-order packets (< 0.5km behind) without blowing away grade/history
+    if (
+      this.lastAltSample &&
+      (riderId === undefined || this.lastAltSample.riderId === riderId) &&
+      distanceKm < this.lastAltSample.km &&
+      this.lastAltSample.km - distanceKm <= 0.5
+    ) {
+      return;
+    }
+
     // Reset grade & altitude correlation track when switching watched riders or jumping in distance
     if (
       !this.lastAltSample ||
@@ -1296,12 +1306,12 @@ export class ChaseEngine {
       return;
     }
 
-    if (distanceKm >= this.lastAltSample.km + 0.025) {
+    if (distanceKm >= this.lastAltSample.km + 0.02) {
       const dMeters = (distanceKm - this.lastAltSample.km) * 1000;
       const dAlt = altitudeM - this.lastAltSample.alt;
       const rawGrade = Math.max(-25, Math.min(25, (dAlt / dMeters) * 100));
-      const smoothed = Number((this.routeMeta.gradePct * 0.4 + rawGrade * 0.6).toFixed(1));
-      const finalGrade = Math.abs(smoothed) < 0.25 ? 0 : smoothed;
+      const smoothed = Number((this.routeMeta.gradePct * 0.25 + rawGrade * 0.75).toFixed(1));
+      const finalGrade = Math.abs(smoothed) < 0.2 ? 0 : smoothed;
       this.routeMeta.gradePct = finalGrade;
       this.watching.state.grade = finalGrade;
       this.lastAltSample = { km: distanceKm, alt: altitudeM, riderId };

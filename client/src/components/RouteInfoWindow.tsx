@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, MapPin, Navigation, Palette, Pin, PinOff, RefreshCw, Search, Settings, X } from 'lucide-react';
 import type { ChaseTelemetry, RouteElevationPoint } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
@@ -225,6 +225,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const [routeBusy, setRouteBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
+  const didInitResizeRef = useRef(false);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const { prefs } = useGlobalHudPrefs();
   const isImp = prefs.units === 'imperial';
@@ -264,6 +265,11 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
   useEffect(() => {
     if (!standaloneWindow || !isElectron) return;
+    const anyDrawerOpen = settingsOpen || pinsOpen || styleOpen || routePickerOpen;
+    if (!didInitResizeRef.current) {
+      didInitResizeRef.current = true;
+      if (!anyDrawerOpen) return;
+    }
     const h =
       settingsOpen || pinsOpen ? 640 : routePickerOpen ? 460 : styleOpen ? 268 : 144;
     void window.electronOverlay?.resizeSelf(null, h);
@@ -408,7 +414,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   // Scale Y-axis cleanly so flat routes like Big Flat 8 (-6m..28m) show real terrain contours
   // without getting squished flat, while steep climbs like Alpe du Zwift fill the full height!
   const yRange = Math.max(rawMaxAlt - minAlt, Math.max(25, settings.yAxisMin * 0.45));
-  const currentAlt = route.currentAltM ?? interpolateAlt(pts, riddenKm);
+  const roadAltAtRider = interpolateAlt(pts, riddenKm);
+  const currentAlt = route.currentAltM ?? roadAltAtRider;
 
   const W = 1200;
   const H = 104;
@@ -423,7 +430,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const maxLineY = toY(rawMaxAlt);
   const riderFrac = toFrac(riddenKm);
   const riderX = riderFrac * W;
-  const riderY = toY(currentAlt);
+  const riderY = toY(roadAltAtRider);
   const lineAheadKm = riddenKm + settings.lineAheadMeters / 1000;
 
   const visibleSegments = settings.showSegments
@@ -523,14 +530,13 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
     const ridersList = Array.from(riderPool.values())
       .sort((a, b) => Math.abs(a.offsetM) - Math.abs(b.offsetM))
-      .slice(0, 36);
+      .slice(0, 60);
 
-    let aheadStack = 0;
-    let behindStack = 0;
+    const candidatePins: Array<RenderedPin & { priority: number; pxX: number }> = [];
 
     for (const r of ridersList) {
       const kmPos = riddenKm + r.offsetM / 1000;
-      if (kmPos < viewStartKm - 0.25 || kmPos > viewEndKm + 0.25) continue;
+      if (kmPos < viewStartKm - 0.1 || kmPos > viewEndKm + 0.1) continue;
       const clampedKm = Math.max(viewStartKm, Math.min(viewEndKm, kmPos));
 
       const lower = r.fullName.toLowerCase();
@@ -551,41 +557,33 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       if (!shouldShow) continue;
 
       let color = '#e4e4e7';
-      let scale = 0.82;
+      let scale = 0.78;
       let zIndex = 14;
+      let priority = 1;
       if (pins.colorByCategory) {
         color = getCategoryColor(r.pen, r.wkg);
-      } else if (isTeam && pins.showTeamMembers) {
-        color = pins.teamColor;
-        scale = 0.96;
-        zIndex = 22;
-      } else if (isMarked && pins.showMarkedRiders) {
-        color = pins.markedColor;
-        scale = 0.92;
-        zIndex = 20;
-      } else if (isPacer) {
-        color = '#38bdf8';
-        scale = 0.96;
+      }
+      if (isTeam && pins.showTeamMembers) {
+        if (!pins.colorByCategory) color = pins.teamColor;
+        scale = 0.94;
         zIndex = 24;
+        priority = 4;
+      } else if (isPacer) {
+        if (!pins.colorByCategory) color = '#38bdf8';
+        scale = 0.94;
+        zIndex = 22;
+        priority = 3;
+      } else if (isMarked && pins.showMarkedRiders) {
+        if (!pins.colorByCategory) color = pins.markedColor;
+        scale = 0.9;
+        zIndex = 20;
+        priority = 2;
       }
 
       if (isEmphasized) {
-        scale = 1.05;
+        scale = 1.02;
         zIndex = 26;
-      }
-
-      // On full-route zoom, riders within ~25m overlap the same pixel as My Pin — fan them slightly
-      // ahead/behind so nearby riders are clearly visible alongside your pin!
-      const rawPxFromMe = Math.abs(toX(clampedKm) - riderX);
-      let offsetPx = 0;
-      if (rawPxFromMe < 18) {
-        if (r.offsetM >= 0) {
-          aheadStack++;
-          offsetPx = Math.min(34, 7 + aheadStack * 4);
-        } else {
-          behindStack++;
-          offsetPx = -Math.min(34, 7 + behindStack * 4);
-        }
+        priority = 5;
       }
 
       let gapText: string | undefined;
@@ -603,18 +601,32 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
         gapText = parts.join(' ');
       }
 
-      renderedPins.push({
+      candidatePins.push({
         id: String(r.athleteId),
         km: clampedKm,
         alt: interpolateAlt(pts, clampedKm),
-        offsetPx,
+        offsetPx: 0,
         color,
         scale,
         isMe: false,
         label: r.fullName,
         gapText,
         zIndex,
+        priority,
+        pxX: toX(clampedKm),
       });
+    }
+
+    // Sort highest priority first, then cluster pins within 12px along the road so tight packs stay clean
+    // and EVERY pin stays anchored strictly ON TOP of the road contour (zero floating pins!)
+    candidatePins.sort((a, b) => b.priority - a.priority || Math.abs(a.pxX - riderX) - Math.abs(b.pxX - riderX));
+    const occupiedX: number[] = pins.showMyPin ? [riderX] : [];
+    for (const cand of candidatePins) {
+      const minSpacingPx = cand.priority >= 3 ? 6 : 12;
+      const tooClose = occupiedX.some((ox) => Math.abs(ox - cand.pxX) < minSpacingPx);
+      if (tooClose) continue;
+      occupiedX.push(cand.pxX);
+      renderedPins.push(cand);
     }
   }
 
@@ -622,7 +634,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
     renderedPins.push({
       id: 'my-pin',
       km: riddenKm,
-      alt: currentAlt,
+      alt: roadAltAtRider,
       offsetPx: 0,
       color: pins.colorByCategory
         ? getCategoryColor(telemetry.watching.pen, null)
@@ -1028,7 +1040,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
               <div
                 key={p.id}
                 style={{
-                  left: `calc(${leftPct}% + ${p.offsetPx}px)`,
+                  left: `${leftPct}%`,
                   bottom: `${bottomPx}px`,
                   zIndex: p.zIndex,
                 }}
