@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Mountain, Palette, Pin, PinOff, RefreshCw, Settings, X, Zap } from 'lucide-react';
+import { Palette, Pin, PinOff, RefreshCw, Settings, X } from 'lucide-react';
 import type { ChaseTelemetry, RouteElevationPoint } from '../types';
-import { formatMinSec } from '../utils/format';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
-import { getReadableTextShadow, hexToRgba, usePanelTheme } from '../utils/panelTheme';
+import { hexToRgba, useGlobalHudPrefs, usePanelTheme } from '../utils/panelTheme';
 
 export interface ElevationSettings {
+  dataFields: number;
+  disableRouteOptimization: boolean;
+  useGroupsView: boolean;
   showMaxElevation: boolean;
   showCurrentAltitude: boolean;
   showRouteMaxZoomed: boolean;
@@ -14,21 +16,26 @@ export interface ElevationSettings {
   minSegmentLength: number;
   nextSegmentData: boolean;
   includeDistanceToEnd: boolean;
+  showEventPowerups: boolean;
+  showAllArches: boolean;
+  includeLoops: boolean;
   showLapMarkers: boolean;
+  showCompletedLaps: boolean;
   showXAxis: boolean;
   kmIncrements: number;
   invertXAxis: boolean;
   showLineAhead: boolean;
   lineAheadMeters: number;
+  lineAheadStyle: 'Solid' | 'Dashed' | 'Dotted';
   lineAheadColor: string;
   gradientScheme: 'Veloviewer' | 'FS Neon' | 'Zwift';
   gradientOpacity: number;
   fontScale: number;
-  startLineType: 'Solid' | 'Dashed';
-  finishLineType: 'Double Dashed' | 'Solid';
+  startLineType: 'Solid' | 'Dashed' | 'Dotted' | 'None';
+  finishLineType: 'Double Dashed' | 'Dashed' | 'Solid' | 'None';
   lineSize: number;
   lineTextColor: string;
-  segmentTextDirection: 'Up' | 'Horizontal';
+  segmentTextDirection: 'Up' | 'Down' | 'Horizontal';
   theme: 'Semi' | 'FS Neon' | 'Transparent';
   solidBackground: boolean;
   bgColor: string;
@@ -36,6 +43,7 @@ export interface ElevationSettings {
   overrideDistanceM: number;
   overrideLaps: number;
   yAxisMin: number;
+  singleLapView: boolean;
   profileZoom: boolean;
   remainingRouteOnly: boolean;
   showNextMeters: number;
@@ -48,48 +56,57 @@ export interface ElevationSettings {
 }
 
 export const DEFAULT_ELEVATION_SETTINGS: ElevationSettings = {
+  dataFields: 1,
+  disableRouteOptimization: false,
+  useGroupsView: false,
   showMaxElevation: true,
   showCurrentAltitude: false,
   showRouteMaxZoomed: false,
   showSegments: true,
   showSegmentFinish: true,
-  minSegmentLength: 200,
+  minSegmentLength: 500,
   nextSegmentData: true,
   includeDistanceToEnd: true,
+  showEventPowerups: true,
+  showAllArches: true,
+  includeLoops: true,
   showLapMarkers: true,
+  showCompletedLaps: true,
   showXAxis: false,
-  kmIncrements: 5,
+  kmIncrements: 0,
   invertXAxis: false,
   showLineAhead: false,
   lineAheadMeters: 1000,
+  lineAheadStyle: 'Solid',
   lineAheadColor: '#ff8000',
   gradientScheme: 'Veloviewer',
-  gradientOpacity: 0.75,
-  fontScale: 0.9,
+  gradientOpacity: 0.7,
+  fontScale: 0.5,
   startLineType: 'Solid',
   finishLineType: 'Double Dashed',
-  lineSize: 1.5,
+  lineSize: 1,
   lineTextColor: '#ffffff',
-  segmentTextDirection: 'Horizontal',
-  theme: 'FS Neon',
+  segmentTextDirection: 'Up',
+  theme: 'Semi',
   solidBackground: false,
-  bgColor: '#0b0611',
-  dataTransparency: 0.85,
+  bgColor: '#000000',
+  dataTransparency: 0.5,
   overrideDistanceM: 0,
-  overrideLaps: 1,
-  yAxisMin: 120,
+  overrideLaps: 0,
+  yAxisMin: 200,
+  singleLapView: false,
   profileZoom: false,
   remainingRouteOnly: false,
   showNextMeters: 5000,
   showPrevMeters: 500,
   zoomToNextSegment: false,
   onlyWithinApproach: false,
-  approachMeters: 1000,
+  approachMeters: 100,
   afterLastShowFinalKm: false,
   enableZoomSlider: false,
 };
 
-const STORAGE_KEY = 'fs-elevation-settings-v1';
+const STORAGE_KEY = 'fs-elevation-settings-v2';
 
 function loadElevationSettings(): ElevationSettings {
   try {
@@ -122,17 +139,14 @@ function gradeToColor(grade: number, scheme: ElevationSettings['gradientScheme']
     if (grade >= 2.5) return '#eab308';
     return '#22d3ee';
   }
-  // Veloviewer (ish)
-  if (grade >= 8) return '#ef4444';
-  if (grade >= 5) return '#f59e0b';
-  if (grade >= 2) return '#22c55e';
-  if (grade >= -1) return '#06b6d4';
-  return '#3b82f6';
-}
-
-function formatMetersOrKm(meters: number): string {
-  if (meters >= 1000) return `${(meters / 1000).toFixed(2)} km`;
-  return `${Math.round(meters)} m`;
+  // Veloviewer (ish) — vibrant cyan/teal flats -> lime -> yellow -> orange -> red
+  if (grade >= 9) return '#dc2626';
+  if (grade >= 6.5) return '#f97316';
+  if (grade >= 4) return '#eab308';
+  if (grade >= 1.5) return '#84cc16';
+  if (grade >= -0.5) return '#10b981';
+  if (grade >= -2.5) return '#06b6d4';
+  return '#0284c7';
 }
 
 function interpolateAlt(pts: RouteElevationPoint[], km: number): number {
@@ -149,6 +163,13 @@ function interpolateAlt(pts: RouteElevationPoint[], km: number): number {
   return pts[pts.length - 1].alt;
 }
 
+function lineDashArray(type: string): string | undefined {
+  if (type === 'Dashed') return '4 3';
+  if (type === 'Double Dashed') return '3 2 1 2';
+  if (type === 'Dotted') return '1.5 2.5';
+  return undefined;
+}
+
 export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   telemetry,
   standaloneWindow = false,
@@ -162,13 +183,16 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
+  const { prefs } = useGlobalHudPrefs();
+  const isImp = prefs.units === 'imperial';
+
   const { theme, updateTheme, resetTheme } = usePanelTheme('route', {
-    bgColor: '#0b0611',
+    bgColor: '#000000',
     bgOpacity: 0,
     borderColor: '#ec4899',
     accentColor: '#f5b700',
     textColor: '#ffffff',
-    showBorders: true,
+    showBorders: false,
     autoHideHeader: true,
   });
 
@@ -192,7 +216,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
   useEffect(() => {
     if (!standaloneWindow || !isElectron) return;
-    const h = settingsOpen ? 560 : styleOpen ? 248 : 122;
+    const h = settingsOpen ? 640 : styleOpen ? 268 : 144;
     void window.electronOverlay?.resizeSelf(null, h);
   }, [settingsOpen, styleOpen, standaloneWindow, isElectron]);
 
@@ -201,17 +225,22 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   };
 
   const { route } = telemetry;
+  const lapMultiplier = settings.singleLapView
+    ? 1
+    : Math.max(1, settings.overrideLaps > 0 ? settings.overrideLaps : 1);
   const rawTotalKm =
     settings.overrideDistanceM > 0
       ? settings.overrideDistanceM / 1000
-      : Math.max(0.1, route.totalKm * Math.max(1, settings.overrideLaps));
+      : Math.max(0.5, route.totalKm * lapMultiplier);
 
   const pts =
     route.elevationProfile.length > 1
       ? route.elevationProfile
       : [
           { km: 0, alt: 10, grade: 0 },
-          { km: rawTotalKm / 2, alt: 18, grade: 1.5 },
+          { km: rawTotalKm * 0.25, alt: 18, grade: 1.5 },
+          { km: rawTotalKm * 0.5, alt: 14, grade: -0.6 },
+          { km: rawTotalKm * 0.75, alt: 24, grade: 2.2 },
           { km: rawTotalKm, alt: 12, grade: 0 },
         ];
 
@@ -258,30 +287,100 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
   const minAlt = Math.min(...renderPts.map((p) => p.alt));
   const rawMaxAlt = Math.max(...renderPts.map((p) => p.alt));
-  const maxAlt = Math.max(rawMaxAlt, minAlt + Math.max(10, settings.yAxisMin / 4));
+  const routeMaxAlt = Math.max(...pts.map((p) => p.alt));
+  const displayedMaxAlt = settings.showRouteMaxZoomed ? rawMaxAlt : routeMaxAlt;
+
+  // Y-Axis minimum (e.g. 200m) keeps flat courses low and sleek at the bottom just like Photo 4!
+  const yRange = Math.max(rawMaxAlt - minAlt, Math.max(20, settings.yAxisMin));
   const currentAlt = route.currentAltM ?? interpolateAlt(pts, riddenKm);
 
-  const W = 1000;
-  const H = 68;
-  const toX = (km: number) => {
+  const W = 1200;
+  const H = 104;
+  const toFrac = (km: number) => {
     const frac = (km - viewStartKm) / viewSpanKm;
     const clamped = Math.max(0, Math.min(1, frac));
-    return (settings.invertXAxis ? 1 - clamped : clamped) * W;
+    return settings.invertXAxis ? 1 - clamped : clamped;
   };
-  const toY = (alt: number) => H - 4 - ((alt - minAlt) / (maxAlt - minAlt)) * (H - 14);
+  const toX = (km: number) => toFrac(km) * W;
+  const toY = (alt: number) => H - 3 - ((alt - minAlt) / yRange) * (H - 22);
 
-  const riderX = toX(riddenKm);
+  const maxLineY = toY(rawMaxAlt);
+  const riderFrac = toFrac(riddenKm);
+  const riderX = riderFrac * W;
+  const riderY = toY(currentAlt);
   const lineAheadKm = riddenKm + settings.lineAheadMeters / 1000;
 
   const visibleSegments = settings.showSegments
-    ? route.segments.filter((s) => s.lengthM >= settings.minSegmentLength)
+    ? route.segments.filter(
+        (s) => settings.showAllArches || s.lengthM >= settings.minSegmentLength
+      )
     : [];
 
-  const noBg = theme.bgOpacity <= 1;
-  const bgStyle = noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity);
-  const pillBg = noBg ? 'transparent' : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 8));
-  const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const txtScale = Math.max(0.65, Math.min(1.4, settings.fontScale));
+  // Map nearby riders or groups onto the elevation profile
+  const speedMps = Math.max(5, (telemetry.watching.state.speed || 32) / 3.6);
+  const profileMarkers = settings.useGroupsView
+    ? (telemetry.peloton?.groups ?? [])
+        .filter((g) => !g.isWatchingGroup)
+        .map((g) => {
+          const kmPos = riddenKm - (g.gapSec * speedMps) / 1000;
+          return {
+            id: g.id,
+            km: kmPos,
+            size: Math.min(6, 2.5 + Math.log2(Math.max(1, g.riders))),
+            color: g.gapSec < 0 ? '#fbbf24' : '#38bdf8',
+          };
+        })
+    : (telemetry.nearby ?? [])
+        .filter((r) => !r.isWatching)
+        .map((r) => {
+          const offsetM =
+            r.gapMeters !== undefined ? r.gapMeters : -r.gapSec * speedMps;
+          const kmPos = riddenKm + offsetM / 1000;
+          return {
+            id: String(r.athleteId),
+            km: kmPos,
+            size: 2.6,
+            color: offsetM > 0 ? '#fbbf24' : '#e4e4e7',
+          };
+        });
+
+  const useSolidBg = settings.solidBackground || theme.bgOpacity > 1;
+  const rootBg = settings.solidBackground
+    ? settings.bgColor
+    : theme.bgOpacity > 1
+      ? hexToRgba(theme.bgColor, theme.bgOpacity)
+      : 'transparent';
+
+  const dataBoxAlpha =
+    settings.theme === 'Transparent'
+      ? 0
+      : Math.max(0, Math.min(0.95, settings.dataTransparency));
+  const dataBoxBg = `rgba(8, 10, 16, ${dataBoxAlpha})`;
+
+  const unitDist = isImp ? 'mi' : 'km';
+  const fmtKm = (km: number) =>
+    isImp ? (km * 0.621371).toFixed(2) : km.toFixed(2);
+  const fmtElevM = (m: number) =>
+    isImp ? `${Math.round(m * 3.28084)}ft` : `${Math.round(m)}m`;
+
+  // Top-left text matching Photo 4: "Fuego Flats: 12.84 / 13.34km"
+  let leftFieldText = `${route.routeName}: ${fmtKm(Math.max(0, rawTotalKm - riddenKm))}${unitDist}`;
+  if (settings.nextSegmentData && activeTarget) {
+    if (activeTarget.inSegment) {
+      const remKm = (activeTarget.distanceRemainingM ?? 0) / 1000;
+      leftFieldText = `${activeTarget.name}: ${fmtKm(remKm)}${unitDist} left`;
+    } else if (settings.includeDistanceToEnd) {
+      const startKm = activeTarget.distanceToStartM / 1000;
+      const endKm = (activeTarget.distanceToStartM + activeTarget.lengthM) / 1000;
+      leftFieldText = `${activeTarget.name}: ${fmtKm(startKm)} / ${fmtKm(endKm)}${unitDist}`;
+    } else {
+      const startKm = activeTarget.distanceToStartM / 1000;
+      leftFieldText = `${activeTarget.name}: ${fmtKm(startKm)}${unitDist}`;
+    }
+  }
+
+  const labelFontPx = Math.max(8, Math.round(11 * (0.65 + settings.fontScale * 0.7)));
+  const dataFontPx = Math.max(12, Math.round(14 + settings.fontScale * 6));
   const controlsVisibility =
     settingsOpen || styleOpen || !theme.autoHideHeader
       ? 'opacity-100'
@@ -289,234 +388,234 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
   return (
     <div
-      className={`group relative rounded-xl border overflow-hidden select-none ${
-        standaloneWindow ? 'min-h-screen flex flex-col justify-between' : ''
+      className={`group relative overflow-hidden select-none ${
+        standaloneWindow ? 'min-h-screen flex flex-col justify-between' : 'rounded-lg'
       }`}
       style={{
         opacity: theme.windowOpacity,
-        backgroundColor: bgStyle,
-        borderColor: theme.showBorders ? `${theme.borderColor}75` : 'transparent',
-        boxShadow: noBg ? 'none' : `0 0 20px ${theme.borderColor}35`,
+        backgroundColor: rootBg,
+        border: theme.showBorders ? `1px solid ${theme.borderColor}88` : 'none',
+        boxShadow: useSolidBg ? `0 0 20px ${theme.borderColor}25` : 'none',
       }}
     >
-      {/* Top Info Overlay Strip */}
+      {/* Main Full-Width Profile Strip (Photo 4 exact layout) */}
       <div
-        className={`flex flex-wrap items-center justify-between gap-2 px-3 pt-1.5 pb-1 z-10 ${
-          standaloneWindow && isElectron ? 'drag-region' : ''
-        }`}
-        style={{ fontSize: `${Math.round(11 * txtScale)}px`, textShadow }}
+        className={`relative w-full ${
+          standaloneWindow && !settingsOpen && !styleOpen ? 'h-screen' : 'h-[136px]'
+        } flex flex-col justify-end overflow-hidden`}
       >
-        {/* Left: Route Finish + Next Sprint Countdown */}
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <div
-            style={{
-              backgroundColor: pillBg,
-              borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent',
-            }}
-            className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-0.5 font-mono-tabular"
-          >
-            <span
-              style={{ color: theme.textColor }}
-              className="font-bold uppercase truncate max-w-[180px]"
-            >
-              {route.routeName}
-            </span>
-            <span className="text-zinc-500">·</span>
-            <span style={{ color: theme.accentColor }} className="font-semibold">
-              Finish: {Math.max(0, rawTotalKm - riddenKm).toFixed(2)}km
-            </span>
-            {settings.showMaxElevation && (
-              <>
-                <span className="text-zinc-500">·</span>
-                <span className="text-zinc-300">
-                  Max {Math.round(settings.showRouteMaxZoomed ? rawMaxAlt : Math.max(...pts.map((p) => p.alt)))}m
-                </span>
-              </>
-            )}
-            {settings.showCurrentAltitude && (
-              <>
-                <span className="text-zinc-500">·</span>
-                <span className="text-sky-300">Alt {Math.round(currentAlt)}m</span>
-              </>
-            )}
-          </div>
-
-          {settings.nextSegmentData && sprint && (
+        {/* Top Overlay Row: Left Next-Segment Box + Right Grade Box + Hover Controls */}
+        <div
+          className={`absolute top-0 left-0 right-0 z-20 flex items-start justify-between px-1.5 pt-1 ${
+            standaloneWindow && isElectron ? 'drag-region' : ''
+          }`}
+        >
+          {/* Top-Left Semi-Transparent Data Box (Photo 4: "Fuego Flats: 12.84 / 13.34km") */}
+          {settings.dataFields > 0 ? (
             <div
-              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-0.5 font-mono-tabular ${
-                sprint.inSegment
-                  ? 'border-pink-400 bg-pink-500/25 text-pink-100 shadow-[0_0_12px_rgba(255,31,142,0.5)] animate-pulse'
-                  : 'border-amber-400/60 bg-[#1a1109]/90 text-amber-200'
-              }`}
+              style={{
+                backgroundColor: dataBoxBg,
+                color: theme.textColor,
+                fontSize: `${dataFontPx}px`,
+                textShadow: '0 1px 4px rgba(0,0,0,0.95)',
+              }}
+              className="rounded px-3 py-1 font-sans font-semibold tracking-tight leading-tight max-w-[65%] truncate"
             >
-              <Zap
-                className={`h-3.5 w-3.5 ${
-                  sprint.inSegment ? 'text-pink-300 fill-pink-300' : 'text-amber-400 fill-amber-400'
+              {leftFieldText}
+            </div>
+          ) : (
+            <div />
+          )}
+
+          {/* Top-Right Grade Box + Floating Controls */}
+          <div className="flex items-center gap-1.5 no-drag">
+            {settings.enableZoomSlider && (
+              <div
+                style={{ backgroundColor: dataBoxBg }}
+                className="inline-flex items-center gap-1.5 rounded px-2 py-1"
+              >
+                <span className="text-[9px] uppercase text-zinc-300 font-bold">Zoom</span>
+                <input
+                  type="range"
+                  min="1000"
+                  max={Math.max(1500, Math.round(rawTotalKm * 1000))}
+                  step="500"
+                  value={settings.profileZoom ? settings.showNextMeters : Math.round(rawTotalKm * 1000)}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    if (val >= rawTotalKm * 1000 - 200) {
+                      update('profileZoom', false);
+                    } else {
+                      setSettings((s) => ({ ...s, profileZoom: true, showNextMeters: val }));
+                    }
+                  }}
+                  className="w-20 accent-sky-500 cursor-pointer"
+                />
+              </div>
+            )}
+
+            {/* Hover Action Buttons */}
+            <div className={`flex items-center gap-1 transition-opacity ${controlsVisibility}`}>
+              {onRefresh && (
+                <button
+                  type="button"
+                  onClick={() => void handleRefresh()}
+                  title="Refresh route & elevation"
+                  className="rounded border border-white/20 bg-black/75 p-1 text-zinc-200 hover:border-emerald-400 hover:text-emerald-300"
+                >
+                  <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setStyleOpen((o) => !o);
+                  if (settingsOpen) setSettingsOpen(false);
+                }}
+                title="Window Transparency & Colors"
+                className={`rounded border p-1 transition ${
+                  styleOpen
+                    ? 'border-pink-400 bg-pink-500/25 text-pink-200'
+                    : 'border-white/20 bg-black/75 text-zinc-200 hover:border-pink-400'
                 }`}
-              />
-              <span className="font-bold uppercase">
-                {sprint.inSegment ? `IN SPRINT: ${sprint.name}` : `NEXT SPRINT: ${sprint.name}`}
-              </span>
-              <span className="text-zinc-400">·</span>
-              <span className="text-white font-semibold">{sprint.lengthM}m</span>
-              <span className="text-zinc-400">·</span>
-              <span className={sprint.inSegment ? 'text-pink-200 font-bold' : 'text-amber-300 font-bold'}>
-                {sprint.inSegment
-                  ? `${formatMetersOrKm(sprint.distanceRemainingM ?? 0)} left`
-                  : settings.includeDistanceToEnd
-                    ? `In ${formatMetersOrKm(sprint.distanceToStartM)} (end ${formatMetersOrKm(sprint.distanceToStartM + sprint.lengthM)})`
-                    : `In ${formatMetersOrKm(sprint.distanceToStartM)}`}
-              </span>
-              {sprint.countdownSec !== null && (
-                <>
-                  <span className="text-zinc-400">·</span>
-                  <span className="rounded bg-black/40 px-1.5 font-bold text-white">
-                    {formatMinSec(sprint.countdownSec)}
-                  </span>
-                </>
+              >
+                <Palette className="h-3 w-3" />
+              </button>
+              {standaloneWindow && isElectron && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const next = !alwaysOnTop;
+                    setAlwaysOnTop(next);
+                    await window.electronOverlay?.setAlwaysOnTop(next);
+                  }}
+                  title={alwaysOnTop ? 'Always on Top: ON' : 'Always on Top: OFF'}
+                  className="rounded border border-amber-400/50 bg-black/75 p-1 text-amber-300"
+                >
+                  {alwaysOnTop ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
+                </button>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsOpen((o) => !o);
+                  if (styleOpen) setStyleOpen(false);
+                }}
+                title="Elevation with Segments - Settings"
+                className={`rounded border p-1 transition ${
+                  settingsOpen
+                    ? 'border-sky-400 bg-sky-500/25 text-sky-200'
+                    : 'border-white/20 bg-black/75 text-zinc-200 hover:border-sky-400'
+                }`}
+              >
+                <Settings className="h-3 w-3" />
+              </button>
+              {onClose && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="rounded border border-white/20 bg-black/75 p-1 text-zinc-300 hover:border-red-500 hover:text-red-400"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+
+            {/* Grade % Box (Photo 4 top-right: "0.0%" + slope triangle) */}
+            <div
+              style={{
+                backgroundColor: dataBoxBg,
+                color: theme.textColor,
+                fontSize: `${dataFontPx}px`,
+                textShadow: '0 1px 4px rgba(0,0,0,0.95)',
+              }}
+              className="inline-flex items-center gap-1.5 rounded px-3 py-1 font-mono-tabular font-semibold leading-tight"
+            >
+              {settings.showCurrentAltitude && (
+                <span className="text-sky-300 text-xs mr-1">{fmtElevM(currentAlt)}</span>
+              )}
+              <span>{route.gradePct.toFixed(1)}%</span>
+              <svg viewBox="0 0 18 14" className="h-3.5 w-4 fill-current opacity-90">
+                <path d="M1 12 L16 3 L16 12 Z" />
+              </svg>
+            </div>
+          </div>
+        </div>
+
+        {/* Crisp Non-Stretched Vertical Segment Labels + Max Elevation + Lap Markers (HTML Overlay) */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[104px] z-10 overflow-hidden">
+          {/* Max Elevation Label on Right (Photo 4: "28m") */}
+          {settings.showMaxElevation && (
+            <div
+              style={{
+                top: `${Math.max(2, (maxLineY / H) * 100 - 11)}%`,
+                color: settings.lineTextColor,
+                fontSize: `${Math.max(8, labelFontPx - 1)}px`,
+                textShadow: '0 1px 3px rgba(0,0,0,0.95)',
+              }}
+              className="absolute right-1.5 font-mono-tabular font-bold leading-none"
+            >
+              {fmtElevM(displayedMaxAlt)}
             </div>
           )}
 
-          {settings.nextSegmentData && !sprint && climb && (
-            <div className="inline-flex items-center gap-1.5 rounded-md border border-pink-500/40 bg-[#190c18]/90 px-2.5 py-0.5 font-mono-tabular text-pink-200">
-              <Mountain className="h-3.5 w-3.5 text-pink-400" />
-              <span className="font-bold uppercase">NEXT KOM: {climb.name}</span>
-              <span className="text-zinc-400">·</span>
-              <span>{climb.lengthM}m</span>
-              <span className="text-zinc-400">·</span>
-              <span>In {formatMetersOrKm(climb.distanceToStartM)}</span>
-              {climb.countdownSec !== null && (
-                <span className="rounded bg-black/40 px-1.5 font-bold text-white">
-                  {formatMinSec(climb.countdownSec)}
-                </span>
-              )}
+          {/* Crisp Unstretched Segment Labels ("Fuego Flats", "HILLY LOOP Reverse") */}
+          {visibleSegments.map((seg) => {
+            if (seg.toKm < viewStartKm || seg.fromKm > viewEndKm) return null;
+            const leftPct = toFrac(seg.fromKm) * 100;
+            const isVertical =
+              settings.segmentTextDirection === 'Up' || settings.segmentTextDirection === 'Down';
+            return (
+              <div
+                key={`lbl-${seg.slug}-${seg.fromKm}`}
+                style={{
+                  left: `${leftPct}%`,
+                  color: settings.lineTextColor,
+                  fontSize: `${labelFontPx}px`,
+                  textShadow: '0 1px 4px rgba(0,0,0,0.98)',
+                  ...(isVertical
+                    ? {
+                        top: '4px',
+                        writingMode: 'vertical-rl',
+                        transform:
+                          settings.segmentTextDirection === 'Up'
+                            ? 'translateX(-115%) rotate(180deg)'
+                            : 'translateX(20%)',
+                      }
+                    : {
+                        top: '4px',
+                        transform: 'translateX(4px)',
+                      }),
+                }}
+                className="absolute whitespace-nowrap font-sans font-bold tracking-tight leading-none"
+              >
+                {seg.name}
+              </div>
+            );
+          })}
+
+          {/* Lap Marker Badge */}
+          {settings.showLapMarkers && rawTotalKm <= viewEndKm && (
+            <div
+              style={{
+                left: `${toFrac(rawTotalKm) * 100}%`,
+                color: settings.lineTextColor,
+                fontSize: `${Math.max(8, labelFontPx - 1)}px`,
+              }}
+              className="absolute top-1 -translate-x-full pr-1 font-mono-tabular font-bold opacity-85"
+            >
+              {settings.showCompletedLaps ? 'LAP' : ''}
             </div>
           )}
         </div>
 
-        {/* Right: Quick Zoom Slider + Grade % + Hover Controls */}
-        <div className="flex items-center gap-1.5 no-drag">
-          {settings.enableZoomSlider && (
-            <div className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700/70 bg-[#140c1c]/90 px-2 py-0.5">
-              <span className="text-[9px] uppercase text-zinc-400">Zoom</span>
-              <input
-                type="range"
-                min="1000"
-                max={Math.round(rawTotalKm * 1000)}
-                step="500"
-                value={settings.profileZoom ? settings.showNextMeters : Math.round(rawTotalKm * 1000)}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  if (val >= rawTotalKm * 1000 - 200) {
-                    update('profileZoom', false);
-                  } else {
-                    setSettings((s) => ({ ...s, profileZoom: true, showNextMeters: val }));
-                  }
-                }}
-                className="w-20 accent-pink-500 cursor-pointer"
-              />
-            </div>
-          )}
-
-          <div
-            style={{
-              backgroundColor: pillBg,
-              borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent',
-              color: theme.textColor,
-            }}
-            className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-mono-tabular font-bold"
-          >
-            <span>{route.gradePct.toFixed(1)}%</span>
-            <Mountain style={{ color: theme.borderColor }} className="h-3 w-3" />
-          </div>
-
-          <div
-            className={`flex items-center gap-1 transition-opacity ${controlsVisibility}`}
-          >
-            <button
-              type="button"
-              onClick={() => updateTheme({ bgOpacity: noBg ? 85 : 0 })}
-              className={`rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase ${
-                noBg
-                  ? 'border-amber-400 bg-amber-500/20 text-amber-300'
-                  : 'border-zinc-700 bg-[#180d22] text-zinc-300'
-              }`}
-            >
-              {noBg ? 'No BG' : 'BG'}
-            </button>
-            {onRefresh && (
-              <button
-                type="button"
-                onClick={() => void handleRefresh()}
-                title="Refresh route & telemetry"
-                className="rounded border border-zinc-700 bg-[#180d22] p-1 text-zinc-300 hover:border-emerald-400 hover:text-emerald-300"
-              >
-                <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setStyleOpen((o) => !o);
-                if (settingsOpen) setSettingsOpen(false);
-              }}
-              title="Colors, Transparency & Auto-Hide"
-              className={`rounded border p-1 transition ${
-                styleOpen
-                  ? 'border-pink-400 bg-pink-500/20 text-pink-200'
-                  : 'border-pink-500/40 bg-[#180d22] text-zinc-200 hover:border-pink-400'
-              }`}
-            >
-              <Palette className="h-3 w-3" />
-            </button>
-            {standaloneWindow && isElectron && (
-              <button
-                type="button"
-                onClick={async () => {
-                  const next = !alwaysOnTop;
-                  setAlwaysOnTop(next);
-                  await window.electronOverlay?.setAlwaysOnTop(next);
-                }}
-                className="rounded border border-amber-400/50 bg-[#180d22] p-1 text-amber-300"
-              >
-                {alwaysOnTop ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setSettingsOpen((o) => !o);
-                if (styleOpen) setStyleOpen(false);
-              }}
-              title="Elevation with Segments Settings"
-              className={`rounded border p-1 transition ${
-                settingsOpen
-                  ? 'border-pink-400 bg-pink-500/20 text-pink-300'
-                  : 'border-pink-500/40 bg-[#180d22] text-zinc-200 hover:border-pink-400'
-              }`}
-            >
-              <Settings className="h-3 w-3" />
-            </button>
-            {onClose && (
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded border border-pink-500/40 bg-[#180d22] p-1 text-zinc-300 hover:border-red-500 hover:text-red-400"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Full-Width Gradient Elevation + Sprint Banner Strip */}
-      <div className="relative w-full h-14 px-1 pb-0.5">
+        {/* Full-Width SVG Elevation Graph + Crisp Vertical Start/Finish Lines */}
         <svg
           viewBox={`0 0 ${W} ${H}`}
           preserveAspectRatio="none"
-          className="w-full h-full overflow-visible"
+          className={`w-full h-[104px] block ${
+            standaloneWindow && isElectron ? 'drag-region' : ''
+          }`}
         >
           {/* Gradient-colored polygon slices */}
           {renderPts.slice(0, -1).map((p, idx) => {
@@ -525,115 +624,126 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             const x2 = toX(next.km);
             const y1 = toY(p.alt);
             const y2 = toY(next.alt);
-            const isRidden = next.km <= riddenKm;
             const fillColor = gradeToColor(next.grade, settings.gradientScheme);
             return (
               <polygon
                 key={idx}
                 points={`${x1},${H} ${x1},${y1} ${x2},${y2} ${x2},${H}`}
                 fill={fillColor}
-                fillOpacity={
-                  isRidden
-                    ? Math.min(1, settings.gradientOpacity + 0.15)
-                    : settings.gradientOpacity * 0.65
-                }
+                fillOpacity={settings.gradientOpacity}
                 stroke={fillColor}
                 strokeWidth="0.6"
               />
             );
           })}
 
+          {/* Horizontal Max Elevation Reference Line (Photo 4 thin white line) */}
+          {settings.showMaxElevation && (
+            <line
+              x1={0}
+              y1={maxLineY}
+              x2={W}
+              y2={maxLineY}
+              stroke={settings.lineTextColor}
+              strokeOpacity="0.65"
+              strokeWidth="0.9"
+            />
+          )}
+
           {/* Top elevation contour line */}
           <polyline
             fill="none"
-            stroke="#f4f4f5"
-            strokeOpacity="0.6"
-            strokeWidth="1.2"
-            points={renderPts.map((p) => `${toX(p.km).toFixed(1)},${toY(p.alt).toFixed(1)}`).join(' ')}
+            stroke={settings.lineTextColor}
+            strokeOpacity="0.5"
+            strokeWidth="1"
+            points={renderPts
+              .map((p) => `${toX(p.km).toFixed(1)},${toY(p.alt).toFixed(1)}`)
+              .join(' ')}
           />
 
           {/* X-Axis km markers */}
           {settings.showXAxis &&
             settings.kmIncrements > 0 &&
-            Array.from({ length: Math.floor(rawTotalKm / settings.kmIncrements) + 1 }).map((_, idx) => {
-              const km = idx * settings.kmIncrements;
-              if (km < viewStartKm || km > viewEndKm) return null;
-              const x = toX(km);
-              return (
-                <g key={km}>
-                  <line x1={x} y1={H - 8} x2={x} y2={H} stroke="#71717a" strokeWidth="1" />
-                  <text x={x + 2} y={H - 2} fill="#a1a1aa" fontSize="8" fontFamily="JetBrains Mono, monospace">
-                    {km}km
-                  </text>
-                </g>
-              );
-            })}
+            Array.from({ length: Math.floor(rawTotalKm / settings.kmIncrements) + 1 }).map(
+              (_, idx) => {
+                const km = idx * settings.kmIncrements;
+                if (km < viewStartKm || km > viewEndKm) return null;
+                const x = toX(km);
+                return (
+                  <line
+                    key={km}
+                    x1={x}
+                    y1={H - 8}
+                    x2={x}
+                    y2={H}
+                    stroke={settings.lineTextColor}
+                    strokeOpacity="0.55"
+                    strokeWidth="1"
+                  />
+                );
+              }
+            )}
 
-          {/* Lap Marker */}
+          {/* Lap Marker Vertical Line */}
           {settings.showLapMarkers && (
             <line
               x1={toX(rawTotalKm)}
               y1={0}
               x2={toX(rawTotalKm)}
               y2={H}
-              stroke="#fbbf24"
-              strokeWidth="1.5"
+              stroke={settings.lineTextColor}
+              strokeOpacity="0.75"
+              strokeWidth={settings.lineSize}
               strokeDasharray="3 3"
             />
           )}
 
-          {/* Segment Start/Finish Banners (Sprints & KOMs) */}
+          {/* Segment Start & Finish Vertical Lines (Photo 4 crisp white lines) */}
           {visibleSegments.map((seg) => {
             if (seg.toKm < viewStartKm || seg.fromKm > viewEndKm) return null;
             const xStart = toX(seg.fromKm);
             const xEnd = toX(seg.toKm);
-            const color = seg.type === 'sprint' ? '#ff1f8e' : '#f5b700';
-            const textColor = settings.lineTextColor || color;
+            const strokeCol = settings.lineTextColor || '#ffffff';
             return (
               <g key={`${seg.slug}-${seg.fromKm}`}>
-                <rect
-                  x={Math.min(xStart, xEnd)}
-                  y={0}
-                  width={Math.max(3, Math.abs(xEnd - xStart))}
-                  height={H}
-                  fill={color}
-                  fillOpacity="0.18"
-                />
-                <line
-                  x1={xStart}
-                  y1={2}
-                  x2={xStart}
-                  y2={H}
-                  stroke={color}
-                  strokeWidth={settings.lineSize}
-                  strokeDasharray={settings.startLineType === 'Dashed' ? '4 2' : undefined}
-                />
-                {settings.showSegmentFinish && (
+                {settings.startLineType !== 'None' && (
                   <line
-                    x1={xEnd}
+                    x1={xStart}
                     y1={2}
-                    x2={xEnd}
+                    x2={xStart}
                     y2={H}
-                    stroke={color}
+                    stroke={strokeCol}
+                    strokeOpacity="0.92"
                     strokeWidth={settings.lineSize}
-                    strokeDasharray={settings.finishLineType === 'Double Dashed' ? '2 2' : undefined}
+                    strokeDasharray={lineDashArray(settings.startLineType)}
                   />
                 )}
-                <text
-                  x={xStart + 4}
-                  y={settings.segmentTextDirection === 'Up' ? H - 6 : 11}
-                  transform={
-                    settings.segmentTextDirection === 'Up'
-                      ? `rotate(-90 ${xStart + 4} ${H - 6})`
-                      : undefined
-                  }
-                  fill={textColor}
-                  fontSize="9"
-                  fontWeight="700"
-                  fontFamily="JetBrains Mono, monospace"
-                >
-                  {seg.type === 'sprint' ? `⚡ ${seg.name} (${seg.lengthM}m)` : `⛰ ${seg.name}`}
-                </text>
+                {settings.showSegmentFinish && settings.finishLineType !== 'None' && (
+                  <>
+                    <line
+                      x1={xEnd}
+                      y1={2}
+                      x2={xEnd}
+                      y2={H}
+                      stroke={strokeCol}
+                      strokeOpacity="0.9"
+                      strokeWidth={settings.lineSize}
+                      strokeDasharray={lineDashArray(settings.finishLineType)}
+                    />
+                    {settings.finishLineType === 'Double Dashed' && (
+                      <line
+                        x1={xEnd + 2.5}
+                        y1={2}
+                        x2={xEnd + 2.5}
+                        y2={H}
+                        stroke={strokeCol}
+                        strokeOpacity="0.55"
+                        strokeWidth={Math.max(0.8, settings.lineSize * 0.8)}
+                        strokeDasharray="3 2 1 2"
+                      />
+                    )}
+                  </>
+                )}
               </g>
             );
           })}
@@ -646,25 +756,54 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
               x2={toX(lineAheadKm)}
               y2={H}
               stroke={settings.lineAheadColor}
-              strokeWidth="2"
+              strokeWidth="1.8"
+              strokeDasharray={lineDashArray(settings.lineAheadStyle)}
             />
           )}
 
-          {/* Live Rider Position Cursor */}
-          <line x1={riderX} y1={0} x2={riderX} y2={H} stroke="#ffffff" strokeWidth="2.4" />
+          {/* Nearby Riders / Pack Groups Dots along Elevation */}
+          {profileMarkers.map((m) => {
+            if (m.km < viewStartKm || m.km > viewEndKm) return null;
+            const mx = toX(m.km);
+            const my = toY(interpolateAlt(pts, m.km));
+            return (
+              <circle
+                key={m.id}
+                cx={mx}
+                cy={my}
+                r={m.size}
+                fill={m.color}
+                fillOpacity="0.8"
+                stroke="#000000"
+                strokeWidth="0.6"
+              />
+            );
+          })}
+
+          {/* Watched Rider Live Position Marker */}
+          <line
+            x1={riderX}
+            y1={Math.max(0, riderY - 18)}
+            x2={riderX}
+            y2={H}
+            stroke="#ffffff"
+            strokeOpacity="0.85"
+            strokeWidth="1.5"
+          />
           <circle
             cx={riderX}
-            cy={toY(currentAlt)}
-            r="4"
-            fill="#ff1f8e"
+            cy={riderY}
+            r="4.5"
+            fill="#38bdf8"
             stroke="#ffffff"
-            strokeWidth="1.5"
+            strokeWidth="1.6"
           />
         </svg>
       </div>
 
+      {/* Appearance Bar */}
       {styleOpen && (
-        <div className="px-2.5 pb-2">
+        <div className="bg-[#0a0710]/95 px-3 py-2 border-t border-pink-500/30">
           <PanelAppearanceBar
             theme={theme}
             onChange={updateTheme}
@@ -675,175 +814,449 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
         </div>
       )}
 
-      {/* Elevation with Segments - Settings Drawer */}
+      {/* Elevation with Segments - Full Settings Panel (Photos 1-3 exact organization, FS branded) */}
       {settingsOpen && (
-        <div className="border-t border-pink-500/30 bg-[#0d0713]/96 p-4 space-y-3 text-xs overflow-y-auto max-h-[420px]">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold tracking-[0.16em] uppercase text-amber-400">
-              Elevation with Segments - Settings
-            </span>
-            <button
-              type="button"
-              onClick={() => setSettings(DEFAULT_ELEVATION_SETTINGS)}
-              className="rounded border border-zinc-700 px-2 py-0.5 text-[10px] text-zinc-300 hover:border-pink-400"
-            >
-              Reset Defaults
-            </button>
-          </div>
-
-          {/* Toggles Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            {[
-              { key: 'showMaxElevation', label: 'Show max elevation' },
-              { key: 'showCurrentAltitude', label: 'Current altitude' },
-              { key: 'showRouteMaxZoomed', label: 'Route max (zoomed)' },
-              { key: 'showSegments', label: 'Show segments' },
-              { key: 'showSegmentFinish', label: 'Show segment finish' },
-              { key: 'nextSegmentData', label: 'Next segment data' },
-              { key: 'includeDistanceToEnd', label: 'Include dist to end' },
-              { key: 'showLapMarkers', label: 'Show lap markers' },
-              { key: 'showXAxis', label: 'Show X-Axis' },
-              { key: 'invertXAxis', label: 'Invert X-Axis' },
-              { key: 'showLineAhead', label: 'Show a line ahead' },
-              { key: 'solidBackground', label: 'Solid background' },
-              { key: 'profileZoom', label: 'Profile zoom' },
-              { key: 'remainingRouteOnly', label: 'Remaining route only' },
-              { key: 'zoomToNextSegment', label: 'Zoom to next segment' },
-              { key: 'onlyWithinApproach', label: 'Within approach dist' },
-              { key: 'afterLastShowFinalKm', label: 'After last show final km' },
-              { key: 'enableZoomSlider', label: 'Enable Zoom slider' },
-            ].map((item) => (
-              <label
-                key={item.key}
-                className="flex items-center justify-between gap-2 rounded border border-zinc-800/80 bg-[#140b1c] px-2.5 py-1.5 cursor-pointer"
+        <div className="border-t border-white/15 bg-[#07070b]/98 text-zinc-100 text-xs overflow-y-auto max-h-[500px]">
+          {/* Settings Header */}
+          <div className="sticky top-0 z-10 flex items-center justify-between bg-[#1b1b20] px-4 py-2 border-b border-white/10">
+            <div className="flex items-center gap-2">
+              <img src="/fs-logo.png" alt="FS" className="h-4 w-4 object-contain" />
+              <span className="font-semibold text-sm text-white">
+                Elevation with Segments - Settings
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSettings(DEFAULT_ELEVATION_SETTINGS)}
+                className="rounded border border-white/20 bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-white/20"
               >
-                <span className="text-zinc-300 truncate">{item.label}</span>
-                <input
-                  type="checkbox"
-                  checked={Boolean(settings[item.key as keyof ElevationSettings])}
-                  onChange={(e) =>
-                    update(item.key as keyof ElevationSettings, e.target.checked as never)
-                  }
-                  className="h-3.5 w-3.5 accent-sky-500 cursor-pointer"
-                />
-              </label>
-            ))}
+                Reset Defaults
+              </button>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                className="rounded p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
 
-          {/* Numeric & Style Controls */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 border-t border-zinc-800 pt-2.5">
-            <label className="flex items-center justify-between gap-2">
-              <span className="text-zinc-300">Gradient color scheme:</span>
+          <div className="p-4 space-y-2.5 max-w-xl">
+            {/* Data fields & Route optimization */}
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2">
+              <span className="font-semibold">Data fields:</span>
+              <input
+                type="number"
+                min={0}
+                max={3}
+                value={settings.dataFields}
+                onChange={(e) => update('dataFields', Math.max(0, Number(e.target.value)))}
+                className="w-24 rounded bg-white px-2 py-1 text-xs font-mono-tabular text-zinc-900"
+              />
+            </div>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
+              <span className="font-semibold">Disable route optimization</span>
+              <input
+                type="checkbox"
+                checked={settings.disableRouteOptimization}
+                onChange={(e) => update('disableRouteOptimization', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <hr className="border-white/15" />
+
+            {/* Groups, Elevation & Segments */}
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
+              <span className="font-semibold">Use groups view</span>
+              <input
+                type="checkbox"
+                checked={settings.useGroupsView}
+                onChange={(e) => update('useGroupsView', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
+              <span className="font-semibold">Show max elevation:</span>
+              <input
+                type="checkbox"
+                checked={settings.showMaxElevation}
+                onChange={(e) => update('showMaxElevation', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer pl-3 text-zinc-300">
+              <span>- current altitude</span>
+              <input
+                type="checkbox"
+                checked={settings.showCurrentAltitude}
+                onChange={(e) => update('showCurrentAltitude', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer pl-3 text-zinc-300">
+              <span>- route max (zoomed)</span>
+              <input
+                type="checkbox"
+                checked={settings.showRouteMaxZoomed}
+                onChange={(e) => update('showRouteMaxZoomed', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
+              <span className="font-semibold">Show segments:</span>
+              <input
+                type="checkbox"
+                checked={settings.showSegments}
+                onChange={(e) => update('showSegments', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
+              <span className="font-semibold">Show segment finish:</span>
+              <input
+                type="checkbox"
+                checked={settings.showSegmentFinish}
+                onChange={(e) => update('showSegmentFinish', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2 pl-3 text-zinc-300">
+              <span>- Min segment length</span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={0}
+                  max={3000}
+                  step={50}
+                  value={settings.minSegmentLength}
+                  onChange={(e) => update('minSegmentLength', Number(e.target.value))}
+                  className="flex-1 accent-sky-500"
+                />
+                <input
+                  type="number"
+                  value={settings.minSegmentLength}
+                  onChange={(e) => update('minSegmentLength', Math.max(0, Number(e.target.value)))}
+                  className="w-20 rounded bg-white px-2 py-0.5 text-xs font-mono-tabular text-zinc-900"
+                />
+              </div>
+            </div>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
+              <span className="font-semibold">Next segment data:</span>
+              <input
+                type="checkbox"
+                checked={settings.nextSegmentData}
+                onChange={(e) => update('nextSegmentData', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer pl-3 text-zinc-300">
+              <span>- Include distance to end</span>
+              <input
+                type="checkbox"
+                checked={settings.includeDistanceToEnd}
+                onChange={(e) => update('includeDistanceToEnd', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer pl-3 text-zinc-300">
+              <span>- Show event powerups:</span>
+              <input
+                type="checkbox"
+                checked={settings.showEventPowerups}
+                onChange={(e) => update('showEventPowerups', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
+              <span className="font-semibold">Show all arches:</span>
+              <input
+                type="checkbox"
+                checked={settings.showAllArches}
+                onChange={(e) => update('showAllArches', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
+              <span className="font-semibold">Include loops:</span>
+              <input
+                type="checkbox"
+                checked={settings.includeLoops}
+                onChange={(e) => update('includeLoops', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
+              <span className="font-semibold">Show lap markers:</span>
+              <input
+                type="checkbox"
+                checked={settings.showLapMarkers}
+                onChange={(e) => update('showLapMarkers', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
+              <span className="font-semibold">Show completed laps:</span>
+              <input
+                type="checkbox"
+                checked={settings.showCompletedLaps}
+                onChange={(e) => update('showCompletedLaps', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            {/* X-Axis & Line Ahead */}
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
+              <span className="font-semibold">Show X-Axis</span>
+              <input
+                type="checkbox"
+                checked={settings.showXAxis}
+                onChange={(e) => update('showXAxis', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2 pl-3 text-zinc-300">
+              <span>- Km increments</span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={0}
+                  max={20}
+                  step={1}
+                  disabled={!settings.showXAxis}
+                  value={settings.kmIncrements}
+                  onChange={(e) => update('kmIncrements', Number(e.target.value))}
+                  className="flex-1 accent-sky-500 disabled:opacity-40"
+                />
+                <input
+                  type="number"
+                  disabled={!settings.showXAxis}
+                  value={settings.kmIncrements}
+                  onChange={(e) => update('kmIncrements', Math.max(0, Number(e.target.value)))}
+                  className="w-20 rounded bg-white px-2 py-0.5 text-xs font-mono-tabular text-zinc-900 disabled:opacity-40"
+                />
+              </div>
+            </div>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer pl-3 text-zinc-300">
+              <span>- invert X-Axis</span>
+              <input
+                type="checkbox"
+                checked={settings.invertXAxis}
+                onChange={(e) => update('invertXAxis', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
+              <span className="font-semibold">Show a line ahead:</span>
+              <input
+                type="checkbox"
+                checked={settings.showLineAhead}
+                onChange={(e) => update('showLineAhead', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2 pl-3 text-zinc-300">
+              <span>- meters:</span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={100}
+                  max={5000}
+                  step={100}
+                  disabled={!settings.showLineAhead}
+                  value={settings.lineAheadMeters}
+                  onChange={(e) => update('lineAheadMeters', Number(e.target.value))}
+                  className="flex-1 accent-sky-500 disabled:opacity-40"
+                />
+                <input
+                  type="number"
+                  disabled={!settings.showLineAhead}
+                  value={settings.lineAheadMeters}
+                  onChange={(e) => update('lineAheadMeters', Math.max(50, Number(e.target.value)))}
+                  className="w-20 rounded bg-white px-2 py-0.5 text-xs font-mono-tabular text-zinc-900 disabled:opacity-40"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2 pl-3 text-zinc-300">
+              <span>- line style:</span>
+              <div className="flex items-center gap-2">
+                <select
+                  disabled={!settings.showLineAhead}
+                  value={settings.lineAheadStyle}
+                  onChange={(e) =>
+                    update('lineAheadStyle', e.target.value as ElevationSettings['lineAheadStyle'])
+                  }
+                  className="rounded bg-white px-2 py-0.5 text-xs text-zinc-900 disabled:opacity-40"
+                >
+                  <option value="Solid">Solid</option>
+                  <option value="Dashed">Dashed</option>
+                  <option value="Dotted">Dotted</option>
+                </select>
+                <input
+                  type="color"
+                  disabled={!settings.showLineAhead}
+                  value={settings.lineAheadColor}
+                  onChange={(e) => update('lineAheadColor', e.target.value)}
+                  className="h-6 w-10 rounded cursor-pointer disabled:opacity-40"
+                />
+              </div>
+            </div>
+
+            <hr className="border-white/15" />
+
+            {/* Gradient, Font, Segment Line Styling */}
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2">
+              <span className="font-semibold">Gradient color scheme:</span>
               <select
                 value={settings.gradientScheme}
                 onChange={(e) =>
                   update('gradientScheme', e.target.value as ElevationSettings['gradientScheme'])
                 }
-                className="rounded border border-zinc-700 bg-[#180e22] px-2 py-1 text-zinc-100"
+                className="w-44 rounded bg-white px-2 py-1 text-xs font-semibold text-zinc-900"
               >
                 <option value="Veloviewer">Veloviewer (ish)</option>
                 <option value="FS Neon">FS Neon</option>
                 <option value="Zwift">Zwift</option>
               </select>
-            </label>
+            </div>
 
-            <label className="flex items-center justify-between gap-2">
-              <span className="text-zinc-300">Gradient opacity:</span>
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2">
+              <span className="font-semibold">Gradient color opacity:</span>
               <div className="flex items-center gap-2">
                 <input
                   type="range"
-                  min="0.1"
-                  max="1"
-                  step="0.05"
+                  min={0.1}
+                  max={1}
+                  step={0.05}
                   value={settings.gradientOpacity}
                   onChange={(e) => update('gradientOpacity', Number(e.target.value))}
-                  className="w-24 accent-sky-500"
+                  className="flex-1 accent-sky-500"
                 />
-                <span className="w-8 font-mono-tabular text-amber-300">
-                  {settings.gradientOpacity.toFixed(2)}
-                </span>
+                <input
+                  type="number"
+                  step={0.05}
+                  min={0.1}
+                  max={1}
+                  value={settings.gradientOpacity}
+                  onChange={(e) => update('gradientOpacity', Number(e.target.value))}
+                  className="w-16 rounded bg-white px-2 py-0.5 text-xs font-mono-tabular text-zinc-900"
+                />
               </div>
-            </label>
+            </div>
 
-            <label className="flex items-center justify-between gap-2">
-              <span className="text-zinc-300">Min segment length (m):</span>
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2">
+              <span className="font-semibold">Font scaling:</span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={0.3}
+                  max={1.5}
+                  step={0.1}
+                  value={settings.fontScale}
+                  onChange={(e) => update('fontScale', Number(e.target.value))}
+                  className="flex-1 accent-sky-500"
+                />
+                <input
+                  type="number"
+                  step={0.1}
+                  min={0.3}
+                  max={1.5}
+                  value={settings.fontScale}
+                  onChange={(e) => update('fontScale', Number(e.target.value))}
+                  className="w-16 rounded bg-white px-2 py-0.5 text-xs font-mono-tabular text-zinc-900"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2">
+              <span className="font-semibold">Segment Line type:</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-zinc-300">Start:</span>
+                <select
+                  value={settings.startLineType}
+                  onChange={(e) =>
+                    update('startLineType', e.target.value as ElevationSettings['startLineType'])
+                  }
+                  className="rounded bg-white px-2 py-0.5 text-xs text-zinc-900"
+                >
+                  <option value="Solid">Solid</option>
+                  <option value="Dashed">Dashed</option>
+                  <option value="Dotted">Dotted</option>
+                  <option value="None">None</option>
+                </select>
+                <span className="text-zinc-300">Finish:</span>
+                <select
+                  value={settings.finishLineType}
+                  onChange={(e) =>
+                    update('finishLineType', e.target.value as ElevationSettings['finishLineType'])
+                  }
+                  className="rounded bg-white px-2 py-0.5 text-xs text-zinc-900"
+                >
+                  <option value="Double Dashed">Double Dashed</option>
+                  <option value="Dashed">Dashed</option>
+                  <option value="Solid">Solid</option>
+                  <option value="None">None</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2">
+              <span className="font-semibold">Line size:</span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={0.5}
+                  max={4}
+                  step={0.5}
+                  value={settings.lineSize}
+                  onChange={(e) => update('lineSize', Number(e.target.value))}
+                  className="flex-1 accent-sky-500"
+                />
+                <input
+                  type="number"
+                  step={0.5}
+                  min={0.5}
+                  max={4}
+                  value={settings.lineSize}
+                  onChange={(e) => update('lineSize', Number(e.target.value))}
+                  className="w-16 rounded bg-white px-2 py-0.5 text-xs font-mono-tabular text-zinc-900"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2">
+              <span className="font-semibold">Line/text color</span>
               <input
-                type="number"
-                value={settings.minSegmentLength}
-                onChange={(e) => update('minSegmentLength', Math.max(0, Number(e.target.value)))}
-                className="w-20 rounded border border-zinc-700 bg-[#180e22] px-2 py-1 font-mono-tabular text-zinc-100"
+                type="color"
+                value={settings.lineTextColor}
+                onChange={(e) => update('lineTextColor', e.target.value)}
+                className="h-6 w-12 rounded border border-white/30 cursor-pointer"
               />
-            </label>
+            </div>
 
-            <label className="flex items-center justify-between gap-2">
-              <span className="text-zinc-300">Y-Axis minimum (m):</span>
-              <input
-                type="number"
-                value={settings.yAxisMin}
-                onChange={(e) => update('yAxisMin', Math.max(20, Number(e.target.value)))}
-                className="w-20 rounded border border-zinc-700 bg-[#180e22] px-2 py-1 font-mono-tabular text-zinc-100"
-              />
-            </label>
-
-            <label className="flex items-center justify-between gap-2">
-              <span className="text-zinc-300">Show next (meters):</span>
-              <input
-                type="number"
-                step="250"
-                value={settings.showNextMeters}
-                onChange={(e) => update('showNextMeters', Math.max(500, Number(e.target.value)))}
-                className="w-20 rounded border border-zinc-700 bg-[#180e22] px-2 py-1 font-mono-tabular text-zinc-100"
-              />
-            </label>
-
-            <label className="flex items-center justify-between gap-2">
-              <span className="text-zinc-300">Show previous (meters):</span>
-              <input
-                type="number"
-                step="100"
-                value={settings.showPrevMeters}
-                onChange={(e) => update('showPrevMeters', Math.max(0, Number(e.target.value)))}
-                className="w-20 rounded border border-zinc-700 bg-[#180e22] px-2 py-1 font-mono-tabular text-zinc-100"
-              />
-            </label>
-
-            <label className="flex items-center justify-between gap-2">
-              <span className="text-zinc-300">Approach meters:</span>
-              <input
-                type="number"
-                step="100"
-                value={settings.approachMeters}
-                onChange={(e) => update('approachMeters', Math.max(100, Number(e.target.value)))}
-                className="w-20 rounded border border-zinc-700 bg-[#180e22] px-2 py-1 font-mono-tabular text-zinc-100"
-              />
-            </label>
-
-            <label className="flex items-center justify-between gap-2">
-              <span className="text-zinc-300">Line ahead (meters):</span>
-              <input
-                type="number"
-                step="100"
-                value={settings.lineAheadMeters}
-                onChange={(e) => update('lineAheadMeters', Math.max(100, Number(e.target.value)))}
-                className="w-20 rounded border border-zinc-700 bg-[#180e22] px-2 py-1 font-mono-tabular text-zinc-100"
-              />
-            </label>
-
-            <label className="flex items-center justify-between gap-2">
-              <span className="text-zinc-300">Theme override:</span>
-              <select
-                value={settings.theme}
-                onChange={(e) => update('theme', e.target.value as ElevationSettings['theme'])}
-                className="rounded border border-zinc-700 bg-[#180e22] px-2 py-1 text-zinc-100"
-              >
-                <option value="FS Neon">FS Neon</option>
-                <option value="Semi">Semi</option>
-                <option value="Transparent">Transparent</option>
-              </select>
-            </label>
-
-            <label className="flex items-center justify-between gap-2">
-              <span className="text-zinc-300">Segment text direction:</span>
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2">
+              <span className="font-semibold">Segment text direction:</span>
               <select
                 value={settings.segmentTextDirection}
                 onChange={(e) =>
@@ -852,33 +1265,255 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                     e.target.value as ElevationSettings['segmentTextDirection']
                   )
                 }
-                className="rounded border border-zinc-700 bg-[#180e22] px-2 py-1 text-zinc-100"
+                className="w-32 rounded bg-white px-2 py-1 text-xs font-semibold text-zinc-900"
               >
-                <option value="Horizontal">Horizontal</option>
                 <option value="Up">Up</option>
+                <option value="Down">Down</option>
+                <option value="Horizontal">Horizontal</option>
               </select>
-            </label>
+            </div>
 
-            <label className="flex items-center justify-between gap-2">
-              <span className="text-zinc-300">Font scaling:</span>
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2">
+              <span className="font-semibold">Theme override:</span>
+              <select
+                value={settings.theme}
+                onChange={(e) => update('theme', e.target.value as ElevationSettings['theme'])}
+                className="w-40 rounded bg-white px-2 py-1 text-xs font-semibold text-zinc-900"
+              >
+                <option value="Semi">Semi</option>
+                <option value="FS Neon">FS Neon</option>
+                <option value="Transparent">Transparent</option>
+              </select>
+            </div>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
+              <span className="font-semibold">Solid background:</span>
               <input
-                type="range"
-                min="0.6"
-                max="1.4"
-                step="0.1"
-                value={settings.fontScale}
-                onChange={(e) => update('fontScale', Number(e.target.value))}
-                className="w-24 accent-pink-500"
+                type="checkbox"
+                checked={settings.solidBackground}
+                onChange={(e) => update('solidBackground', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
               />
             </label>
 
-            <label className="flex items-center justify-between gap-2">
-              <span className="text-zinc-300">Override distance (m):</span>
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2">
+              <span className="text-zinc-300">Background color:</span>
+              <input
+                type="color"
+                disabled={!settings.solidBackground}
+                value={settings.bgColor}
+                onChange={(e) => update('bgColor', e.target.value)}
+                className="h-6 w-12 rounded cursor-pointer disabled:opacity-40"
+              />
+            </div>
+
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2">
+              <span className="font-semibold">Data transparency:</span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={settings.dataTransparency}
+                  onChange={(e) => update('dataTransparency', Number(e.target.value))}
+                  className="flex-1 accent-sky-500"
+                />
+                <input
+                  type="number"
+                  step={0.05}
+                  min={0}
+                  max={1}
+                  value={settings.dataTransparency}
+                  onChange={(e) => update('dataTransparency', Number(e.target.value))}
+                  className="w-16 rounded bg-white px-2 py-0.5 text-xs font-mono-tabular text-zinc-900"
+                />
+              </div>
+            </div>
+
+            <hr className="border-white/15" />
+
+            {/* Overrides, Y-Axis & Profile Zoom (Photo 3) */}
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2">
+              <span className="font-semibold">Override distance (meters):</span>
               <input
                 type="number"
+                min={0}
                 value={settings.overrideDistanceM}
                 onChange={(e) => update('overrideDistanceM', Math.max(0, Number(e.target.value)))}
-                className="w-20 rounded border border-zinc-700 bg-[#180e22] px-2 py-1 font-mono-tabular text-zinc-100"
+                className="w-24 rounded bg-white px-2 py-0.5 text-xs font-mono-tabular text-zinc-900"
+              />
+            </div>
+
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2">
+              <span className="font-semibold">Override laps:</span>
+              <input
+                type="number"
+                min={0}
+                value={settings.overrideLaps}
+                onChange={(e) => update('overrideLaps', Math.max(0, Number(e.target.value)))}
+                className="w-24 rounded bg-white px-2 py-0.5 text-xs font-mono-tabular text-zinc-900"
+              />
+            </div>
+
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2">
+              <span className="font-semibold">Y-Axis minimum</span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={20}
+                  max={400}
+                  step={10}
+                  value={settings.yAxisMin}
+                  onChange={(e) => update('yAxisMin', Number(e.target.value))}
+                  className="flex-1 accent-sky-500"
+                />
+                <input
+                  type="number"
+                  value={settings.yAxisMin}
+                  onChange={(e) => update('yAxisMin', Math.max(20, Number(e.target.value)))}
+                  className="w-16 rounded bg-white px-2 py-0.5 text-xs font-mono-tabular text-zinc-900"
+                />
+              </div>
+            </div>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
+              <span className="font-semibold">Single lap view</span>
+              <input
+                type="checkbox"
+                checked={settings.singleLapView}
+                onChange={(e) => update('singleLapView', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
+              <span className="font-semibold">Profile zoom</span>
+              <input
+                type="checkbox"
+                checked={settings.profileZoom}
+                onChange={(e) => update('profileZoom', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer pl-3 text-zinc-300">
+              <span>- remaining route</span>
+              <input
+                type="checkbox"
+                disabled={!settings.profileZoom}
+                checked={settings.remainingRouteOnly}
+                onChange={(e) => update('remainingRouteOnly', e.target.checked)}
+                className="h-4 w-4 accent-sky-500 disabled:opacity-40"
+              />
+            </label>
+
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2 pl-3 text-zinc-300">
+              <span>- Show the next</span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={500}
+                  max={25000}
+                  step={500}
+                  value={settings.showNextMeters}
+                  onChange={(e) => update('showNextMeters', Number(e.target.value))}
+                  className="flex-1 accent-sky-500"
+                />
+                <input
+                  type="number"
+                  value={settings.showNextMeters}
+                  onChange={(e) => update('showNextMeters', Math.max(500, Number(e.target.value)))}
+                  className="w-20 rounded bg-white px-2 py-0.5 text-xs font-mono-tabular text-zinc-900"
+                />
+                <span className="text-zinc-400">meters</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2 pl-3 text-zinc-300">
+              <span>- Show the previous</span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={0}
+                  max={5000}
+                  step={100}
+                  value={settings.showPrevMeters}
+                  onChange={(e) => update('showPrevMeters', Number(e.target.value))}
+                  className="flex-1 accent-sky-500"
+                />
+                <input
+                  type="number"
+                  value={settings.showPrevMeters}
+                  onChange={(e) => update('showPrevMeters', Math.max(0, Number(e.target.value)))}
+                  className="w-20 rounded bg-white px-2 py-0.5 text-xs font-mono-tabular text-zinc-900"
+                />
+                <span className="text-zinc-400">meters</span>
+              </div>
+            </div>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
+              <span className="font-semibold">Zoom to next segment:</span>
+              <input
+                type="checkbox"
+                checked={settings.zoomToNextSegment}
+                onChange={(e) => update('zoomToNextSegment', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer pl-3 text-zinc-300">
+              <span>- Only when within approach distance</span>
+              <input
+                type="checkbox"
+                disabled={!settings.zoomToNextSegment}
+                checked={settings.onlyWithinApproach}
+                onChange={(e) => update('onlyWithinApproach', e.target.checked)}
+                className="h-4 w-4 accent-sky-500 disabled:opacity-40"
+              />
+            </label>
+
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2 pl-3 text-zinc-300">
+              <span>- Show the approaching</span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={50}
+                  max={2000}
+                  step={50}
+                  disabled={!settings.zoomToNextSegment}
+                  value={settings.approachMeters}
+                  onChange={(e) => update('approachMeters', Number(e.target.value))}
+                  className="flex-1 accent-sky-500 disabled:opacity-40"
+                />
+                <input
+                  type="number"
+                  disabled={!settings.zoomToNextSegment}
+                  value={settings.approachMeters}
+                  onChange={(e) => update('approachMeters', Math.max(50, Number(e.target.value)))}
+                  className="w-20 rounded bg-white px-2 py-0.5 text-xs font-mono-tabular text-zinc-900 disabled:opacity-40"
+                />
+                <span className="text-zinc-400">meters</span>
+              </div>
+            </div>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer pl-3 text-zinc-300">
+              <span>- After last segment show final km</span>
+              <input
+                type="checkbox"
+                checked={settings.afterLastShowFinalKm}
+                onChange={(e) => update('afterLastShowFinalKm', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
+              <span className="font-semibold">Enable Zoom slider:</span>
+              <input
+                type="checkbox"
+                checked={settings.enableZoomSlider}
+                onChange={(e) => update('enableZoomSlider', e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
               />
             </label>
           </div>
