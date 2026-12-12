@@ -201,6 +201,11 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
   const behindCount = telemetry.peloton?.behindCount ?? behindList.length;
   const aheadCount = telemetry.peloton?.aheadCount ?? aheadList.length;
   const refSpeedMps = Math.max(5, (telemetry.watching.state.speed || 32) / 3.6);
+  const needsMonitorHint =
+    telemetry.source === 'zwift' &&
+    !telemetry.sourceLabel.includes('Relay (') &&
+    behindList.length === 0 &&
+    aheadList.length === 0;
 
   const noBg = theme.bgOpacity <= 1;
   const textShadow = getReadableTextShadow(theme.bgOpacity);
@@ -450,6 +455,15 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
           </div>
         </div>
       </div>
+
+      {needsMonitorHint && (
+        <div
+          style={{ textShadow }}
+          className="pb-1 text-center text-[10px] font-semibold text-amber-200/90"
+        >
+          Add a free Monitor Zwift Account in Settings → About for live peloton riders
+        </div>
+      )}
     </div>
   );
 };

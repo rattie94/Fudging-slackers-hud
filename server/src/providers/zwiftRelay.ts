@@ -220,6 +220,8 @@ export class ZwiftGameRelay {
   private worldTimeOffset: number | null = null;
   private udpSynced = false;
   private udpConnected = false;
+  private udpShardOpenedAt = 0;
+  private udpShardOverrideIdx = -1;
   private watchingPos: { x?: number; z?: number; yRaw?: number; f19?: number } = {};
 
   private liveStates = new Map<number, { state: DecodedPlayerState; receivedAt: number }>();
@@ -324,18 +326,56 @@ export class ZwiftGameRelay {
 
     if (!this.status.enabled) return;
 
-    if (worldChanged) {
+    if (worldChanged || riderChanged) {
       this.liveStates.clear();
+      this.udpShardOverrideIdx = -1;
     }
 
     // Re-evaluate spatial UDP shard whenever world or watched rider's (x, z) changes
-    if (this.udpServers.length > 0) {
+    if (this.udpServers.length > 0 && this.udpShardOverrideIdx < 0) {
       const best = this.pickBestUdpServer(this.worldId, this.watchingPos.x, this.watchingPos.z);
       if (best) {
         const bestHost = `${best.ip}:${best.port || 3024}`;
         if (bestHost !== this.status.udpHost) {
           this.activeUdpServer = best;
           this.status.udpHost = bestHost;
+          this.openUdpSocketOnly();
+          return;
+        }
+      }
+    }
+
+    // Self-verify spatial shard: if receiving UDP packets for >8s but neither watchingRiderId nor any
+    // rider within 500m of watchingPos has appeared, rotate to the next UDP shard in this world's pool!
+    if (
+      this.udpServers.length > 1 &&
+      this.udpShardOpenedAt > 0 &&
+      Date.now() - this.udpShardOpenedAt > 8_000 &&
+      (this.status.udpRx ?? 0) >= 6 &&
+      this.watchingPos.x !== undefined &&
+      this.watchingPos.z !== undefined &&
+      !(this.watchingPos.x === 0 && this.watchingPos.z === 0)
+    ) {
+      const wx = this.watchingPos.x;
+      const wz = this.watchingPos.z;
+      const hasWatchedOrClose = Array.from(this.liveStates.values()).some(({ state: s }) => {
+        if (this.watchingRiderId && s.id === this.watchingRiderId) return true;
+        if (s.x !== undefined && s.z !== undefined && !(s.x === 0 && s.z === 0)) {
+          return Math.hypot((s.x - wx) / 100, (s.z - wz) / 100) <= 500;
+        }
+        return false;
+      });
+      if (!hasWatchedOrClose) {
+        const pool = this.getUdpPoolForWorld(this.worldId);
+        if (pool.length > 1) {
+          const curIdx = pool.findIndex(
+            (s) => `${s.ip}:${s.port || 3024}` === this.status.udpHost
+          );
+          const nextIdx = (curIdx + 1) % pool.length;
+          this.udpShardOverrideIdx = nextIdx;
+          this.activeUdpServer = pool[nextIdx];
+          this.status.udpHost = `${pool[nextIdx].ip}:${pool[nextIdx].port || 3024}`;
+          this.liveStates.clear();
           this.openUdpSocketOnly();
           return;
         }
@@ -447,12 +487,8 @@ export class ZwiftGameRelay {
     }
   }
 
-  private pickBestUdpServer(
-    worldId: number,
-    xCoord?: number,
-    yCoord?: number
-  ): RelayServerEndpoint | null {
-    if (this.udpServers.length === 0) return null;
+  private getUdpPoolForWorld(worldId: number): RelayServerEndpoint[] {
+    if (this.udpServers.length === 0) return [];
     const courseId = WORLD_TO_COURSE_ID[worldId] ?? 6;
     let pool = this.udpServers.filter((s) => s.realm === 1 && s.courseId === courseId);
     if (pool.length === 0) {
@@ -464,6 +500,16 @@ export class ZwiftGameRelay {
     if (pool.length === 0) {
       pool = this.udpServers;
     }
+    return pool;
+  }
+
+  private pickBestUdpServer(
+    worldId: number,
+    xCoord?: number,
+    yCoord?: number
+  ): RelayServerEndpoint | null {
+    const pool = this.getUdpPoolForWorld(worldId);
+    if (pool.length === 0) return null;
     if (pool.length === 1) return pool[0];
 
     const x = xCoord ?? 0;
@@ -523,6 +569,8 @@ export class ZwiftGameRelay {
     }
     this.udpSynced = false;
     this.udpConnected = false;
+    this.udpShardOpenedAt = Date.now();
+    this.liveStates.clear();
     if (!this.activeUdpServer) return;
     this.udpConnId = (this.udpConnId + 1) & 0xffff;
     this.udpTxSeq = 0;

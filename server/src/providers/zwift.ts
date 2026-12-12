@@ -278,23 +278,29 @@ export class ZwiftApiProvider {
     const refSpeedMps = wSpeedKmh > 5 ? wSpeedKmh / 3.6 : 9.5;
     const wGroup = watchedEntry?.groupId ?? tel.watching.state.eventSubgroupId;
 
-    // Compute live pack median (x, z) as fallback if watched rider's own (x, z) is absent or (0,0)
-    const validCoords = allLive
-      .map((e) => e.state)
-      .filter(
-        (s) =>
-          s.id !== watchedId &&
-          s.x !== undefined &&
-          s.z !== undefined &&
-          !(s.x === 0 && s.z === 0)
-      );
     let wx = watchedUdp?.x ?? watchedRest?.x;
     let wz = watchedUdp?.z ?? watchedRest?.z;
-    if ((wx === undefined || wz === undefined || (wx === 0 && wz === 0)) && validCoords.length > 0) {
-      const xs = validCoords.map((s) => s.x!).sort((a, b) => a - b);
-      const zs = validCoords.map((s) => s.z!).sort((a, b) => a - b);
-      wx = xs[Math.floor(xs.length / 2)];
-      wz = zs[Math.floor(zs.length / 2)];
+    // Do NOT invent a fake position from random riders on Shard 0 if we don't yet have the
+    // watched rider's actual coordinates (e.g. while still in Zwift menus or before first REST/UDP sync).
+    if (wx === undefined || wz === undefined || (wx === 0 && wz === 0)) {
+      if (!watchedUdp) {
+        return;
+      }
+      const validCoords = allLive
+        .map((e) => e.state)
+        .filter(
+          (s) =>
+            s.id !== watchedId &&
+            s.x !== undefined &&
+            s.z !== undefined &&
+            !(s.x === 0 && s.z === 0)
+        );
+      if (validCoords.length > 0) {
+        const xs = validCoords.map((s) => s.x!).sort((a, b) => a - b);
+        const zs = validCoords.map((s) => s.z!).sort((a, b) => a - b);
+        wx = xs[Math.floor(xs.length / 2)];
+        wz = zs[Math.floor(zs.length / 2)];
+      }
     }
 
     // Update watched rider's unit forward direction vector from raw (x, z) motion BEFORE extrapolation
@@ -400,6 +406,11 @@ export class ZwiftApiProvider {
         const dxM = (ps.x - wx) / 100;
         const dzM = (ps.z - wz) / 100;
         const sepM = Math.hypot(dxM, dzM);
+
+        // Hard spatial cutoff: never show riders from the other side of the map (>600m away)
+        if (sepM > 600) {
+          continue;
+        }
 
         // Skip overhead bridges / underwater tunnel cross-traffic on different elevation levels
         if (
@@ -777,6 +788,21 @@ export class ZwiftApiProvider {
 
   public async connect(req: ZwiftLoginRequest) {
     this.stopPolling();
+    this.lastWatchedRestState = null;
+    this.lastWatchedPos = null;
+    this.watchedForwardVec = null;
+    this.watchedTrail = [];
+    this.lastAutoWatchId = null;
+    this.autoSelfConfirmCount = 0;
+    this.engine.setNearby([]);
+    this.engine.setPeloton({
+      totalNearby: 0,
+      aheadCount: 0,
+      behindCount: 0,
+      groups: [],
+      radarDots: [],
+      trail: [],
+    });
     this.mainTokens = await this.authenticate(req.username, req.password);
 
     if (req.monitorUsername && req.monitorPassword) {
@@ -1611,16 +1637,27 @@ export class ZwiftApiProvider {
         sortDistM = Math.abs(diffM);
       }
 
+      // REST fallback (when no Monitor Account relay is active): ONLY include riders actually near
+      // the watched rider (<= 500m, or <= 1200m in the same event subgroup) — never random strangers
+      // from across the map!
+      const maxFallbackDistM = sameGroup ? 1200 : 500;
+      if (sortDistM > maxFallbackDistM) {
+        continue;
+      }
+
+      const cachedProf = this.profileCache.get(cand.id);
       liveEntries.push({
         athleteId: cand.id,
         fullName: cand.fullName,
         pen: cand.pen,
         gapSec,
+        gapMeters: Number((gapSec < 0 ? sortDistM : -sortDistM).toFixed(1)),
         speedKmh,
         powerW,
         wkg,
         heartrate: st?.heartrate && st.heartrate > 0 ? st.heartrate : null,
         distanceKm: Number((candDistM / 1000).toFixed(1)),
+        avatarUrl: cachedProf?.avatarUrl ?? null,
         isWatching: false,
         sortDistM,
         priority: cand.priority,
