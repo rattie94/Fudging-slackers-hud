@@ -510,13 +510,13 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const dataFontPx = Math.max(12, Math.round(14 + settings.fontScale * 6));
   const controlsVisibility =
     settingsOpen || pinsOpen || styleOpen || !theme.autoHideHeader
-      ? 'opacity-100'
-      : 'opacity-0 group-hover:opacity-100';
+      ? 'opacity-100 pointer-events-auto'
+      : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto';
 
   return (
     <div
       className={`group relative overflow-hidden select-none ${
-        standaloneWindow ? 'min-h-screen flex flex-col justify-between' : 'rounded-lg'
+        standaloneWindow ? 'min-h-screen flex flex-col' : 'rounded-lg'
       }`}
       style={{
         opacity: theme.windowOpacity,
@@ -525,23 +525,25 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
         boxShadow: useSolidBg ? `0 0 20px ${theme.borderColor}25` : 'none',
       }}
     >
-      {/* Sleek Auto-Hide Hover Titlebar (Photo 2 exact layout with FS logo & Pins button) */}
+      {/* Sleek Auto-Hide Hover Titlebar (drag-region ONLY on left title so buttons ALWAYS click cleanly!) */}
       <div
-        className={`absolute top-0 left-0 right-0 z-30 flex items-center justify-between bg-[#1e1e24]/92 px-3 py-1 border-b border-white/10 transition-opacity ${
-          standaloneWindow && isElectron ? 'drag-region' : ''
-        } ${controlsVisibility}`}
+        className={`absolute top-0 left-0 right-0 z-40 flex items-center justify-between bg-[#1e1e24]/95 px-3 py-1 border-b border-white/10 transition-opacity ${controlsVisibility}`}
       >
-        <div className="flex items-center gap-2">
-          <img src="/fs-logo.png" alt="FS" className="h-4 w-4 object-contain" draggable={false} />
-          <span className="text-xs font-semibold text-white">Elevation with Segments</span>
+        <div
+          className={`flex items-center gap-2 flex-1 min-w-0 pr-2 ${
+            standaloneWindow && isElectron ? 'drag-region' : ''
+          }`}
+        >
+          <img src="/fs-logo.png" alt="FS" className="h-4 w-4 object-contain shrink-0" draggable={false} />
+          <span className="text-xs font-semibold text-white truncate">Elevation with Segments</span>
         </div>
-        <div className="flex items-center gap-1.5 no-drag">
+        <div className="flex items-center gap-1.5 no-drag shrink-0">
           {onRefresh && (
             <button
               type="button"
               onClick={() => void handleRefresh()}
               title="Refresh route & elevation"
-              className="rounded p-1 text-zinc-300 hover:bg-white/10 hover:text-emerald-300"
+              className="no-drag cursor-pointer rounded p-1 text-zinc-300 hover:bg-white/15 hover:text-emerald-300"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
@@ -554,8 +556,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
               setStyleOpen(false);
             }}
             title="Elevation with Segments - Settings"
-            className={`rounded p-1 transition ${
-              settingsOpen ? 'bg-sky-500/25 text-sky-300' : 'text-zinc-200 hover:bg-white/10'
+            className={`no-drag cursor-pointer rounded p-1 transition ${
+              settingsOpen ? 'bg-sky-500/25 text-sky-300' : 'text-zinc-200 hover:bg-white/15'
             }`}
           >
             <Settings className="h-3.5 w-3.5" />
@@ -568,10 +570,10 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
               setStyleOpen(false);
             }}
             title="Pins - Settings (choose pin style, colors & team tags)"
-            className={`rounded p-1 transition ${
+            className={`no-drag cursor-pointer rounded p-1 transition ${
               pinsOpen
                 ? 'bg-pink-500/25 text-pink-300'
-                : 'text-pink-400 hover:bg-white/10 hover:text-pink-300'
+                : 'text-pink-400 hover:bg-white/15 hover:text-pink-300'
             }`}
           >
             <MapPin className="h-3.5 w-3.5 fill-pink-500/40" />
@@ -584,8 +586,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
               setPinsOpen(false);
             }}
             title="Window Transparency & Colors"
-            className={`rounded p-1 transition ${
-              styleOpen ? 'bg-pink-500/25 text-pink-200' : 'text-zinc-200 hover:bg-white/10'
+            className={`no-drag cursor-pointer rounded p-1 transition ${
+              styleOpen ? 'bg-pink-500/25 text-pink-200' : 'text-zinc-200 hover:bg-white/15'
             }`}
           >
             <Palette className="h-3.5 w-3.5" />
@@ -599,7 +601,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 await window.electronOverlay?.setAlwaysOnTop(next);
               }}
               title={alwaysOnTop ? 'Always on Top: ON' : 'Always on Top: OFF'}
-              className="rounded p-1 text-amber-300 hover:bg-white/10"
+              className="no-drag cursor-pointer rounded p-1 text-amber-300 hover:bg-white/15"
             >
               {alwaysOnTop ? <Pin className="h-3.5 w-3.5" /> : <PinOff className="h-3.5 w-3.5" />}
             </button>
@@ -609,7 +611,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
               type="button"
               onClick={onClose}
               title="Close Window"
-              className="rounded p-1 text-zinc-300 hover:bg-white/10 hover:text-red-400"
+              className="no-drag cursor-pointer rounded p-1 text-zinc-300 hover:bg-white/15 hover:text-red-400"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -620,15 +622,11 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       {/* Main Full-Width Profile Strip (Photo 4 exact layout) */}
       <div
         className={`relative w-full ${
-          standaloneWindow && !settingsOpen && !pinsOpen && !styleOpen ? 'h-screen' : 'h-[136px]'
+          standaloneWindow && !settingsOpen && !pinsOpen && !styleOpen ? 'h-screen' : 'h-[136px] shrink-0'
         } flex flex-col justify-end overflow-hidden`}
       >
-        {/* Top Overlay Row: Left Next-Segment Box + Right Grade Box */}
-        <div
-          className={`absolute top-0 left-0 right-0 z-20 flex items-start justify-between px-1.5 pt-1 ${
-            standaloneWindow && isElectron ? 'drag-region' : ''
-          }`}
-        >
+        {/* Top Overlay Row: Left Next-Segment Box + Right Grade Box (NO drag-region here so hover titlebar buttons never get blocked!) */}
+        <div className="pointer-events-none absolute top-0 left-0 right-0 z-20 flex items-start justify-between px-1.5 pt-1">
           {/* Top-Left Semi-Transparent Data Box (Photo 4: "Fuego Flats: 12.84 / 13.34km") */}
           {settings.dataFields > 0 ? (
             <div
@@ -647,7 +645,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
           )}
 
           {/* Top-Right Grade Box + Optional Zoom Slider */}
-          <div className="flex items-center gap-1.5 no-drag">
+          <div className="flex items-center gap-1.5 no-drag pointer-events-auto">
             {settings.enableZoomSlider && (
               <div
                 style={{ backgroundColor: dataBoxBg }}

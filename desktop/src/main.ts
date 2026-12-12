@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { app, BrowserWindow, globalShortcut, ipcMain } from 'electron';
+import { app, BrowserWindow, globalShortcut, ipcMain, screen } from 'electron';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
@@ -678,13 +678,31 @@ ipcMain.handle('overlay:setClickThrough', (_evt, locked: boolean) => {
   return locked;
 });
 
+const preExpandY = new WeakMap<BrowserWindow, number>();
+
 ipcMain.handle('overlay:resizeSelf', (evt, width: number | null, height: number) => {
   const win = BrowserWindow.fromWebContents(evt.sender);
   if (!win || win.isDestroyed()) return;
   const current = win.getBounds();
   const nextW = width ?? current.width;
   const nextH = Math.max(68, Math.min(920, Math.round(height)));
-  win.setSize(nextW, nextH, true);
+  const work = screen.getDisplayMatching(current).workArea;
+  let nextY = current.y;
+
+  if (nextH > current.height) {
+    // Remember original y before shifting upward to fit an expanded settings drawer
+    if (!preExpandY.has(win)) preExpandY.set(win, current.y);
+    const maxBottom = work.y + work.height;
+    if (nextY + nextH > maxBottom) {
+      nextY = Math.max(work.y, maxBottom - nextH);
+    }
+  } else if (nextH < current.height && preExpandY.has(win)) {
+    // Restore original bottom-docked y when collapsing settings drawer
+    nextY = preExpandY.get(win)!;
+    preExpandY.delete(win);
+  }
+
+  win.setBounds({ x: current.x, y: nextY, width: nextW, height: nextH }, true);
 });
 
 ipcMain.on('overlay:minimize', (evt) => {
