@@ -1,8 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { Palette, Pin, PinOff, RefreshCw, Settings, X } from 'lucide-react';
+import { MapPin, Palette, Pin, PinOff, RefreshCw, Settings, X } from 'lucide-react';
 import type { ChaseTelemetry, RouteElevationPoint } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
 import { hexToRgba, useGlobalHudPrefs, usePanelTheme } from '../utils/panelTheme';
+import {
+  DEFAULT_PIN_SETTINGS,
+  getCategoryColor,
+  loadPinSettings,
+  PinGlyph,
+  PinsSettingsPanel,
+  savePinSettings,
+  type PinSettings,
+} from './ElevationPins';
 
 export interface ElevationSettings {
   dataFields: number;
@@ -178,7 +187,9 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   onClose,
 }) => {
   const [settings, setSettings] = useState<ElevationSettings>(loadElevationSettings);
+  const [pins, setPins] = useState<PinSettings>(loadPinSettings);
   const [settingsOpen, setSettingsOpen] = useState(initialSettingsOpen);
+  const [pinsOpen, setPinsOpen] = useState(false);
   const [styleOpen, setStyleOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
@@ -215,13 +226,21 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   }, [settings]);
 
   useEffect(() => {
+    savePinSettings(pins);
+  }, [pins]);
+
+  useEffect(() => {
     if (!standaloneWindow || !isElectron) return;
-    const h = settingsOpen ? 640 : styleOpen ? 268 : 144;
+    const h = settingsOpen || pinsOpen ? 640 : styleOpen ? 268 : 144;
     void window.electronOverlay?.resizeSelf(null, h);
-  }, [settingsOpen, styleOpen, standaloneWindow, isElectron]);
+  }, [settingsOpen, pinsOpen, styleOpen, standaloneWindow, isElectron]);
 
   const update = <K extends keyof ElevationSettings>(key: K, val: ElevationSettings[K]) => {
     setSettings((s) => ({ ...s, [key]: val }));
+  };
+
+  const updatePins = <K extends keyof PinSettings>(key: K, val: PinSettings[K]) => {
+    setPins((p) => ({ ...p, [key]: val }));
   };
 
   const { route } = telemetry;
@@ -316,33 +335,141 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       )
     : [];
 
-  // Map nearby riders or groups onto the elevation profile
+  // Build classified rider / group pins along the elevation profile
   const speedMps = Math.max(5, (telemetry.watching.state.speed || 32) / 3.6);
-  const profileMarkers = settings.useGroupsView
-    ? (telemetry.peloton?.groups ?? [])
-        .filter((g) => !g.isWatchingGroup)
-        .map((g) => {
-          const kmPos = riddenKm - (g.gapSec * speedMps) / 1000;
-          return {
-            id: g.id,
-            km: kmPos,
-            size: Math.min(6, 2.5 + Math.log2(Math.max(1, g.riders))),
-            color: g.gapSec < 0 ? '#fbbf24' : '#38bdf8',
-          };
-        })
-    : (telemetry.nearby ?? [])
-        .filter((r) => !r.isWatching)
-        .map((r) => {
-          const offsetM =
-            r.gapMeters !== undefined ? r.gapMeters : -r.gapSec * speedMps;
-          const kmPos = riddenKm + offsetM / 1000;
-          return {
-            id: String(r.athleteId),
-            km: kmPos,
-            size: 2.6,
-            color: offsetM > 0 ? '#fbbf24' : '#e4e4e7',
-          };
-        });
+  const rosterIds = new Set((telemetry.roster ?? []).map((r) => r.id));
+  const teamTags = pins.teamTagFilter
+    .split(',')
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean);
+  const emphasizeTerms = pins.emphasizeFilter
+    .split(',')
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean);
+
+  const isRobopacerName = (name: string) =>
+    /^(A|B|C|D)\s+(Constance|Genie|Jacques|Yumi|Coco|Maria|Miguel|Bernie|Taylor|Anquetil|Brevet|Cadence|Diesel)/i.test(
+      name.trim()
+    );
+
+  interface RenderedPin {
+    id: string;
+    km: number;
+    alt: number;
+    color: string;
+    scale: number;
+    isMe: boolean;
+    label?: string;
+    gapText?: string;
+    zIndex: number;
+  }
+
+  const renderedPins: RenderedPin[] = [];
+
+  if (settings.useGroupsView) {
+    for (const g of telemetry.peloton?.groups ?? []) {
+      if (g.isWatchingGroup) continue;
+      const kmPos = riddenKm - (g.gapSec * speedMps) / 1000;
+      if (kmPos < viewStartKm || kmPos > viewEndKm) continue;
+      renderedPins.push({
+        id: g.id,
+        km: kmPos,
+        alt: interpolateAlt(pts, kmPos),
+        color: g.gapSec < 0 ? '#fbbf24' : '#9cb7ec',
+        scale: Math.min(1.4, 0.8 + Math.log2(Math.max(1, g.riders)) * 0.12),
+        isMe: false,
+        gapText: `${g.riders}`,
+        zIndex: 15,
+      });
+    }
+  } else {
+    for (const r of telemetry.nearby ?? []) {
+      if (r.isWatching) continue;
+      const offsetM = r.gapMeters !== undefined ? r.gapMeters : -r.gapSec * speedMps;
+      const kmPos = riddenKm + offsetM / 1000;
+      if (kmPos < viewStartKm || kmPos > viewEndKm) continue;
+
+      const lower = r.fullName.toLowerCase();
+      const isTeam = teamTags.length > 0 && teamTags.some((t) => lower.includes(t));
+      const isMarked = rosterIds.has(r.athleteId);
+      const isPacer = isRobopacerName(r.fullName);
+      const isEmphasized =
+        pins.emphasizeRiders &&
+        emphasizeTerms.length > 0 &&
+        emphasizeTerms.some((t) => lower.includes(t));
+
+      const shouldShow =
+        (isTeam && pins.showTeamMembers) ||
+        (isMarked && pins.showMarkedRiders) ||
+        (isPacer && pins.showRobopacers) ||
+        isEmphasized ||
+        pins.showAllRiders;
+      if (!shouldShow) continue;
+
+      let color = '#d4d4d8';
+      let scale = 0.78;
+      let zIndex = 12;
+      if (pins.colorByCategory) {
+        color = getCategoryColor(r.pen, r.wkg);
+      } else if (isTeam && pins.showTeamMembers) {
+        color = pins.teamColor;
+        scale = 0.92;
+        zIndex = 20;
+      } else if (isMarked && pins.showMarkedRiders) {
+        color = pins.markedColor;
+        scale = 0.9;
+        zIndex = 18;
+      } else if (isPacer) {
+        color = '#38bdf8';
+        scale = 0.95;
+        zIndex = 22;
+      }
+
+      if (isEmphasized) {
+        scale = 1.05;
+        zIndex = 25;
+      }
+
+      let gapText: string | undefined;
+      if ((isEmphasized && (pins.emphasizeShowDistanceGap || pins.emphasizeShowTimeGap)) || (isPacer && pins.robopacerShowGap)) {
+        const parts: string[] = [];
+        if (pins.emphasizeShowDistanceGap || (isPacer && pins.robopacerShowGap)) {
+          parts.push(`${offsetM >= 0 ? '+' : ''}${Math.round(offsetM)}m`);
+        }
+        if (pins.emphasizeShowTimeGap && r.gapSec !== 0) {
+          parts.push(`${r.gapSec > 0 ? '+' : ''}${r.gapSec}s`);
+        }
+        gapText = parts.join(' ');
+      }
+
+      renderedPins.push({
+        id: String(r.athleteId),
+        km: kmPos,
+        alt: interpolateAlt(pts, kmPos),
+        color,
+        scale,
+        isMe: false,
+        label: r.fullName,
+        gapText,
+        zIndex,
+      });
+    }
+  }
+
+  if (pins.showMyPin && riddenKm >= viewStartKm && riddenKm <= viewEndKm) {
+    renderedPins.push({
+      id: 'my-pin',
+      km: riddenKm,
+      alt: currentAlt,
+      color: pins.colorByCategory
+        ? getCategoryColor(telemetry.watching.pen, null)
+        : pins.myPinColor || '#ff430e',
+      scale: 1.15,
+      isMe: true,
+      label: telemetry.watching.fullName,
+      zIndex: 30,
+    });
+  }
 
   const useSolidBg = settings.solidBackground || theme.bgOpacity > 1;
   const rootBg = settings.solidBackground
@@ -382,7 +509,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const labelFontPx = Math.max(8, Math.round(11 * (0.65 + settings.fontScale * 0.7)));
   const dataFontPx = Math.max(12, Math.round(14 + settings.fontScale * 6));
   const controlsVisibility =
-    settingsOpen || styleOpen || !theme.autoHideHeader
+    settingsOpen || pinsOpen || styleOpen || !theme.autoHideHeader
       ? 'opacity-100'
       : 'opacity-0 group-hover:opacity-100';
 
@@ -398,13 +525,105 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
         boxShadow: useSolidBg ? `0 0 20px ${theme.borderColor}25` : 'none',
       }}
     >
+      {/* Sleek Auto-Hide Hover Titlebar (Photo 2 exact layout with FS logo & Pins button) */}
+      <div
+        className={`absolute top-0 left-0 right-0 z-30 flex items-center justify-between bg-[#1e1e24]/92 px-3 py-1 border-b border-white/10 transition-opacity ${
+          standaloneWindow && isElectron ? 'drag-region' : ''
+        } ${controlsVisibility}`}
+      >
+        <div className="flex items-center gap-2">
+          <img src="/fs-logo.png" alt="FS" className="h-4 w-4 object-contain" draggable={false} />
+          <span className="text-xs font-semibold text-white">Elevation with Segments</span>
+        </div>
+        <div className="flex items-center gap-1.5 no-drag">
+          {onRefresh && (
+            <button
+              type="button"
+              onClick={() => void handleRefresh()}
+              title="Refresh route & elevation"
+              className="rounded p-1 text-zinc-300 hover:bg-white/10 hover:text-emerald-300"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setSettingsOpen((o) => !o);
+              setPinsOpen(false);
+              setStyleOpen(false);
+            }}
+            title="Elevation with Segments - Settings"
+            className={`rounded p-1 transition ${
+              settingsOpen ? 'bg-sky-500/25 text-sky-300' : 'text-zinc-200 hover:bg-white/10'
+            }`}
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPinsOpen((o) => !o);
+              setSettingsOpen(false);
+              setStyleOpen(false);
+            }}
+            title="Pins - Settings (choose pin style, colors & team tags)"
+            className={`rounded p-1 transition ${
+              pinsOpen
+                ? 'bg-pink-500/25 text-pink-300'
+                : 'text-pink-400 hover:bg-white/10 hover:text-pink-300'
+            }`}
+          >
+            <MapPin className="h-3.5 w-3.5 fill-pink-500/40" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setStyleOpen((o) => !o);
+              setSettingsOpen(false);
+              setPinsOpen(false);
+            }}
+            title="Window Transparency & Colors"
+            className={`rounded p-1 transition ${
+              styleOpen ? 'bg-pink-500/25 text-pink-200' : 'text-zinc-200 hover:bg-white/10'
+            }`}
+          >
+            <Palette className="h-3.5 w-3.5" />
+          </button>
+          {standaloneWindow && isElectron && (
+            <button
+              type="button"
+              onClick={async () => {
+                const next = !alwaysOnTop;
+                setAlwaysOnTop(next);
+                await window.electronOverlay?.setAlwaysOnTop(next);
+              }}
+              title={alwaysOnTop ? 'Always on Top: ON' : 'Always on Top: OFF'}
+              className="rounded p-1 text-amber-300 hover:bg-white/10"
+            >
+              {alwaysOnTop ? <Pin className="h-3.5 w-3.5" /> : <PinOff className="h-3.5 w-3.5" />}
+            </button>
+          )}
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              title="Close Window"
+              className="rounded p-1 text-zinc-300 hover:bg-white/10 hover:text-red-400"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Main Full-Width Profile Strip (Photo 4 exact layout) */}
       <div
         className={`relative w-full ${
-          standaloneWindow && !settingsOpen && !styleOpen ? 'h-screen' : 'h-[136px]'
+          standaloneWindow && !settingsOpen && !pinsOpen && !styleOpen ? 'h-screen' : 'h-[136px]'
         } flex flex-col justify-end overflow-hidden`}
       >
-        {/* Top Overlay Row: Left Next-Segment Box + Right Grade Box + Hover Controls */}
+        {/* Top Overlay Row: Left Next-Segment Box + Right Grade Box */}
         <div
           className={`absolute top-0 left-0 right-0 z-20 flex items-start justify-between px-1.5 pt-1 ${
             standaloneWindow && isElectron ? 'drag-region' : ''
@@ -427,7 +646,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             <div />
           )}
 
-          {/* Top-Right Grade Box + Floating Controls */}
+          {/* Top-Right Grade Box + Optional Zoom Slider */}
           <div className="flex items-center gap-1.5 no-drag">
             {settings.enableZoomSlider && (
               <div
@@ -453,73 +672,6 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 />
               </div>
             )}
-
-            {/* Hover Action Buttons */}
-            <div className={`flex items-center gap-1 transition-opacity ${controlsVisibility}`}>
-              {onRefresh && (
-                <button
-                  type="button"
-                  onClick={() => void handleRefresh()}
-                  title="Refresh route & elevation"
-                  className="rounded border border-white/20 bg-black/75 p-1 text-zinc-200 hover:border-emerald-400 hover:text-emerald-300"
-                >
-                  <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setStyleOpen((o) => !o);
-                  if (settingsOpen) setSettingsOpen(false);
-                }}
-                title="Window Transparency & Colors"
-                className={`rounded border p-1 transition ${
-                  styleOpen
-                    ? 'border-pink-400 bg-pink-500/25 text-pink-200'
-                    : 'border-white/20 bg-black/75 text-zinc-200 hover:border-pink-400'
-                }`}
-              >
-                <Palette className="h-3 w-3" />
-              </button>
-              {standaloneWindow && isElectron && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const next = !alwaysOnTop;
-                    setAlwaysOnTop(next);
-                    await window.electronOverlay?.setAlwaysOnTop(next);
-                  }}
-                  title={alwaysOnTop ? 'Always on Top: ON' : 'Always on Top: OFF'}
-                  className="rounded border border-amber-400/50 bg-black/75 p-1 text-amber-300"
-                >
-                  {alwaysOnTop ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setSettingsOpen((o) => !o);
-                  if (styleOpen) setStyleOpen(false);
-                }}
-                title="Elevation with Segments - Settings"
-                className={`rounded border p-1 transition ${
-                  settingsOpen
-                    ? 'border-sky-400 bg-sky-500/25 text-sky-200'
-                    : 'border-white/20 bg-black/75 text-zinc-200 hover:border-sky-400'
-                }`}
-              >
-                <Settings className="h-3 w-3" />
-              </button>
-              {onClose && (
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="rounded border border-white/20 bg-black/75 p-1 text-zinc-300 hover:border-red-500 hover:text-red-400"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
 
             {/* Grade % Box (Photo 4 top-right: "0.0%" + slope triangle) */}
             <div
@@ -607,6 +759,44 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
               {settings.showCompletedLaps ? 'LAP' : ''}
             </div>
           )}
+
+          {/* Crisp Unstretched Rider & Team Pins right on the Elevation Profile (Photo 4 lightning bolts!) */}
+          {renderedPins.map((p) => {
+            const leftPct = toFrac(p.km) * 100;
+            const py = toY(p.alt);
+            const bottomPx = Math.max(0, H - py - 2);
+            const sizePx = Math.round(24 * pins.pinSize * p.scale);
+            return (
+              <div
+                key={p.id}
+                style={{
+                  left: `${leftPct}%`,
+                  bottom: `${bottomPx}px`,
+                  zIndex: p.zIndex,
+                }}
+                className="absolute -translate-x-1/2 flex flex-col items-center"
+              >
+                {p.gapText && (
+                  <span
+                    style={{
+                      backgroundColor: `rgba(0,0,0,${pins.badgeBgOpacity})`,
+                      color: p.color,
+                    }}
+                    className="mb-0.5 rounded px-1 py-0.5 text-[9px] font-mono-tabular font-bold leading-none whitespace-nowrap"
+                  >
+                    {p.gapText}
+                  </span>
+                )}
+                <PinGlyph
+                  styleId={pins.pinStyle}
+                  color={p.color}
+                  sizePx={sizePx}
+                  useCustom={p.isMe && pins.useCustomPin}
+                  customValue={pins.customPinValue}
+                />
+              </div>
+            );
+          })}
         </div>
 
         {/* Full-Width SVG Elevation Graph + Crisp Vertical Start/Finish Lines */}
@@ -760,44 +950,6 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
               strokeDasharray={lineDashArray(settings.lineAheadStyle)}
             />
           )}
-
-          {/* Nearby Riders / Pack Groups Dots along Elevation */}
-          {profileMarkers.map((m) => {
-            if (m.km < viewStartKm || m.km > viewEndKm) return null;
-            const mx = toX(m.km);
-            const my = toY(interpolateAlt(pts, m.km));
-            return (
-              <circle
-                key={m.id}
-                cx={mx}
-                cy={my}
-                r={m.size}
-                fill={m.color}
-                fillOpacity="0.8"
-                stroke="#000000"
-                strokeWidth="0.6"
-              />
-            );
-          })}
-
-          {/* Watched Rider Live Position Marker */}
-          <line
-            x1={riderX}
-            y1={Math.max(0, riderY - 18)}
-            x2={riderX}
-            y2={H}
-            stroke="#ffffff"
-            strokeOpacity="0.85"
-            strokeWidth="1.5"
-          />
-          <circle
-            cx={riderX}
-            cy={riderY}
-            r="4.5"
-            fill="#38bdf8"
-            stroke="#ffffff"
-            strokeWidth="1.6"
-          />
         </svg>
       </div>
 
@@ -812,6 +964,18 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             accentLabel="Accent"
           />
         </div>
+      )}
+
+      {/* Pins - Settings Panel (Photo 1 exact layout, 15 SVG pin styles) */}
+      {pinsOpen && (
+        <PinsSettingsPanel
+          pins={pins}
+          useGroupsView={settings.useGroupsView}
+          onUpdatePins={updatePins}
+          onToggleGroupsView={(val) => update('useGroupsView', val)}
+          onResetPins={() => setPins(DEFAULT_PIN_SETTINGS)}
+          onClose={() => setPinsOpen(false)}
+        />
       )}
 
       {/* Elevation with Segments - Full Settings Panel (Photos 1-3 exact organization, FS branded) */}
