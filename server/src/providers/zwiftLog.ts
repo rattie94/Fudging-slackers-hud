@@ -225,7 +225,10 @@ export class ZwiftLogWatcher {
     } else {
       const routeStartMatch =
         line.match(/Found Start Position on Route:\s*([^,\r\n]+)/i) ||
-        line.match(/user_route_name:\s*"([^"]+)"/i);
+        line.match(/user_route_name:\s*"([^"]+)"/i) ||
+        line.match(/(?:Selected|Active)\s+Route:\s*"?([^",\r\n]+)"?/i) ||
+        line.match(/\broute_name[:=\s]+"([^"]+)"/i) ||
+        line.match(/StartRoute\([^)]*"([^"]+)"/i);
       if (routeStartMatch) {
         const routeName = routeStartMatch[1].trim();
         if (routeName) {

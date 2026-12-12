@@ -449,6 +449,7 @@ export class ChaseEngine {
   private altTrackHistory: Array<{ km: number; alt: number }> = [];
   private altTrackRiderId: number | null = null;
   private lapPhaseOffsetKm: number | null = null;
+  private manualRouteLocked = false;
   private watching: SauceAthlete;
   private roster: RosterRider[] = [];
   private matchup: MatchupState = {
@@ -1177,15 +1178,46 @@ export class ChaseEngine {
       leadInFreeRideKm: this.routeMeta.leadInFreeRideKm,
       lastCheckpointAtMs: this.routeMeta.lastCheckpointAtMs,
       lapPhaseOffsetKm: this.lapPhaseOffsetKm,
+      manualRouteLocked: this.manualRouteLocked,
       firstLapKm: Number((this.routeMeta.lapKm + this.routeMeta.leadInFreeRideKm).toFixed(2)),
     };
+  }
+
+  public setManualRouteLock(locked: boolean) {
+    this.manualRouteLocked = locked;
+    if (!locked) {
+      this.lapPhaseOffsetKm = null;
+      this.altTrackHistory = [];
+    }
+  }
+
+  public nudgeRoutePosition(opts: { deltaKm?: number; resetPhase?: boolean }) {
+    if (opts.resetPhase) {
+      this.lapPhaseOffsetKm = null;
+      this.altTrackHistory = [];
+      return;
+    }
+    if (typeof opts.deltaKm === 'number' && Number.isFinite(opts.deltaKm) && this.routeMeta.lapKm > 0) {
+      const lapKm = this.routeMeta.lapKm;
+      const base = this.lapPhaseOffsetKm ?? 0;
+      this.lapPhaseOffsetKm = Number((((base + opts.deltaKm) % lapKm + lapKm) % lapKm).toFixed(2));
+    }
   }
 
   public applyZwiftRoute(
     query: { id?: number; name?: string },
     checkpoint?: number,
-    totalCheckpoints?: number
+    totalCheckpoints?: number,
+    isManualOverride = false
   ) {
+    // Respect user's explicit Route Picker selection against stale Log.txt / auto detections
+    if (!isManualOverride && this.manualRouteLocked) {
+      return;
+    }
+    if (isManualOverride) {
+      this.manualRouteLocked = true;
+    }
+
     const resolved = findZwiftRoute(query);
     if (resolved) {
       const sameRoute = this.routeMeta.routeName === resolved.name;
@@ -1196,11 +1228,12 @@ export class ChaseEngine {
       this.routeMeta.leadInKm = resolved.leadInKm;
       this.routeMeta.leadInFreeRideKm = resolved.leadInFreeRideKm;
       this.routeMeta.segments = resolved.segments;
-      if (!sameRoute || this.routeMeta.elevationProfile.length === 0) {
+      if (!sameRoute || isManualOverride || this.routeMeta.elevationProfile.length === 0) {
         this.routeMeta.elevationProfile = resolved.baselineProfile;
         this.lastAltSample = null;
         this.altTrackHistory = [];
         this.lapPhaseOffsetKm = null;
+        this.routeMeta.lastCheckpointAtMs = 0;
       }
       const effectiveLeadIn = this.status.zwiftUser?.activeEventId
         ? resolved.leadInKm
@@ -1275,44 +1308,98 @@ export class ChaseEngine {
 
       // Record rolling altitude fingerprint for automatic multi-lap/RoboPacer phase locking
       this.altTrackHistory.push({ km: distanceKm, alt: altitudeM });
-      if (this.altTrackHistory.length > 24) {
+      if (this.altTrackHistory.length > 48) {
         this.altTrackHistory.shift();
       }
 
       const lapKm = this.routeMeta.lapKm;
+      const isSpectatingOther = Boolean(
+        this.status.zwiftUser && riderId !== undefined && riderId !== this.status.zwiftUser.id
+      );
       if (
         this.routeMeta.lap &&
         lapKm > 2 &&
-        distanceKm > lapKm &&
+        (distanceKm > lapKm || isSpectatingOther || this.manualRouteLocked) &&
         this.routeMeta.elevationProfile.length >= 40 &&
-        this.altTrackHistory.length >= 6
+        this.altTrackHistory.length >= 4
       ) {
-        const latest = this.altTrackHistory[this.altTrackHistory.length - 1];
+        const n = this.altTrackHistory.length;
+        const latest = this.altTrackHistory[n - 1];
         const spanKm = latest.km - this.altTrackHistory[0].km;
-        if (spanKm >= 0.2) {
-          // Search across the lap in 0.1km steps for the best-fitting real elevation window
-          let bestErr = Infinity;
-          let bestRouteKm = 0;
-          const step = 0.1;
-          for (let candKm = 0; candKm < lapKm; candKm += step) {
-            let err = 0;
-            for (const s of this.altTrackHistory) {
-              const deltaBack = latest.km - s.km;
-              const expectedAlt = this.sampleProfileAlt(candKm - deltaBack);
-              const diff = s.alt - expectedAlt;
-              err += diff * diff;
-              if (err > bestErr) break;
-            }
-            if (err < bestErr) {
-              bestErr = err;
-              bestRouteKm = candKm;
-            }
+        if (spanKm >= 0.12) {
+          let sumObs = 0;
+          let minObs = Infinity;
+          let maxObs = -Infinity;
+          for (const s of this.altTrackHistory) {
+            sumObs += s.alt;
+            if (s.alt < minObs) minObs = s.alt;
+            if (s.alt > maxObs) maxObs = s.alt;
           }
-          const rmsErr = Math.sqrt(bestErr / this.altTrackHistory.length);
-          if (rmsErr <= 3.5) {
-            const rawMod = ((latest.km % lapKm) + lapKm) % lapKm;
-            const offset = ((bestRouteKm - rawMod) % lapKm + lapKm) % lapKm;
-            this.lapPhaseOffsetKm = Number(offset.toFixed(2));
+          const meanObs = sumObs / n;
+          const obsRange = maxObs - minObs;
+
+          // If we already have a lock and terrain is totally flat (<2m range), hold lock steadily
+          if (this.lapPhaseOffsetKm === null || obsRange >= 2.0) {
+            let bestScore = Infinity;
+            let bestShapeRms = Infinity;
+            let bestAbsRms = Infinity;
+            let bestRouteKm = 0;
+            const step = 0.05;
+            const expAlts = new Array<number>(n);
+            const candidates: Array<{ km: number; score: number }> = [];
+
+            for (let candKm = 0; candKm < lapKm; candKm += step) {
+              let sumExp = 0;
+              for (let j = 0; j < n; j++) {
+                const deltaBack = latest.km - this.altTrackHistory[j].km;
+                const a = this.sampleProfileAlt(candKm - deltaBack);
+                expAlts[j] = a;
+                sumExp += a;
+              }
+              const meanExp = sumExp / n;
+              // Reject impossible sea-level datum jumps (>18m off)
+              if (Math.abs(meanObs - meanExp) > 18) continue;
+
+              let shapeSumSq = 0;
+              let absSumSq = 0;
+              for (let j = 0; j < n; j++) {
+                const obs = this.altTrackHistory[j].alt;
+                const exp = expAlts[j];
+                const dShape = obs - meanObs - (exp - meanExp);
+                const dAbs = obs - exp;
+                shapeSumSq += dShape * dShape;
+                absSumSq += dAbs * dAbs;
+              }
+              const shapeMs = shapeSumSq / n;
+              const absMs = absSumSq / n;
+              // Strongly prioritize zero-mean contour shape (immune to Zwift sea-level datum offsets)
+              const score = shapeMs * 0.96 + Math.min(absMs, 25) * 0.04;
+              candidates.push({ km: candKm, score });
+              if (score < bestScore) {
+                bestScore = score;
+                bestShapeRms = Math.sqrt(shapeMs);
+                bestAbsRms = Math.sqrt(absMs);
+                bestRouteKm = candKm;
+              }
+            }
+
+            // Check whether a distant symmetric section ties closely (e.g., figure-8 overlap)
+            let secondBestDistant = Infinity;
+            for (const c of candidates) {
+              const rawDist = Math.abs(c.km - bestRouteKm);
+              const wrapDist = Math.min(rawDist, lapKm - rawDist);
+              if (wrapDist >= 1.2 && c.score < secondBestDistant) {
+                secondBestDistant = c.score;
+              }
+            }
+            const isAmbiguous =
+              this.lapPhaseOffsetKm !== null && secondBestDistant < bestScore * 1.35 + 0.12;
+
+            if (!isAmbiguous && bestShapeRms <= 1.8 && bestAbsRms <= 12.0) {
+              const rawMod = ((latest.km % lapKm) + lapKm) % lapKm;
+              const offset = ((bestRouteKm - rawMod) % lapKm + lapKm) % lapKm;
+              this.lapPhaseOffsetKm = Number(offset.toFixed(2));
+            }
           }
         }
       }

@@ -1937,7 +1937,7 @@ export class ZwiftApiProvider {
           freshLoopMeta.lastCheckpointAtMs > 0 &&
           now - freshLoopMeta.lastCheckpointAtMs < 20_000;
 
-        if (hasFreshLogCheckpoint) {
+        if (hasFreshLogCheckpoint && !freshLoopMeta.manualRouteLocked) {
           shouldUpdateCourseKm = false;
         } else if (
           freshLoopMeta.lap &&
@@ -1946,10 +1946,16 @@ export class ZwiftApiProvider {
         ) {
           const lapKm = freshLoopMeta.lapKm;
           const freeLeadIn = freshLoopMeta.leadInFreeRideKm ?? 0;
-          if (rawRiddenKm > freshLoopMeta.firstLapKm) {
+          if (freshLoopMeta.lapPhaseOffsetKm !== null) {
+            // Altitude phase-locked directly to real elevation profile (immune to lead-in/join offset!)
+            effectiveRiddenKm = Number(
+              ((((rawRiddenKm + freshLoopMeta.lapPhaseOffsetKm) % lapKm) + lapKm) % lapKm).toFixed(2)
+            );
+            totalKm = lapKm;
+            nextTotalKm = lapKm;
+          } else if (rawRiddenKm > freshLoopMeta.firstLapKm) {
             const baseMod = ((rawRiddenKm - freeLeadIn) % lapKm + lapKm) % lapKm;
-            const phase = freshLoopMeta.lapPhaseOffsetKm ?? 0;
-            effectiveRiddenKm = Number((((baseMod + phase) % lapKm + lapKm) % lapKm).toFixed(2));
+            effectiveRiddenKm = Number(baseMod.toFixed(2));
             totalKm = lapKm;
             nextTotalKm = lapKm;
           } else {

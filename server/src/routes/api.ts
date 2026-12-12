@@ -5,6 +5,7 @@ import type { ZwiftApiProvider } from '../providers/zwift.js';
 import type { ZwiftLogWatcher } from '../providers/zwiftLog.js';
 import type { SauceBridgeProvider } from '../providers/sauceBridge.js';
 import type { LocalStore } from '../storage/store.js';
+import { listAllZwiftRoutes } from '../providers/routeCatalog.js';
 import type { ChaseConfig } from '../types.js';
 
 function getLanServerUrl(reqHost?: string): string {
@@ -320,6 +321,59 @@ export function createApiRouter(
   router.post('/zwift/log/stop', (_req, res) => {
     zwiftLog.stop();
     res.json(zwiftLog.getSnapshot());
+  });
+
+  // Full 353-route Zwift catalog + manual Route Picker & phase resync
+  router.get('/routes', (_req, res) => {
+    const t = engine.getTelemetry();
+    const loopMeta = engine.getRouteLoopMeta();
+    res.json({
+      routes: listAllZwiftRoutes(),
+      currentRoute: t.route.routeName,
+      worldName: t.route.worldName,
+      manualRouteLocked: loopMeta.manualRouteLocked,
+      phaseLocked: loopMeta.lapPhaseOffsetKm !== null,
+    });
+  });
+
+  router.post('/route/select', (req, res) => {
+    const { id, name, auto } = (req.body ?? {}) as {
+      id?: number;
+      name?: string;
+      auto?: boolean;
+    };
+    if (auto) {
+      engine.setManualRouteLock(false);
+      const detected = zwiftLog.getSnapshot().detectedRoute;
+      if (detected) {
+        engine.applyZwiftRoute({ name: detected });
+      }
+    } else if (id !== undefined || name) {
+      engine.applyZwiftRoute({ id, name }, undefined, undefined, true);
+    } else {
+      res.status(400).json({ error: 'Provide route id, name, or auto: true' });
+      return;
+    }
+    onBroadcast();
+    res.json({
+      success: true,
+      manualRouteLocked: engine.getRouteLoopMeta().manualRouteLocked,
+      telemetry: engine.getTelemetry(),
+    });
+  });
+
+  router.post('/route/nudge', (req, res) => {
+    const { deltaKm, resetPhase } = (req.body ?? {}) as {
+      deltaKm?: number;
+      resetPhase?: boolean;
+    };
+    engine.nudgeRoutePosition({ deltaKm, resetPhase });
+    onBroadcast();
+    res.json({
+      success: true,
+      phaseLocked: engine.getRouteLoopMeta().lapPhaseOffsetKm !== null,
+      telemetry: engine.getTelemetry(),
+    });
   });
 
   // Roster & Matchup routes

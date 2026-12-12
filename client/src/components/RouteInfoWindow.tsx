@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { MapPin, Palette, Pin, PinOff, RefreshCw, Settings, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ChevronDown, MapPin, Navigation, Palette, Pin, PinOff, RefreshCw, Search, Settings, X } from 'lucide-react';
 import type { ChaseTelemetry, RouteElevationPoint } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
 import { hexToRgba, useGlobalHudPrefs, usePanelTheme } from '../utils/panelTheme';
+import { ZwiftPowerUpBadge, type ZwiftPowerUpId } from './ZwiftPowerUps';
 import {
   DEFAULT_PIN_SETTINGS,
   getCategoryColor,
@@ -135,8 +136,20 @@ function loadElevationSettings(): ElevationSettings {
   }
 }
 
+interface ZwiftRouteOption {
+  id: number;
+  name: string;
+  slug: string;
+  world: string;
+  totalKm: number;
+  elevationM: number;
+  lap: boolean;
+  hasRealProfile: boolean;
+}
+
 interface RouteInfoWindowProps {
   telemetry: ChaseTelemetry;
+  apiBase?: string;
   standaloneWindow?: boolean;
   initialSettingsOpen?: boolean;
   onRefresh?: () => Promise<void>;
@@ -192,6 +205,7 @@ function lineDashArray(type: string): string | undefined {
 
 export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   telemetry,
+  apiBase,
   standaloneWindow = false,
   initialSettingsOpen = false,
   onRefresh,
@@ -202,11 +216,19 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const [settingsOpen, setSettingsOpen] = useState(initialSettingsOpen);
   const [pinsOpen, setPinsOpen] = useState(false);
   const [styleOpen, setStyleOpen] = useState(false);
+  const [routePickerOpen, setRoutePickerOpen] = useState(false);
+  const [routeCatalog, setRouteCatalog] = useState<ZwiftRouteOption[]>([]);
+  const [routeSearch, setRouteSearch] = useState('');
+  const [routeWorldFilter, setRouteWorldFilter] = useState<string>('ALL');
+  const [manualRouteLocked, setManualRouteLocked] = useState(false);
+  const [phaseLocked, setPhaseLocked] = useState(false);
+  const [routeBusy, setRouteBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const { prefs } = useGlobalHudPrefs();
   const isImp = prefs.units === 'imperial';
+  const resolvedApiBase = (apiBase || window.location.origin).replace(/\/$/, '');
 
   const { theme, updateTheme, resetTheme } = usePanelTheme('route', {
     bgColor: '#000000',
@@ -242,9 +264,72 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
   useEffect(() => {
     if (!standaloneWindow || !isElectron) return;
-    const h = settingsOpen || pinsOpen ? 640 : styleOpen ? 268 : 144;
+    const h =
+      settingsOpen || pinsOpen ? 640 : routePickerOpen ? 460 : styleOpen ? 268 : 144;
     void window.electronOverlay?.resizeSelf(null, h);
-  }, [settingsOpen, pinsOpen, styleOpen, standaloneWindow, isElectron]);
+  }, [settingsOpen, pinsOpen, styleOpen, routePickerOpen, standaloneWindow, isElectron]);
+
+  useEffect(() => {
+    if (!routePickerOpen) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(`${resolvedApiBase}/api/routes`);
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          routes?: ZwiftRouteOption[];
+          manualRouteLocked?: boolean;
+          phaseLocked?: boolean;
+        };
+        if (cancelled) return;
+        if (Array.isArray(data.routes)) setRouteCatalog(data.routes);
+        setManualRouteLocked(Boolean(data.manualRouteLocked));
+        setPhaseLocked(Boolean(data.phaseLocked));
+      } catch {
+        // ignore transient errors
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [routePickerOpen, resolvedApiBase]);
+
+  const selectZwiftRoute = async (payload: { id?: number; name?: string; auto?: boolean }) => {
+    setRouteBusy(true);
+    try {
+      const res = await fetch(`${resolvedApiBase}/api/route/select`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { manualRouteLocked?: boolean };
+        setManualRouteLocked(Boolean(data.manualRouteLocked));
+        if (!payload.auto) {
+          setRoutePickerOpen(false);
+        }
+      }
+    } finally {
+      setRouteBusy(false);
+    }
+  };
+
+  const nudgeRoutePos = async (payload: { deltaKm?: number; resetPhase?: boolean }) => {
+    setRouteBusy(true);
+    try {
+      const res = await fetch(`${resolvedApiBase}/api/route/nudge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { phaseLocked?: boolean };
+        setPhaseLocked(Boolean(data.phaseLocked));
+      }
+    } finally {
+      setRouteBusy(false);
+    }
+  };
 
   const update = <K extends keyof ElevationSettings>(key: K, val: ElevationSettings[K]) => {
     setSettings((s) => ({ ...s, [key]: val }));
@@ -587,9 +672,40 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const labelFontPx = Math.max(8, Math.round(11 * (0.65 + settings.fontScale * 0.7)));
   const dataFontPx = Math.max(12, Math.round(14 + settings.fontScale * 6));
   const controlsVisibility =
-    settingsOpen || pinsOpen || styleOpen || !theme.autoHideHeader
+    settingsOpen || pinsOpen || styleOpen || routePickerOpen || !theme.autoHideHeader
       ? 'flex'
       : 'hidden group-hover:flex';
+
+  const activeWorldClean = (route.worldName || '').replace(/\s*\(\d+\)\s*$/, '').trim();
+  const availableWorlds = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of routeCatalog) set.add(r.world);
+    return Array.from(set).sort((a, b) => {
+      if (a.toLowerCase() === activeWorldClean.toLowerCase()) return -1;
+      if (b.toLowerCase() === activeWorldClean.toLowerCase()) return 1;
+      return a.localeCompare(b);
+    });
+  }, [routeCatalog, activeWorldClean]);
+
+  const filteredRoutes = useMemo(() => {
+    const q = routeSearch.trim().toLowerCase();
+    return routeCatalog
+      .filter((r) => {
+        if (routeWorldFilter !== 'ALL' && r.world !== routeWorldFilter) return false;
+        if (!q) return true;
+        return r.name.toLowerCase().includes(q) || r.world.toLowerCase().includes(q);
+      })
+      .sort((a, b) => {
+        const aInWorld = a.world.toLowerCase() === activeWorldClean.toLowerCase() ? 0 : 1;
+        const bInWorld = b.world.toLowerCase() === activeWorldClean.toLowerCase() ? 0 : 1;
+        if (aInWorld !== bInWorld) return aInWorld - bInWorld;
+        return a.name.localeCompare(b.name);
+      });
+  }, [routeCatalog, routeSearch, routeWorldFilter, activeWorldClean]);
+
+  const availablePowerUpIds: ZwiftPowerUpId[] = ['aero', 'feather', 'draft', 'anvil', 'ghost'];
+  const recommendedPowerUp: ZwiftPowerUpId | null =
+    activeTarget?.type === 'climb' ? 'feather' : activeTarget?.type === 'sprint' ? 'aero' : null;
 
   return (
     <div
@@ -616,6 +732,25 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
           <span className="text-xs font-semibold text-white truncate">Elevation with Segments</span>
         </div>
         <div className="flex items-center gap-1.5 no-drag shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setRoutePickerOpen((o) => !o);
+              setSettingsOpen(false);
+              setPinsOpen(false);
+              setStyleOpen(false);
+            }}
+            title="Select Zwift Route (353 routes) or Auto-Align Pin Position"
+            className={`no-drag cursor-pointer inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold transition border ${
+              routePickerOpen
+                ? 'bg-emerald-500/25 border-emerald-400/70 text-emerald-200'
+                : 'bg-white/10 border-white/15 text-zinc-100 hover:bg-white/20'
+            }`}
+          >
+            <Navigation className="h-3 w-3 text-emerald-400 shrink-0" />
+            <span className="max-w-[145px] truncate">{route.routeName}</span>
+            <ChevronDown className="h-3 w-3 opacity-75 shrink-0" />
+          </button>
           {onRefresh && (
             <button
               type="button"
@@ -632,6 +767,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
               setSettingsOpen((o) => !o);
               setPinsOpen(false);
               setStyleOpen(false);
+              setRoutePickerOpen(false);
             }}
             title="Elevation with Segments - Settings"
             className={`no-drag cursor-pointer rounded p-1 transition ${
@@ -646,6 +782,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
               setPinsOpen((o) => !o);
               setSettingsOpen(false);
               setStyleOpen(false);
+              setRoutePickerOpen(false);
             }}
             title="Pins - Settings (choose pin style, colors & team tags)"
             className={`no-drag cursor-pointer rounded p-1 transition ${
@@ -662,6 +799,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
               setStyleOpen((o) => !o);
               setSettingsOpen(false);
               setPinsOpen(false);
+              setRoutePickerOpen(false);
             }}
             title="Window Transparency & Colors"
             className={`no-drag cursor-pointer rounded p-1 transition ${
@@ -700,7 +838,9 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       {/* Main Full-Width Profile Strip (Photo 4 exact layout) */}
       <div
         className={`relative w-full ${
-          standaloneWindow && !settingsOpen && !pinsOpen && !styleOpen ? 'h-screen' : 'h-[136px] shrink-0'
+          standaloneWindow && !settingsOpen && !pinsOpen && !styleOpen && !routePickerOpen
+            ? 'h-screen'
+            : 'h-[136px] shrink-0'
         } flex flex-col justify-end overflow-hidden`}
       >
         {/* Top Overlay Row: Left Next-Segment Box + Right Grade Box (NO drag-region here so hover titlebar buttons never get blocked!) */}
@@ -722,34 +862,22 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
               {settings.showEventPowerups && (
                 <div
                   style={{ backgroundColor: dataBoxBg }}
-                  className="pointer-events-auto inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-bold text-zinc-100 shrink-0"
-                  title="Zwift Arch Power-Ups Available (Aero, Feather, Draft, Ghost)"
+                  className="pointer-events-auto inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-bold text-zinc-100 shrink-0"
+                  title="Zwift Power-Ups Available"
                 >
                   <span className="text-[9px] uppercase tracking-wider text-zinc-300 mr-0.5">PU</span>
-                  <span
-                    title="Aero Boost (Sprints / Flats)"
-                    className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-amber-500/25 border border-amber-400/70 text-[10px]"
-                  >
-                    ⚡
-                  </span>
-                  <span
-                    title="Feather Lightweight (Climbs / KOMs)"
-                    className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-sky-500/25 border border-sky-400/70 text-[10px]"
-                  >
-                    🪶
-                  </span>
-                  <span
-                    title="Draft Boost (Pack / Flats)"
-                    className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500/25 border border-emerald-400/70 text-[10px]"
-                  >
-                    💨
-                  </span>
-                  <span
-                    title="Ghost / Invisibility (Breakaway)"
-                    className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-fuchsia-500/25 border border-fuchsia-400/70 text-[10px]"
-                  >
-                    👻
-                  </span>
+                  {availablePowerUpIds.map((puId) => (
+                    <ZwiftPowerUpBadge
+                      key={puId}
+                      id={puId}
+                      size={19}
+                      className={
+                        recommendedPowerUp === puId
+                          ? 'scale-110 ring-1 ring-white/80 rounded-full'
+                          : 'opacity-95 hover:scale-110 transition-transform'
+                      }
+                    />
+                  ))}
                 </div>
               )}
             </div>
@@ -867,9 +995,9 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 <div
                   key={`pu-${seg.slug}-${seg.toKm}`}
                   style={{ left: `${leftPct}%` }}
-                  className="absolute top-1 -translate-x-1/2 flex items-center justify-center rounded-full border border-white/50 bg-black/75 h-4 w-4 text-[9px] shadow"
+                  className="absolute top-0.5 -translate-x-1/2 flex items-center justify-center"
                 >
-                  {isClimb ? '🪶' : '⚡'}
+                  <ZwiftPowerUpBadge id={isClimb ? 'feather' : 'aero'} size={18} />
                 </div>
               );
             })}
@@ -882,8 +1010,9 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 color: settings.lineTextColor,
                 fontSize: `${Math.max(8, labelFontPx - 1)}px`,
               }}
-              className="absolute top-1 -translate-x-full pr-1 font-mono-tabular font-bold opacity-85"
+              className="absolute top-0.5 -translate-x-full pr-1 inline-flex items-center gap-1 font-mono-tabular font-bold opacity-90"
             >
+              {settings.showEventPowerups && <ZwiftPowerUpBadge id="draft" size={15} />}
               {settings.showCompletedLaps ? 'LAP' : ''}
             </div>
           )}
@@ -1126,6 +1255,165 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             borderLabel="Border"
             accentLabel="Accent"
           />
+        </div>
+      )}
+
+      {/* Searchable 353-Route Zwift Route Picker + Pin Position Alignment */}
+      {routePickerOpen && (
+        <div className="no-drag border-t border-white/15 bg-[#09090f]/98 text-zinc-100 text-xs flex flex-col max-h-[324px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-[#16161f] px-3 py-2 border-b border-white/10">
+            <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+              <Search className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
+              <input
+                type="text"
+                value={routeSearch}
+                onChange={(e) => setRouteSearch(e.target.value)}
+                placeholder={`Search ${routeCatalog.length || 353} Zwift routes...`}
+                autoFocus
+                className="w-full rounded bg-black/50 border border-white/15 px-2 py-1 text-xs text-white placeholder:text-zinc-500 focus:border-emerald-400 focus:outline-none"
+              />
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={routeBusy}
+                onClick={() => void selectZwiftRoute({ auto: true })}
+                title="Automatically detect route from Zwift Log.txt & Events"
+                className={`cursor-pointer rounded px-2 py-1 text-[11px] font-semibold border transition ${
+                  !manualRouteLocked
+                    ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+                    : 'bg-white/5 border-white/15 text-zinc-300 hover:bg-white/15'
+                }`}
+              >
+                Auto-Detect
+              </button>
+              <div className="flex items-center gap-0.5 rounded bg-black/40 border border-white/10 px-1 py-0.5">
+                <span className="text-[10px] text-zinc-400 px-1" title="Fine-tune pin alignment along the route">
+                  Pin:
+                </span>
+                <button
+                  type="button"
+                  disabled={routeBusy}
+                  onClick={() => void nudgeRoutePos({ deltaKm: -0.5 })}
+                  className="cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-mono-tabular text-zinc-200 hover:bg-white/15"
+                >
+                  -0.5
+                </button>
+                <button
+                  type="button"
+                  disabled={routeBusy}
+                  onClick={() => void nudgeRoutePos({ deltaKm: -0.1 })}
+                  className="cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-mono-tabular text-zinc-200 hover:bg-white/15"
+                >
+                  -0.1
+                </button>
+                <button
+                  type="button"
+                  disabled={routeBusy}
+                  onClick={() => void nudgeRoutePos({ resetPhase: true })}
+                  title="Re-run automatic altitude curve alignment"
+                  className={`cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                    phaseLocked
+                      ? 'bg-sky-500/25 text-sky-200 hover:bg-sky-500/35'
+                      : 'text-zinc-300 hover:bg-white/15'
+                  }`}
+                >
+                  {phaseLocked ? 'Locked ↻' : 'Resync'}
+                </button>
+                <button
+                  type="button"
+                  disabled={routeBusy}
+                  onClick={() => void nudgeRoutePos({ deltaKm: 0.1 })}
+                  className="cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-mono-tabular text-zinc-200 hover:bg-white/15"
+                >
+                  +0.1
+                </button>
+                <button
+                  type="button"
+                  disabled={routeBusy}
+                  onClick={() => void nudgeRoutePos({ deltaKm: 0.5 })}
+                  className="cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-mono-tabular text-zinc-200 hover:bg-white/15"
+                >
+                  +0.5
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRoutePickerOpen(false)}
+                className="cursor-pointer rounded p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* World Filter Pills */}
+          <div className="flex items-center gap-1 overflow-x-auto px-3 py-1.5 bg-[#101018] border-b border-white/10">
+            <button
+              type="button"
+              onClick={() => setRouteWorldFilter('ALL')}
+              className={`cursor-pointer shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                routeWorldFilter === 'ALL'
+                  ? 'bg-sky-500 text-white'
+                  : 'bg-white/5 text-zinc-300 hover:bg-white/15'
+              }`}
+            >
+              All Worlds ({routeCatalog.length})
+            </button>
+            {availableWorlds.map((w) => (
+              <button
+                key={w}
+                type="button"
+                onClick={() => setRouteWorldFilter(w)}
+                className={`cursor-pointer shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                  routeWorldFilter === w
+                    ? 'bg-emerald-500 text-black'
+                    : w.toLowerCase() === activeWorldClean.toLowerCase()
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 hover:bg-emerald-500/30'
+                      : 'bg-white/5 text-zinc-300 hover:bg-white/15'
+                }`}
+              >
+                {w}
+              </button>
+            ))}
+          </div>
+
+          {/* Scrollable Route List */}
+          <div className="overflow-y-auto divide-y divide-white/5 px-2 py-1">
+            {filteredRoutes.slice(0, 120).map((r) => {
+              const isCurrent = r.name.toLowerCase() === route.routeName.toLowerCase();
+              return (
+                <button
+                  key={`${r.world}-${r.slug}-${r.id}`}
+                  type="button"
+                  disabled={routeBusy}
+                  onClick={() => void selectZwiftRoute({ id: r.id || undefined, name: r.name })}
+                  className={`cursor-pointer w-full flex items-center justify-between gap-2 rounded px-2.5 py-1.5 text-left transition ${
+                    isCurrent
+                      ? 'bg-emerald-500/20 text-emerald-200 font-semibold'
+                      : 'hover:bg-white/10 text-zinc-200'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="truncate">{r.name}</span>
+                    {isCurrent && (
+                      <span className="shrink-0 rounded bg-emerald-500/30 px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-emerald-200">
+                        Active
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0 font-mono-tabular text-[11px] text-zinc-400">
+                    <span className="text-zinc-500">{r.world}</span>
+                    <span className="w-16 text-right text-zinc-200">{fmtKm(r.totalKm)}{unitDist}</span>
+                    <span className="w-12 text-right text-amber-300">{fmtElevM(r.elevationM)}</span>
+                  </div>
+                </button>
+              );
+            })}
+            {filteredRoutes.length === 0 && (
+              <div className="py-6 text-center text-zinc-500">No routes matched "{routeSearch}".</div>
+            )}
+          </div>
         </div>
       )}
 

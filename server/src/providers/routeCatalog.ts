@@ -170,6 +170,37 @@ function buildBaselineProfile(
   return pts;
 }
 
+export interface ZwiftRouteCatalogItem {
+  id: number;
+  name: string;
+  slug: string;
+  world: string;
+  totalKm: number;
+  elevationM: number;
+  lap: boolean;
+  hasRealProfile: boolean;
+}
+
+let cachedCatalog: ZwiftRouteCatalogItem[] | null = null;
+
+export function listAllZwiftRoutes(): ZwiftRouteCatalogItem[] {
+  if (cachedCatalog) return cachedCatalog;
+  cachedCatalog = routes
+    .filter((r) => Boolean(r.name))
+    .map((r) => ({
+      id: r.id ?? 0,
+      name: r.name,
+      slug: r.slug ?? '',
+      world: WORLD_DISPLAY[r.world] || r.world || 'Watopia',
+      totalKm: Number((r.distance || 0).toFixed(2)),
+      elevationM: Math.round(r.elevation ?? 0),
+      lap: Boolean(r.lap),
+      hasRealProfile: Boolean(r.slug && routeStreamMap[r.slug]?.altitude?.length),
+    }))
+    .sort((a, b) => a.world.localeCompare(b.world) || a.name.localeCompare(b.name));
+  return cachedCatalog;
+}
+
 export function findZwiftRoute(query: { id?: number; name?: string }): ResolvedZwiftRoute | null {
   let match = query.id ? routes.find((r) => r.id === query.id) : undefined;
   if (!match && query.name) {

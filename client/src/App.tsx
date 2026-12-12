@@ -419,6 +419,7 @@ export function App() {
     return (
       <RouteInfoWindow
         telemetry={telemetry}
+        apiBase={apiBase}
         standaloneWindow
         initialSettingsOpen={openSettingsParam}
         onRefresh={forceRefresh}
@@ -627,6 +628,7 @@ export function App() {
             {openPanels.route && (
               <RouteInfoWindow
                 telemetry={telemetry}
+                apiBase={apiBase}
                 initialSettingsOpen={inlineSettingsPanel === 'route'}
                 onRefresh={forceRefresh}
                 onClose={() => {
