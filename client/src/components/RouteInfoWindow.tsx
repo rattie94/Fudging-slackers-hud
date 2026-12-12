@@ -22,6 +22,10 @@ export interface ElevationSettings {
   showRouteMaxZoomed: boolean;
   showSegments: boolean;
   showSegmentFinish: boolean;
+  showSegmentColorBar: boolean;
+  sprintBarColor: string;
+  climbBarColor: string;
+  segmentBarOpacity: number;
   minSegmentLength: number;
   nextSegmentData: boolean;
   includeDistanceToEnd: boolean;
@@ -73,6 +77,10 @@ export const DEFAULT_ELEVATION_SETTINGS: ElevationSettings = {
   showRouteMaxZoomed: false,
   showSegments: true,
   showSegmentFinish: true,
+  showSegmentColorBar: true,
+  sprintBarColor: '#22c55e',
+  climbBarColor: '#f97316',
+  segmentBarOpacity: 0.28,
   minSegmentLength: 500,
   nextSegmentData: true,
   includeDistanceToEnd: true,
@@ -148,14 +156,17 @@ function gradeToColor(grade: number, scheme: ElevationSettings['gradientScheme']
     if (grade >= 2.5) return '#eab308';
     return '#22d3ee';
   }
-  // Veloviewer (ish) — vibrant cyan/teal flats -> lime -> yellow -> orange -> red
-  if (grade >= 9) return '#dc2626';
-  if (grade >= 6.5) return '#f97316';
-  if (grade >= 4) return '#eab308';
+  // Authentic VeloViewer climb difficulty color scale:
+  // downhill blue/cyan -> flat green -> gentle lime -> steady yellow -> moderate orange -> steep red -> brutal crimson/maroon
+  if (grade >= 13) return '#450a0a';
+  if (grade >= 10) return '#991b1b';
+  if (grade >= 7.5) return '#ef4444';
+  if (grade >= 5) return '#f97316';
+  if (grade >= 3) return '#eab308';
   if (grade >= 1.5) return '#84cc16';
-  if (grade >= -0.5) return '#10b981';
-  if (grade >= -2.5) return '#06b6d4';
-  return '#0284c7';
+  if (grade >= -0.5) return '#22c55e';
+  if (grade >= -3) return '#06b6d4';
+  return '#2563eb';
 }
 
 function interpolateAlt(pts: RouteElevationPoint[], km: number): number {
@@ -356,6 +367,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
     id: string;
     km: number;
     alt: number;
+    offsetPx: number;
     color: string;
     scale: number;
     isMe: boolean;
@@ -370,24 +382,70 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
     for (const g of telemetry.peloton?.groups ?? []) {
       if (g.isWatchingGroup) continue;
       const kmPos = riddenKm - (g.gapSec * speedMps) / 1000;
-      if (kmPos < viewStartKm || kmPos > viewEndKm) continue;
+      if (kmPos < viewStartKm - 0.1 || kmPos > viewEndKm + 0.1) continue;
+      const clampedKm = Math.max(viewStartKm, Math.min(viewEndKm, kmPos));
       renderedPins.push({
         id: g.id,
-        km: kmPos,
-        alt: interpolateAlt(pts, kmPos),
+        km: clampedKm,
+        alt: interpolateAlt(pts, clampedKm),
+        offsetPx: g.gapSec < 0 ? 10 : -10,
         color: g.gapSec < 0 ? '#fbbf24' : '#9cb7ec',
-        scale: Math.min(1.4, 0.8 + Math.log2(Math.max(1, g.riders)) * 0.12),
+        scale: Math.min(1.4, 0.85 + Math.log2(Math.max(1, g.riders)) * 0.12),
         isMe: false,
         gapText: `${g.riders}`,
         zIndex: 15,
       });
     }
   } else {
+    // Combine nearby riders + peloton radarDots (deduped) so the full live pack appears on the road!
+    const riderPool = new Map<
+      number,
+      {
+        athleteId: number;
+        fullName: string;
+        pen: string;
+        wkg: number | null;
+        gapSec: number;
+        offsetM: number;
+      }
+    >();
     for (const r of telemetry.nearby ?? []) {
       if (r.isWatching) continue;
       const offsetM = r.gapMeters !== undefined ? r.gapMeters : -r.gapSec * speedMps;
-      const kmPos = riddenKm + offsetM / 1000;
-      if (kmPos < viewStartKm || kmPos > viewEndKm) continue;
+      riderPool.set(r.athleteId, {
+        athleteId: r.athleteId,
+        fullName: r.fullName,
+        pen: r.pen,
+        wkg: r.wkg,
+        gapSec: r.gapSec,
+        offsetM,
+      });
+    }
+    for (const d of telemetry.peloton?.radarDots ?? []) {
+      if (d.isWatching || riderPool.has(d.athleteId)) continue;
+      const distM = Math.hypot(d.dxM, d.dzM);
+      const offsetM = d.isAhead ? distM : -distM;
+      riderPool.set(d.athleteId, {
+        athleteId: d.athleteId,
+        fullName: d.name,
+        pen: '',
+        wkg: d.wkg,
+        gapSec: d.gapSec,
+        offsetM,
+      });
+    }
+
+    const ridersList = Array.from(riderPool.values())
+      .sort((a, b) => Math.abs(a.offsetM) - Math.abs(b.offsetM))
+      .slice(0, 36);
+
+    let aheadStack = 0;
+    let behindStack = 0;
+
+    for (const r of ridersList) {
+      const kmPos = riddenKm + r.offsetM / 1000;
+      if (kmPos < viewStartKm - 0.25 || kmPos > viewEndKm + 0.25) continue;
+      const clampedKm = Math.max(viewStartKm, Math.min(viewEndKm, kmPos));
 
       const lower = r.fullName.toLowerCase();
       const isTeam = teamTags.length > 0 && teamTags.some((t) => lower.includes(t));
@@ -406,35 +464,52 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
         pins.showAllRiders;
       if (!shouldShow) continue;
 
-      let color = '#d4d4d8';
-      let scale = 0.78;
-      let zIndex = 12;
+      let color = '#e4e4e7';
+      let scale = 0.82;
+      let zIndex = 14;
       if (pins.colorByCategory) {
         color = getCategoryColor(r.pen, r.wkg);
       } else if (isTeam && pins.showTeamMembers) {
         color = pins.teamColor;
-        scale = 0.92;
-        zIndex = 20;
+        scale = 0.96;
+        zIndex = 22;
       } else if (isMarked && pins.showMarkedRiders) {
         color = pins.markedColor;
-        scale = 0.9;
-        zIndex = 18;
+        scale = 0.92;
+        zIndex = 20;
       } else if (isPacer) {
         color = '#38bdf8';
-        scale = 0.95;
-        zIndex = 22;
+        scale = 0.96;
+        zIndex = 24;
       }
 
       if (isEmphasized) {
         scale = 1.05;
-        zIndex = 25;
+        zIndex = 26;
+      }
+
+      // On full-route zoom, riders within ~25m overlap the same pixel as My Pin — fan them slightly
+      // ahead/behind so nearby riders are clearly visible alongside your pin!
+      const rawPxFromMe = Math.abs(toX(clampedKm) - riderX);
+      let offsetPx = 0;
+      if (rawPxFromMe < 18) {
+        if (r.offsetM >= 0) {
+          aheadStack++;
+          offsetPx = Math.min(34, 7 + aheadStack * 4);
+        } else {
+          behindStack++;
+          offsetPx = -Math.min(34, 7 + behindStack * 4);
+        }
       }
 
       let gapText: string | undefined;
-      if ((isEmphasized && (pins.emphasizeShowDistanceGap || pins.emphasizeShowTimeGap)) || (isPacer && pins.robopacerShowGap)) {
+      if (
+        (isEmphasized && (pins.emphasizeShowDistanceGap || pins.emphasizeShowTimeGap)) ||
+        (isPacer && pins.robopacerShowGap)
+      ) {
         const parts: string[] = [];
         if (pins.emphasizeShowDistanceGap || (isPacer && pins.robopacerShowGap)) {
-          parts.push(`${offsetM >= 0 ? '+' : ''}${Math.round(offsetM)}m`);
+          parts.push(`${r.offsetM >= 0 ? '+' : ''}${Math.round(r.offsetM)}m`);
         }
         if (pins.emphasizeShowTimeGap && r.gapSec !== 0) {
           parts.push(`${r.gapSec > 0 ? '+' : ''}${r.gapSec}s`);
@@ -444,8 +519,9 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
       renderedPins.push({
         id: String(r.athleteId),
-        km: kmPos,
-        alt: interpolateAlt(pts, kmPos),
+        km: clampedKm,
+        alt: interpolateAlt(pts, clampedKm),
+        offsetPx,
         color,
         scale,
         isMe: false,
@@ -461,13 +537,14 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       id: 'my-pin',
       km: riddenKm,
       alt: currentAlt,
+      offsetPx: 0,
       color: pins.colorByCategory
         ? getCategoryColor(telemetry.watching.pen, null)
         : pins.myPinColor || '#ff430e',
       scale: 1.15,
       isMe: true,
       label: telemetry.watching.fullName,
-      zIndex: 30,
+      zIndex: 35,
     });
   }
 
@@ -627,18 +704,53 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       >
         {/* Top Overlay Row: Left Next-Segment Box + Right Grade Box (NO drag-region here so hover titlebar buttons never get blocked!) */}
         <div className="pointer-events-none absolute top-0 left-0 right-0 z-20 flex items-start justify-between px-1.5 pt-1">
-          {/* Top-Left Semi-Transparent Data Box (Photo 4: "Fuego Flats: 12.84 / 13.34km") */}
+          {/* Top-Left Semi-Transparent Data Box + Power-Ups Available Strip */}
           {settings.dataFields > 0 ? (
-            <div
-              style={{
-                backgroundColor: dataBoxBg,
-                color: theme.textColor,
-                fontSize: `${dataFontPx}px`,
-                textShadow: '0 1px 4px rgba(0,0,0,0.95)',
-              }}
-              className="rounded px-3 py-1 font-sans font-semibold tracking-tight leading-tight max-w-[65%] truncate"
-            >
-              {leftFieldText}
+            <div className="flex items-center gap-1.5 max-w-[70%]">
+              <div
+                style={{
+                  backgroundColor: dataBoxBg,
+                  color: theme.textColor,
+                  fontSize: `${dataFontPx}px`,
+                  textShadow: '0 1px 4px rgba(0,0,0,0.95)',
+                }}
+                className="rounded px-3 py-1 font-sans font-semibold tracking-tight leading-tight truncate"
+              >
+                {leftFieldText}
+              </div>
+              {settings.showEventPowerups && (
+                <div
+                  style={{ backgroundColor: dataBoxBg }}
+                  className="pointer-events-auto inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-bold text-zinc-100 shrink-0"
+                  title="Zwift Arch Power-Ups Available (Aero, Feather, Draft, Ghost)"
+                >
+                  <span className="text-[9px] uppercase tracking-wider text-zinc-300 mr-0.5">PU</span>
+                  <span
+                    title="Aero Boost (Sprints / Flats)"
+                    className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-amber-500/25 border border-amber-400/70 text-[10px]"
+                  >
+                    ⚡
+                  </span>
+                  <span
+                    title="Feather Lightweight (Climbs / KOMs)"
+                    className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-sky-500/25 border border-sky-400/70 text-[10px]"
+                  >
+                    🪶
+                  </span>
+                  <span
+                    title="Draft Boost (Pack / Flats)"
+                    className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500/25 border border-emerald-400/70 text-[10px]"
+                  >
+                    💨
+                  </span>
+                  <span
+                    title="Ghost / Invisibility (Breakaway)"
+                    className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-fuchsia-500/25 border border-fuchsia-400/70 text-[10px]"
+                  >
+                    👻
+                  </span>
+                </div>
+              )}
             </div>
           ) : (
             <div />
@@ -692,8 +804,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
           </div>
         </div>
 
-        {/* Crisp Non-Stretched Vertical Segment Labels + Max Elevation + Lap Markers (HTML Overlay) */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[104px] z-10 overflow-hidden">
+        {/* Crisp Non-Stretched Vertical Segment Labels + Power-Up Arch Badges + Rider Pins ON TOP of Road */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[104px] z-10 overflow-visible">
           {/* Max Elevation Label on Right (Photo 4: "28m") */}
           {settings.showMaxElevation && (
             <div
@@ -744,6 +856,23 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             );
           })}
 
+          {/* Arch Power-Up Icons at Segment Finish & Lap Arches */}
+          {settings.showEventPowerups &&
+            visibleSegments.map((seg) => {
+              if (seg.toKm < viewStartKm || seg.toKm > viewEndKm) return null;
+              const leftPct = toFrac(seg.toKm) * 100;
+              const isClimb = seg.type === 'climb';
+              return (
+                <div
+                  key={`pu-${seg.slug}-${seg.toKm}`}
+                  style={{ left: `${leftPct}%` }}
+                  className="absolute top-1 -translate-x-1/2 flex items-center justify-center rounded-full border border-white/50 bg-black/75 h-4 w-4 text-[9px] shadow"
+                >
+                  {isClimb ? '🪶' : '⚡'}
+                </div>
+              );
+            })}
+
           {/* Lap Marker Badge */}
           {settings.showLapMarkers && rawTotalKm <= viewEndKm && (
             <div
@@ -758,17 +887,18 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             </div>
           )}
 
-          {/* Crisp Unstretched Rider & Team Pins right on the Elevation Profile (Photo 4 lightning bolts!) */}
+          {/* Crisp Unstretched Rider & Team Pins strictly ON TOP of the Road Surface */}
           {renderedPins.map((p) => {
             const leftPct = toFrac(p.km) * 100;
             const py = toY(p.alt);
-            const bottomPx = Math.max(0, H - py - 2);
+            // Position pin tip directly ON TOP of the elevation contour line (H - py)
+            const bottomPx = Math.max(3, H - py);
             const sizePx = Math.round(24 * pins.pinSize * p.scale);
             return (
               <div
                 key={p.id}
                 style={{
-                  left: `${leftPct}%`,
+                  left: `calc(${leftPct}% + ${p.offsetPx}px)`,
                   bottom: `${bottomPx}px`,
                   zIndex: p.zIndex,
                 }}
@@ -886,22 +1016,56 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             />
           )}
 
-          {/* Segment Start & Finish Vertical Lines (Photo 4 crisp white lines) */}
-          {visibleSegments.map((seg) => {
+          {/* Segment Color Bars (running top-to-bottom from Start to Finish) + Start/Finish Lines */}
+          {visibleSegments.map((seg, segIdx) => {
             if (seg.toKm < viewStartKm || seg.fromKm > viewEndKm) return null;
             const xStart = toX(seg.fromKm);
             const xEnd = toX(seg.toKm);
+            const barLeft = Math.min(xStart, xEnd);
+            const barWidth = Math.max(4, Math.abs(xEnd - xStart));
+            const segColor =
+              seg.type === 'climb' ? settings.climbBarColor : settings.sprintBarColor;
+            const gradId = `seg-bar-grad-${segIdx}`;
             const strokeCol = settings.lineTextColor || '#ffffff';
             return (
               <g key={`${seg.slug}-${seg.fromKm}`}>
+                {settings.showSegmentColorBar && (
+                  <>
+                    <defs>
+                      <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={segColor} stopOpacity={settings.segmentBarOpacity} />
+                        <stop
+                          offset="100%"
+                          stopColor={segColor}
+                          stopOpacity={settings.segmentBarOpacity * 0.35}
+                        />
+                      </linearGradient>
+                    </defs>
+                    <rect
+                      x={barLeft}
+                      y={2}
+                      width={barWidth}
+                      height={H - 2}
+                      fill={`url(#${gradId})`}
+                    />
+                    <rect
+                      x={barLeft}
+                      y={0}
+                      width={barWidth}
+                      height={3.5}
+                      fill={segColor}
+                      fillOpacity={Math.min(1, settings.segmentBarOpacity + 0.55)}
+                    />
+                  </>
+                )}
                 {settings.startLineType !== 'None' && (
                   <line
                     x1={xStart}
                     y1={2}
                     x2={xStart}
                     y2={H}
-                    stroke={strokeCol}
-                    strokeOpacity="0.92"
+                    stroke={settings.showSegmentColorBar ? segColor : strokeCol}
+                    strokeOpacity="0.95"
                     strokeWidth={settings.lineSize}
                     strokeDasharray={lineDashArray(settings.startLineType)}
                   />
@@ -913,8 +1077,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                       y1={2}
                       x2={xEnd}
                       y2={H}
-                      stroke={strokeCol}
-                      strokeOpacity="0.9"
+                      stroke={settings.showSegmentColorBar ? segColor : strokeCol}
+                      strokeOpacity="0.92"
                       strokeWidth={settings.lineSize}
                       strokeDasharray={lineDashArray(settings.finishLineType)}
                     />
@@ -924,8 +1088,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                         y1={2}
                         x2={xEnd + 2.5}
                         y2={H}
-                        stroke={strokeCol}
-                        strokeOpacity="0.55"
+                        stroke={settings.showSegmentColorBar ? segColor : strokeCol}
+                        strokeOpacity="0.58"
                         strokeWidth={Math.max(0.8, settings.lineSize * 0.8)}
                         strokeDasharray="3 2 1 2"
                       />
@@ -1090,6 +1254,44 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 onChange={(e) => update('showSegmentFinish', e.target.checked)}
                 className="h-4 w-4 accent-sky-500"
               />
+            </label>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
+              <span className="font-semibold">Segment color bar:</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={settings.showSegmentColorBar}
+                  onChange={(e) => update('showSegmentColorBar', e.target.checked)}
+                  className="h-4 w-4 accent-sky-500"
+                />
+                <span className="text-[11px] text-zinc-400">Sprint</span>
+                <input
+                  type="color"
+                  disabled={!settings.showSegmentColorBar}
+                  value={settings.sprintBarColor}
+                  onChange={(e) => update('sprintBarColor', e.target.value)}
+                  className="h-5 w-8 rounded cursor-pointer disabled:opacity-40"
+                />
+                <span className="text-[11px] text-zinc-400">KOM</span>
+                <input
+                  type="color"
+                  disabled={!settings.showSegmentColorBar}
+                  value={settings.climbBarColor}
+                  onChange={(e) => update('climbBarColor', e.target.value)}
+                  className="h-5 w-8 rounded cursor-pointer disabled:opacity-40"
+                />
+                <input
+                  type="range"
+                  min={0.1}
+                  max={0.8}
+                  step={0.05}
+                  disabled={!settings.showSegmentColorBar}
+                  value={settings.segmentBarOpacity}
+                  onChange={(e) => update('segmentBarOpacity', Number(e.target.value))}
+                  className="w-20 accent-sky-500 disabled:opacity-40"
+                />
+              </div>
             </label>
 
             <div className="grid grid-cols-[200px_1fr] items-center gap-2 pl-3 text-zinc-300">
