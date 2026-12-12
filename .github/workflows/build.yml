@@ -93,7 +93,7 @@ jobs:
         with:
           node-version: 22
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
@@ -106,7 +106,7 @@ jobs:
       - name: Add Capacitor Android Platform
         working-directory: client
         run: |
-          npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
           npx cap add android
           npx cap sync android
 
@@ -117,13 +117,20 @@ jobs:
           if ! grep -q "usesCleartextTraffic" "$MANIFEST"; then
             sed -i 's/<application/<application android:usesCleartextTraffic="true"/' "$MANIFEST"
           fi
-          for dir in android/app/src/main/res/mipmap-*; do
+          # Only replace bitmap launcher icons inside density folders (NEVER mipmap-anydpi-v26!)
+          for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            dir="android/app/src/main/res/mipmap-${density}"
             if [ -d "$dir" ]; then
-              cp public/fs-logo.png "$dir/ic_launcher.png" 2>/dev/null || true
-              cp public/fs-logo.png "$dir/ic_launcher_round.png" 2>/dev/null || true
-              cp public/fs-logo.png "$dir/ic_launcher_foreground.png" 2>/dev/null || true
+              rm -f "$dir"/ic_launcher*.webp
+              cp public/fs-logo.png "$dir/ic_launcher.png"
+              cp public/fs-logo.png "$dir/ic_launcher_round.png"
+              cp public/fs-logo.png "$dir/ic_launcher_foreground.png"
             fi
           done
+          BG_XML="android/app/src/main/res/values/ic_launcher_background.xml"
+          if [ -f "$BG_XML" ]; then
+            sed -i 's/#[0-9A-Fa-f]\{6\}/#120616/g' "$BG_XML"
+          fi
 
       - name: Build Android APK
         working-directory: client/android
