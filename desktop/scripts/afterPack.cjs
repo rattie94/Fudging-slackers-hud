@@ -20,15 +20,20 @@ exports.default = async function afterPack(context) {
   try {
     const rceditMod = require('rcedit');
     const rcedit = typeof rceditMod === 'function' ? rceditMod : rceditMod.rcedit || rceditMod.default;
-    await rcedit(exePath, {
+    console.log('[afterPack] Embedding FS icon.ico into', exePath);
+    const editPromise = rcedit(exePath, {
       icon: icoPath,
       'version-string': {
         ProductName: 'Fudging Slacker Hud',
-        FileDescription: 'Fudging Slacker Hud — Zwift Tactical HUD & Chase Overlay',
+        FileDescription: 'Fudging Slacker Hud - Zwift Tactical HUD and Chase Overlay',
         CompanyName: 'Fudging Slackers',
         OriginalFilename: exeName,
       },
     });
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('rcedit timed out after 30s')), 30_000)
+    );
+    await Promise.race([editPromise, timeoutPromise]);
     console.log('[afterPack] Embedded FS icon.ico into', exePath);
   } catch (err) {
     console.warn('[afterPack] rcedit warning:', err);
