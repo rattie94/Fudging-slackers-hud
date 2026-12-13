@@ -4,15 +4,17 @@ import type { ChaseTelemetry, RouteElevationPoint } from '../types';
 import { ColorPaletteInput, PanelAppearanceBar } from './PanelAppearanceBar';
 import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
 import { hexToRgba, isObsBroadcastMode, useGlobalHudPrefs, usePanelTheme } from '../utils/panelTheme';
-import { ZwiftPowerUpBadge, type ZwiftPowerUpId } from './ZwiftPowerUps';
+import { ZWIFT_POWERUPS, ZwiftPowerUpBadge, type ZwiftPowerUpId } from './ZwiftPowerUps';
 import {
   DEFAULT_PIN_SETTINGS,
   getCategoryColor,
+  GroupPodPin,
   loadPinSettings,
   PinGlyph,
   PinsSettingsPanel,
   savePinSettings,
   type PinSettings,
+  type PinStyleId,
 } from './ElevationPins';
 
 export interface ElevationSettings {
@@ -499,8 +501,20 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
     color: string;
     scale: number;
     isMe: boolean;
+    isTeam?: boolean;
+    isPacer?: boolean;
     label?: string;
     gapText?: string;
+    avatarUrl?: string | null;
+    wkg?: number | null;
+    activePowerUpId?: ZwiftPowerUpId | null;
+    isAttacking?: boolean;
+    groupPod?: {
+      riders: number;
+      gapLabel: string;
+      avgWkg: number;
+      isWatchingGroup?: boolean;
+    };
     zIndex: number;
   }
 
@@ -518,32 +532,21 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
           : `${g.gapSec < 0 ? '-' : '+'}${Math.floor(Math.abs(g.gapSec) / 60)}:${String(
               Math.abs(g.gapSec) % 60
             ).padStart(2, '0')}`;
-      if (g.isWatchingGroup) {
-        if (!pins.showMyPin) {
-          renderedPins.push({
-            id: g.id,
-            km: clampedKm,
-            alt: roadAltAtRider,
-            offsetPx: 0,
-            color: '#ff1f8e',
-            scale: Math.min(1.35, 0.9 + Math.log2(Math.max(1, g.riders)) * 0.1),
-            isMe: false,
-            gapText: `${g.riders} · PACK`,
-            zIndex: 28,
-          });
-        }
-        continue;
-      }
       renderedPins.push({
         id: g.id,
         km: clampedKm,
-        alt: interpolateAlt(pts, clampedKm),
+        alt: g.isWatchingGroup ? roadAltAtRider : interpolateAlt(pts, clampedKm),
         offsetPx: 0,
-        color: g.gapSec < 0 ? '#f5b700' : '#c084fc',
-        scale: Math.min(1.35, 0.8 + Math.log2(Math.max(1, g.riders)) * 0.11),
+        color: g.isWatchingGroup ? '#ff1f8e' : g.gapSec < 0 ? '#f5b700' : '#c084fc',
+        scale: 1,
         isMe: false,
-        gapText: `${g.riders} · ${fmtGap}`,
-        zIndex: 20,
+        groupPod: {
+          riders: g.riders,
+          gapLabel: fmtGap,
+          avgWkg: g.avgWkg,
+          isWatchingGroup: g.isWatchingGroup,
+        },
+        zIndex: g.isWatchingGroup ? 32 : 22,
       });
     }
   } else {
@@ -557,6 +560,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
         wkg: number | null;
         gapSec: number;
         offsetM: number;
+        avatarUrl?: string | null;
+        activePowerUpId?: ZwiftPowerUpId | null;
       }
     >();
     for (const r of telemetry.nearby ?? []) {
@@ -569,6 +574,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
         wkg: r.wkg,
         gapSec: r.gapSec,
         offsetM,
+        avatarUrl: r.avatarUrl,
+        activePowerUpId: r.activePowerUp?.id ?? null,
       });
     }
     for (const d of telemetry.peloton?.radarDots ?? []) {
@@ -582,6 +589,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
         wkg: d.wkg,
         gapSec: d.gapSec,
         offsetM,
+        avatarUrl: d.avatarUrl,
+        activePowerUpId: null,
       });
     }
 
@@ -600,6 +609,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       const isTeam = teamTags.length > 0 && teamTags.some((t) => lower.includes(t));
       const isMarked = rosterIds.has(r.athleteId);
       const isPacer = isRobopacerName(r.fullName);
+      const isAttacking = Boolean(pins.attackGlow && r.wkg !== null && r.wkg >= 5.0);
+      const hasPu = Boolean(pins.powerUpHalo && r.activePowerUpId);
       const isEmphasized =
         pins.emphasizeRiders &&
         emphasizeTerms.length > 0 &&
@@ -610,37 +621,53 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
         (isMarked && pins.showMarkedRiders) ||
         (isPacer && pins.showRobopacers) ||
         isEmphasized ||
+        isAttacking ||
+        hasPu ||
         pins.showAllRiders;
       if (!shouldShow) continue;
 
-      let color = '#e4e4e7';
-      let scale = 0.68;
+      let color = '#c084fc';
+      let scale = 0.72;
       let zIndex = 14;
       let priority = 1;
       if (pins.colorByCategory) {
         color = getCategoryColor(r.pen, r.wkg);
+      } else if (r.wkg !== null && r.wkg >= 4.2) {
+        color = '#ff2e63';
+      } else if (r.wkg !== null && r.wkg >= 3.0) {
+        color = '#38bdf8';
       }
       if (isTeam && pins.showTeamMembers) {
         if (!pins.colorByCategory) color = pins.teamColor;
-        scale = 0.9;
-        zIndex = 24;
-        priority = 4;
+        scale = 0.96;
+        zIndex = 26;
+        priority = 5;
       } else if (isPacer) {
         if (!pins.colorByCategory) color = '#38bdf8';
-        scale = 0.9;
-        zIndex = 22;
-        priority = 3;
+        scale = 0.94;
+        zIndex = 24;
+        priority = 4;
       } else if (isMarked && pins.showMarkedRiders) {
         if (!pins.colorByCategory) color = pins.markedColor;
-        scale = 0.86;
+        scale = 0.88;
         zIndex = 20;
-        priority = 2;
+        priority = 3;
+      }
+      if (hasPu) {
+        scale = Math.max(scale, 0.92);
+        zIndex = Math.max(zIndex, 27);
+        priority = Math.max(priority, 5);
+      }
+      if (isAttacking) {
+        scale = Math.max(scale, 0.95);
+        zIndex = Math.max(zIndex, 28);
+        priority = Math.max(priority, 5);
       }
 
       if (isEmphasized) {
-        scale = 0.98;
-        zIndex = 26;
-        priority = 5;
+        scale = 1.02;
+        zIndex = 29;
+        priority = 6;
       }
 
       let gapText: string | undefined;
@@ -666,8 +693,14 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
         color,
         scale,
         isMe: false,
+        isTeam: isTeam && pins.showTeamMembers,
+        isPacer,
         label: r.fullName,
         gapText,
+        avatarUrl: r.avatarUrl,
+        wkg: r.wkg,
+        activePowerUpId: r.activePowerUpId,
+        isAttacking,
         zIndex,
         priority,
         pxX: toX(clampedKm),
@@ -678,7 +711,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
     candidatePins.sort((a, b) => b.priority - a.priority || Math.abs(b.pxX - riderX) - Math.abs(a.pxX - riderX));
     const occupiedX: number[] = [];
     for (const cand of candidatePins) {
-      const minSpacingPx = cand.priority >= 3 ? 1.5 : 2.5;
+      const minSpacingPx = cand.priority >= 4 ? 1.5 : 2.5;
       const tooClose = occupiedX.some((ox) => Math.abs(ox - cand.pxX) < minSpacingPx);
       if (tooClose) continue;
       occupiedX.push(cand.pxX);
@@ -687,23 +720,34 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
     }
   }
 
-  if (pins.showMyPin && riddenKm >= viewStartKm && riddenKm <= viewEndKm) {
-    const myGroup = settings.useGroupsView
-      ? (telemetry.peloton?.groups ?? []).find((g) => g.isWatchingGroup)
-      : undefined;
+  if (pins.showMyPin && !settings.useGroupsView && riddenKm >= viewStartKm && riddenKm <= viewEndKm) {
+    const myNearby = (telemetry.nearby ?? []).find((r) => r.isWatching);
+    const myWkg =
+      myNearby?.wkg ??
+      (telemetry.watching.weightKg && telemetry.watching.weightKg > 25
+        ? telemetry.watching.state.power / telemetry.watching.weightKg
+        : null);
+    const myAttacking = Boolean(pins.attackGlow && myWkg !== null && myWkg >= 5.0);
     renderedPins.push({
       id: 'my-pin',
       km: riddenKm,
       alt: roadAltAtRider,
       offsetPx: 0,
       color: pins.colorByCategory
-        ? getCategoryColor(telemetry.watching.pen, null)
+        ? getCategoryColor(telemetry.watching.pen, myWkg)
         : pins.myPinColor || '#ff1f8e',
-      scale: 1.15,
+      scale: 1.24,
       isMe: true,
       label: telemetry.watching.fullName,
-      gapText: myGroup ? `${myGroup.riders} · YOU` : undefined,
-      zIndex: 35,
+      avatarUrl: myNearby?.avatarUrl ?? null,
+      wkg: myWkg,
+      activePowerUpId: myNearby?.activePowerUp?.id ?? null,
+      isAttacking: myAttacking,
+      gapText:
+        pins.showMyWkgTag && myWkg !== null && myWkg > 0
+          ? `${myWkg.toFixed(1)}w${myAttacking ? '⚡' : ''}`
+          : undefined,
+      zIndex: 40,
     });
   }
 
@@ -1174,13 +1218,21 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             </div>
           )}
 
-          {/* Crisp Unstretched Rider & Team Pins strictly ON TOP of the Road Surface */}
+          {/* Next-Gen 3D Neon Rider Pins, Attack Auras, Power-Up Halos & Broadcast Group Pods */}
           {renderedPins.map((p) => {
             const leftPct = toFrac(p.km) * 100;
             const py = toY(p.alt);
             // Position pin tip directly ON TOP of the elevation contour line (H - py)
             const bottomPx = Math.max(3, H - py);
-            const sizePx = Math.round(24 * pins.pinSize * p.scale);
+            const sizePx = Math.round(25 * pins.pinSize * p.scale);
+            const puMeta =
+              pins.powerUpHalo && p.activePowerUpId ? ZWIFT_POWERUPS[p.activePowerUpId] : null;
+            const resolvedStyle: PinStyleId =
+              p.isMe || p.isTeam
+                ? pins.pinStyle
+                : pins.otherPinStyle === 'same'
+                  ? pins.pinStyle
+                  : pins.otherPinStyle;
             return (
               <div
                 key={p.id}
@@ -1191,24 +1243,61 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 }}
                 className="absolute -translate-x-1/2 flex flex-col items-center"
               >
-                {p.gapText && (
-                  <span
-                    style={{
-                      backgroundColor: `rgba(0,0,0,${pins.badgeBgOpacity})`,
-                      color: p.color,
-                    }}
-                    className="mb-0.5 rounded px-1 py-0.5 text-[9px] font-mono-tabular font-bold leading-none whitespace-nowrap"
-                  >
-                    {p.gapText}
-                  </span>
+                {p.groupPod ? (
+                  <GroupPodPin
+                    riders={p.groupPod.riders}
+                    gapLabel={p.groupPod.gapLabel}
+                    avgWkg={p.groupPod.avgWkg}
+                    color={p.color}
+                    isWatchingGroup={p.groupPod.isWatchingGroup}
+                  />
+                ) : (
+                  <>
+                    {puMeta && p.activePowerUpId && (
+                      <div
+                        style={{
+                          boxShadow: `0 0 10px ${puMeta.bgFrom}`,
+                          borderColor: puMeta.border,
+                        }}
+                        className="mb-0.5 rounded-full border bg-black/75 p-[1px]"
+                      >
+                        <ZwiftPowerUpBadge id={p.activePowerUpId} size={14} />
+                      </div>
+                    )}
+                    {p.gapText && (
+                      <span
+                        style={{
+                          backgroundColor: p.isMe
+                            ? 'rgba(20, 6, 28, 0.88)'
+                            : `rgba(14, 5, 22, ${Math.max(0.55, pins.badgeBgOpacity)})`,
+                          color: p.isAttacking ? '#f5b700' : p.isMe ? '#ffffff' : p.color,
+                          borderColor: p.isAttacking
+                            ? '#ff4d00'
+                            : p.isMe
+                              ? `${p.color}cc`
+                              : `${p.color}55`,
+                          boxShadow: p.isMe ? `0 0 8px ${p.color}77` : undefined,
+                        }}
+                        className="mb-0.5 rounded-full border px-1.5 py-[1px] text-[9px] font-mono-tabular font-black leading-tight whitespace-nowrap"
+                      >
+                        {p.gapText}
+                      </span>
+                    )}
+                    <PinGlyph
+                      styleId={resolvedStyle}
+                      color={puMeta ? puMeta.bgFrom : p.color}
+                      sizePx={sizePx}
+                      useCustom={p.isMe && pins.useCustomPin}
+                      customValue={pins.customPinValue}
+                      avatarUrl={p.avatarUrl}
+                      riderName={p.label}
+                      isMe={p.isMe}
+                      pulse={p.isMe && pins.pulseMyPin}
+                      isAttacking={Boolean(p.isAttacking)}
+                      glowColor={puMeta ? puMeta.bgFrom : null}
+                    />
+                  </>
                 )}
-                <PinGlyph
-                  styleId={pins.pinStyle}
-                  color={p.color}
-                  sizePx={sizePx}
-                  useCustom={p.isMe && pins.useCustomPin}
-                  customValue={pins.customPinValue}
-                />
               </div>
             );
           })}
