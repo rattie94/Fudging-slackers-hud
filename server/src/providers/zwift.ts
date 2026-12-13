@@ -538,8 +538,10 @@ export class ZwiftApiProvider {
         const dzM = (ps.z - wz) / 100;
         const sepM = Math.hypot(dxM, dzM);
 
-        // Hard spatial cutoff: never show riders from the other side of the map (>600m away)
-        if (sepM > 600) {
+        // Spatial cutoff: up to 1200m on the same Zwift road (so breakaways & chasing packs show on Elevation/Groups),
+        // or 650m when roadId isn't confirmed yet
+        const maxSepM = filterByRoadId ? 1200 : 650;
+        if (sepM > maxSepM) {
           continue;
         }
 
@@ -763,15 +765,25 @@ export class ZwiftApiProvider {
         };
       })
       .sort((a, b) => a.gapSec - b.gapSec)
-      .slice(0, 8);
+      .slice(0, 12);
 
     // Build heading-aligned 2D radar dots (x = lateral right/left in m, z = forward/back in m)
     const fx = this.watchedForwardVec?.fx ?? 0;
     const fz = this.watchedForwardVec?.fz ?? 1;
     const radarDots: PelotonRadarDot[] = [];
     if (wx !== undefined && wz !== undefined) {
-      const closest60 = [...scored].sort(stableDistSort).slice(0, 60);
-      for (const r of closest60) {
+      const sortedByDist = [...scored].sort(stableDistSort);
+      const picked = new Map<number, (typeof sortedByDist)[number]>();
+      // Include 50 closest pack riders + up to 30 further-spread riders along the road (for Elevation strip!)
+      for (const r of sortedByDist.slice(0, 50)) picked.set(r.athleteId, r);
+      if (sortedByDist.length > 50) {
+        const rest = sortedByDist.slice(50);
+        const stride = Math.max(1, Math.floor(rest.length / 30));
+        for (let i = 0; i < rest.length && picked.size < 80; i += stride) {
+          picked.set(rest[i].athleteId, rest[i]);
+        }
+      }
+      for (const r of picked.values()) {
         const raw = allLive.find((e) => e.state.id === r.athleteId)?.state;
         if (raw?.x === undefined || raw?.z === undefined) continue;
         const dxW = (raw.x - wx) / 100;

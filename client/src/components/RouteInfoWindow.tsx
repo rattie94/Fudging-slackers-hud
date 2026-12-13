@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, MapPin, Navigation, Palette, Pin, PinOff, RefreshCw, Search, Settings, X } from 'lucide-react';
+import { ChevronDown, MapPin, Navigation, Palette, Pin, PinOff, RefreshCw, Search, Settings, Users, X } from 'lucide-react';
 import type { ChaseTelemetry, RouteElevationPoint } from '../types';
 import { ColorPaletteInput, PanelAppearanceBar } from './PanelAppearanceBar';
 import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
@@ -488,21 +488,43 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const renderedPins: RenderedPin[] = [];
 
   if (settings.useGroupsView) {
-    for (const g of telemetry.peloton?.groups ?? []) {
-      if (g.isWatchingGroup) continue;
-      const kmPos = riddenKm - (g.gapSec * speedMps) / 1000;
+    const pelotonGroups = telemetry.peloton?.groups ?? [];
+    for (const g of pelotonGroups) {
+      const kmPos = g.isWatchingGroup ? riddenKm : riddenKm - (g.gapSec * speedMps) / 1000;
       if (kmPos < viewStartKm - 0.1 || kmPos > viewEndKm + 0.1) continue;
       const clampedKm = Math.max(viewStartKm, Math.min(viewEndKm, kmPos));
+      const fmtGap =
+        g.gapSec === 0
+          ? 'PACK'
+          : `${g.gapSec < 0 ? '-' : '+'}${Math.floor(Math.abs(g.gapSec) / 60)}:${String(
+              Math.abs(g.gapSec) % 60
+            ).padStart(2, '0')}`;
+      if (g.isWatchingGroup) {
+        if (!pins.showMyPin) {
+          renderedPins.push({
+            id: g.id,
+            km: clampedKm,
+            alt: roadAltAtRider,
+            offsetPx: 0,
+            color: '#ff1f8e',
+            scale: Math.min(1.35, 0.9 + Math.log2(Math.max(1, g.riders)) * 0.1),
+            isMe: false,
+            gapText: `${g.riders} · PACK`,
+            zIndex: 28,
+          });
+        }
+        continue;
+      }
       renderedPins.push({
         id: g.id,
         km: clampedKm,
         alt: interpolateAlt(pts, clampedKm),
-        offsetPx: g.gapSec < 0 ? 10 : -10,
-        color: g.gapSec < 0 ? '#fbbf24' : '#9cb7ec',
-        scale: Math.min(1.4, 0.85 + Math.log2(Math.max(1, g.riders)) * 0.12),
+        offsetPx: 0,
+        color: g.gapSec < 0 ? '#f5b700' : '#c084fc',
+        scale: Math.min(1.35, 0.8 + Math.log2(Math.max(1, g.riders)) * 0.11),
         isMe: false,
-        gapText: `${g.riders}`,
-        zIndex: 15,
+        gapText: `${g.riders} · ${fmtGap}`,
+        zIndex: 20,
       });
     }
   } else {
@@ -546,7 +568,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
     const ridersList = Array.from(riderPool.values())
       .sort((a, b) => Math.abs(a.offsetM) - Math.abs(b.offsetM))
-      .slice(0, 60);
+      .slice(0, 80);
 
     const candidatePins: Array<RenderedPin & { priority: number; pxX: number }> = [];
 
@@ -573,7 +595,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       if (!shouldShow) continue;
 
       let color = '#e4e4e7';
-      let scale = 0.78;
+      let scale = 0.68;
       let zIndex = 14;
       let priority = 1;
       if (pins.colorByCategory) {
@@ -581,23 +603,23 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       }
       if (isTeam && pins.showTeamMembers) {
         if (!pins.colorByCategory) color = pins.teamColor;
-        scale = 0.94;
+        scale = 0.9;
         zIndex = 24;
         priority = 4;
       } else if (isPacer) {
         if (!pins.colorByCategory) color = '#38bdf8';
-        scale = 0.94;
+        scale = 0.9;
         zIndex = 22;
         priority = 3;
       } else if (isMarked && pins.showMarkedRiders) {
         if (!pins.colorByCategory) color = pins.markedColor;
-        scale = 0.9;
+        scale = 0.86;
         zIndex = 20;
         priority = 2;
       }
 
       if (isEmphasized) {
-        scale = 1.02;
+        scale = 0.98;
         zIndex = 26;
         priority = 5;
       }
@@ -633,20 +655,23 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       });
     }
 
-    // Sort highest priority first, then cluster pins within 12px along the road so tight packs stay clean
-    // and EVERY pin stays anchored strictly ON TOP of the road contour (zero floating pins!)
-    candidatePins.sort((a, b) => b.priority - a.priority || Math.abs(a.pxX - riderX) - Math.abs(b.pxX - riderX));
-    const occupiedX: number[] = pins.showMyPin ? [riderX] : [];
+    // Deduplicate only pins on the exact same ~2.5px spot so nearby & spread-out riders ALL show on the road!
+    candidatePins.sort((a, b) => b.priority - a.priority || Math.abs(b.pxX - riderX) - Math.abs(a.pxX - riderX));
+    const occupiedX: number[] = [];
     for (const cand of candidatePins) {
-      const minSpacingPx = cand.priority >= 3 ? 6 : 12;
+      const minSpacingPx = cand.priority >= 3 ? 1.5 : 2.5;
       const tooClose = occupiedX.some((ox) => Math.abs(ox - cand.pxX) < minSpacingPx);
       if (tooClose) continue;
       occupiedX.push(cand.pxX);
       renderedPins.push(cand);
+      if (renderedPins.length >= 36) break;
     }
   }
 
   if (pins.showMyPin && riddenKm >= viewStartKm && riddenKm <= viewEndKm) {
+    const myGroup = settings.useGroupsView
+      ? (telemetry.peloton?.groups ?? []).find((g) => g.isWatchingGroup)
+      : undefined;
     renderedPins.push({
       id: 'my-pin',
       km: riddenKm,
@@ -654,10 +679,11 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       offsetPx: 0,
       color: pins.colorByCategory
         ? getCategoryColor(telemetry.watching.pen, null)
-        : pins.myPinColor || '#ff430e',
+        : pins.myPinColor || '#ff1f8e',
       scale: 1.15,
       isMe: true,
       label: telemetry.watching.fullName,
+      gapText: myGroup ? `${myGroup.riders} · YOU` : undefined,
       zIndex: 35,
     });
   }
@@ -773,6 +799,19 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
           </span>
         </div>
         <div className="flex items-center gap-1.5 no-drag shrink-0">
+          <button
+            type="button"
+            onClick={() => update('useGroupsView', !settings.useGroupsView)}
+            title="Switch between Individual Rider pins and Peloton Groups pins"
+            className={`no-drag cursor-pointer inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-bold transition border ${
+              settings.useGroupsView
+                ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                : 'bg-pink-500/15 border-pink-400/50 text-pink-200 hover:bg-pink-500/25'
+            }`}
+          >
+            <Users className="h-3 w-3 shrink-0" />
+            <span>{settings.useGroupsView ? 'Groups' : 'Riders'}</span>
+          </button>
           <button
             type="button"
             onClick={() => {
