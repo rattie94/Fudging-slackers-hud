@@ -78,7 +78,7 @@ const PANEL_DEFAULTS: Record<
   packradar: { title: 'Fudging Slacker Hud - Peloton Strip', width: 790, height: 128, minW: 420, minH: 94 },
   routecard: { title: 'Fudging Slacker Hud - Overview', width: 250, height: 460, minW: 210, minH: 260 },
   vs: { title: 'Fudging Slacker Hud - VS Matchup', width: 560, height: 112, minW: 360, minH: 90 },
-  route: { title: 'Fudging Slacker Hud - Elevation Profile', width: 1200, height: 144, minW: 460, minH: 96 },
+  route: { title: 'Fudging Slacker Hud - Elevation Profile', width: 1200, height: 185, minW: 460, minH: 100 },
   nearby: { title: 'Fudging Slacker Hud - Zwifters Nearby', width: 300, height: 450, minW: 240, minH: 220 },
   groups: { title: 'Fudging Slacker Hud - Groups', width: 330, height: 290, minW: 250, minH: 180 },
   map: { title: 'Fudging Slacker Hud - Live Pack Map', width: 280, height: 260, minW: 200, minH: 190 },

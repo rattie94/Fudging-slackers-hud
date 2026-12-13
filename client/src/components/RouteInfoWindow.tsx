@@ -70,6 +70,8 @@ export interface ElevationSettings {
   approachMeters: number;
   afterLastShowFinalKm: boolean;
   enableZoomSlider: boolean;
+  profileHeightPx: number;
+  verticalExaggeration: number;
 }
 
 export const DEFAULT_ELEVATION_SETTINGS: ElevationSettings = {
@@ -125,6 +127,8 @@ export const DEFAULT_ELEVATION_SETTINGS: ElevationSettings = {
   approachMeters: 100,
   afterLastShowFinalKm: false,
   enableZoomSlider: false,
+  profileHeightPx: 185,
+  verticalExaggeration: 1.65,
 };
 
 const STORAGE_KEY = 'fs-elevation-settings-v2';
@@ -229,6 +233,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const didInitResizeRef = useRef(false);
+  const stripContainerRef = useRef<HTMLDivElement>(null);
+  const [measuredStripH, setMeasuredStripH] = useState<number>(() => settings.profileHeightPx || 185);
   const { barOpen, onContextMenu } = useRightClickBar();
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const { prefs } = useGlobalHudPrefs();
@@ -268,16 +274,45 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   }, [pins]);
 
   useEffect(() => {
+    const el = stripContainerRef.current;
+    if (!el) return;
+    const syncH = () => {
+      const next = Math.round(el.getBoundingClientRect().height);
+      if (next >= 80) setMeasuredStripH(next);
+    };
+    syncH();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => syncH());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [standaloneWindow, settingsOpen, pinsOpen, styleOpen, routePickerOpen, settings.profileHeightPx]);
+
+  useEffect(() => {
     if (!standaloneWindow || !isElectron) return;
     const anyDrawerOpen = settingsOpen || pinsOpen || styleOpen || routePickerOpen;
     if (!didInitResizeRef.current) {
       didInitResizeRef.current = true;
       if (!anyDrawerOpen) return;
     }
+    const baseProfileH = Math.max(100, Math.min(420, settings.profileHeightPx || 185));
     const h =
-      settingsOpen || pinsOpen ? 640 : routePickerOpen ? 460 : styleOpen ? 268 : 144;
+      settingsOpen || pinsOpen
+        ? Math.max(640, baseProfileH + 460)
+        : routePickerOpen
+          ? Math.max(460, baseProfileH + 300)
+          : styleOpen
+            ? Math.max(290, baseProfileH + 140)
+            : baseProfileH;
     void window.electronOverlay?.resizeSelf(null, h);
-  }, [settingsOpen, pinsOpen, styleOpen, routePickerOpen, standaloneWindow, isElectron]);
+  }, [
+    settingsOpen,
+    pinsOpen,
+    styleOpen,
+    routePickerOpen,
+    settings.profileHeightPx,
+    standaloneWindow,
+    isElectron,
+  ]);
 
   useEffect(() => {
     if (!routePickerOpen) return;
@@ -442,27 +477,34 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       Boolean(activeTarget) &&
       (!settings.onlyWithinApproach || activeTarget!.distanceToStartM <= settings.approachMeters));
 
-  // Scale Y-axis cleanly so zoomed-in flat sprints (like Fuego Flats) stay tall, bold, and readable,
-  // while climbs still fill the full vertical height!
+  // Scale Y-axis dynamically to fill the FULL measured window height so resizing the window
+  // or adjusting Profile Height / Hill Height Boost makes the profile big, bold, and crisp!
   const altSpan = Math.max(0, rawMaxAlt - minAlt);
-  const yRange = isZoomedView
-    ? Math.max(altSpan, 8)
-    : Math.max(altSpan, Math.max(22, settings.yAxisMin * 0.4));
+  const rawScaleRange = isZoomedView
+    ? Math.max(altSpan, 6)
+    : Math.max(altSpan, Math.max(14, settings.yAxisMin * 0.28));
+  const hillBoost = Math.max(0.4, Math.min(3.5, settings.verticalExaggeration || 1.65));
   const roadAltAtRider = interpolateAlt(pts, riddenKm);
   const currentAlt = route.currentAltM ?? roadAltAtRider;
 
   const W = 1200;
-  const H = 104;
-  const baseFloorPx = isZoomedView ? 34 : 12;
-  const topHeadroomPx = 22;
+  const H = Math.max(92, Math.round(measuredStripH - 8));
+  const baseFloorPx = isZoomedView
+    ? Math.round(Math.max(30, H * 0.24))
+    : Math.round(Math.max(16, H * 0.14));
+  const topHeadroomPx = Math.min(46, Math.max(26, Math.round(H * 0.22)));
+  const usableHeight = Math.max(36, H - baseFloorPx - topHeadroomPx);
   const toFrac = (km: number) => {
     const frac = (km - viewStartKm) / viewSpanKm;
     const clamped = Math.max(0, Math.min(1, frac));
     return settings.invertXAxis ? 1 - clamped : clamped;
   };
   const toX = (km: number) => toFrac(km) * W;
-  const toY = (alt: number) =>
-    H - baseFloorPx - ((alt - minAlt) / yRange) * (H - baseFloorPx - topHeadroomPx);
+  const toY = (alt: number) => {
+    const linear = rawScaleRange > 0 ? (alt - minAlt) / rawScaleRange : 0;
+    const boosted = Math.max(0, Math.min(1, linear * hillBoost));
+    return H - baseFloorPx - boosted * usableHeight;
+  };
 
   const maxLineY = toY(rawMaxAlt);
   const riderFrac = toFrac(riddenKm);
@@ -875,6 +917,36 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
           </span>
         </div>
         <div className="flex items-center gap-1.5 no-drag shrink-0">
+          {/* Quick 1-click Profile Size presets (S / M / L / XL) */}
+          <div
+            className="inline-flex items-center rounded border border-pink-500/35 bg-black/40 p-0.5"
+            title="Profile Height Size (or drag any window edge to resize)"
+          >
+            {(
+              [
+                { label: 'S', px: 125 },
+                { label: 'M', px: 185 },
+                { label: 'L', px: 255 },
+                { label: 'XL', px: 340 },
+              ] as const
+            ).map((preset) => {
+              const active = Math.abs((settings.profileHeightPx || 185) - preset.px) <= 22;
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => update('profileHeightPx', preset.px)}
+                  className={`no-drag cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-black transition ${
+                    active
+                      ? 'bg-pink-500 text-white shadow-[0_0_8px_rgba(255,31,142,0.75)]'
+                      : 'text-zinc-300 hover:bg-white/15 hover:text-white'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
           <button
             type="button"
             onClick={() => update('useGroupsView', !settings.useGroupsView)}
@@ -991,12 +1063,18 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
         </div>
       </div>
 
-      {/* Main Full-Width Profile Strip (Photo 4 exact layout) */}
+      {/* Main Full-Width Profile Strip — Dynamically fills full window height or chosen Profile Height */}
       <div
+        ref={stripContainerRef}
+        style={
+          standaloneWindow && !settingsOpen && !pinsOpen && !styleOpen && !routePickerOpen
+            ? undefined
+            : { height: `${Math.max(100, Math.min(420, settings.profileHeightPx || 185))}px` }
+        }
         className={`relative w-full ${
           standaloneWindow && !settingsOpen && !pinsOpen && !styleOpen && !routePickerOpen
             ? 'h-screen'
-            : 'h-[136px] shrink-0'
+            : 'shrink-0'
         } flex flex-col justify-end overflow-hidden`}
       >
         {/* Top Overlay Row: Left Next-Segment Box + Right Grade Box (NO drag-region here so hover titlebar buttons never get blocked!) */}
@@ -1118,7 +1196,10 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
         </div>
 
         {/* Crisp Non-Stretched Vertical Segment Labels + Power-Up Arch Badges + Rider Pins ON TOP of Road */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[104px] z-10 overflow-visible">
+        <div
+          style={{ height: `${H}px` }}
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-10 overflow-visible"
+        >
           {/* Max Elevation Label on Right (Photo 4: "28m") */}
           {settings.showMaxElevation && (
             <div
@@ -1307,7 +1388,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
         <svg
           viewBox={`0 0 ${W} ${H}`}
           preserveAspectRatio="none"
-          className={`w-full h-[104px] block ${
+          style={{ height: `${H}px` }}
+          className={`w-full block ${
             standaloneWindow && isElectron ? 'drag-region' : ''
           }`}
         >
@@ -2302,6 +2384,50 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 onChange={(e) => update('overrideLaps', Math.max(0, Number(e.target.value)))}
                 className="w-24 rounded bg-white px-2 py-0.5 text-xs font-mono-tabular text-zinc-900"
               />
+            </div>
+
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2">
+              <span className="font-semibold text-amber-300">Profile height (px):</span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={100}
+                  max={420}
+                  step={5}
+                  value={settings.profileHeightPx}
+                  onChange={(e) => update('profileHeightPx', Number(e.target.value))}
+                  className="flex-1 accent-pink-500"
+                />
+                <input
+                  type="number"
+                  min={100}
+                  max={420}
+                  step={5}
+                  value={settings.profileHeightPx}
+                  onChange={(e) =>
+                    update('profileHeightPx', Math.max(100, Math.min(420, Number(e.target.value))))
+                  }
+                  className="w-16 rounded bg-white px-2 py-0.5 text-xs font-mono-tabular text-zinc-900"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2">
+              <span className="font-semibold text-amber-300">Hill height boost:</span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={0.5}
+                  max={3.5}
+                  step={0.1}
+                  value={settings.verticalExaggeration}
+                  onChange={(e) => update('verticalExaggeration', Number(e.target.value))}
+                  className="flex-1 accent-pink-500"
+                />
+                <span className="w-16 rounded bg-white px-2 py-0.5 text-center text-xs font-mono-tabular font-bold text-zinc-900">
+                  {settings.verticalExaggeration.toFixed(1)}x
+                </span>
+              </div>
             </div>
 
             <div className="grid grid-cols-[200px_1fr] items-center gap-2">
