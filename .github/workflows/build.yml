@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   build-windows:
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -21,14 +21,15 @@ jobs:
         with:
           node-version: 22
 
-      - name: Exclude workspace from Windows Defender (prevents rcedit/NSIS file locks)
+      - name: Disable Windows Defender Real-Time Scanning (prevents 7za/rcedit locks)
         shell: pwsh
         run: |
           try {
+            Set-MpPreference -DisableRealtimeMonitoring $true
             Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE
             Add-MpPreference -ExclusionPath $env:LOCALAPPDATA
           } catch {
-            Write-Host "Defender exclusion skipped: $_"
+            Write-Host "Defender config skipped: $_"
           }
 
       - name: Install dependencies
@@ -36,14 +37,15 @@ jobs:
 
       - name: Build Server, Client & Desktop
         timeout-minutes: 5
-        run: npm run build
+        run: |
+          npm run build
+          npm --prefix server prune --omit=dev
 
       - name: Package Windows Installer
         working-directory: desktop
         timeout-minutes: 10
         env:
           CI: "true"
-          DEBUG: "electron-builder"
           NODE_OPTIONS: "--max-old-space-size=4096"
           SECRET_WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           SECRET_WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
@@ -51,10 +53,10 @@ jobs:
           if ($env:SECRET_WIN_CSC_LINK) {
             $env:CSC_LINK = $env:SECRET_WIN_CSC_LINK
             $env:CSC_KEY_PASSWORD = $env:SECRET_WIN_CSC_KEY_PASSWORD
-            npx --no-install electron-builder --win nsis --publish never -c.win.signAndEditExecutable=true
+            npx --no-install electron-builder --win nsis --publish never -c.compression=store -c.nsis.differentialPackage=false -c.win.signAndEditExecutable=true
           } else {
             $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
-            npx --no-install electron-builder --win nsis --publish never
+            npx --no-install electron-builder --win nsis --publish never -c.compression=store -c.nsis.differentialPackage=false
           }
 
       - name: Upload Windows Installer Artifact
@@ -161,7 +163,7 @@ jobs:
         working-directory: client/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk Fudging-Slacker-Hud-Android.apk
 
       - name: Upload Android APK Artifact
