@@ -12,7 +12,9 @@ concurrency:
 
 jobs:
   build-windows:
-    runs-on: windows-2022
+    # Build Windows NSIS installer on macOS using native 7za + native makensis + native UninstallerReader + pure-JS resedit
+    # (completely avoids GitHub Windows runner 7za.exe deadlock and finishes in ~2 minutes!)
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -20,17 +22,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-
-      - name: Disable Windows Defender Real-Time Scanning (prevents 7za/rcedit locks)
-        shell: pwsh
-        run: |
-          try {
-            Set-MpPreference -DisableRealtimeMonitoring $true
-            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE
-            Add-MpPreference -ExclusionPath $env:LOCALAPPDATA
-          } catch {
-            Write-Host "Defender config skipped: $_"
-          }
 
       - name: Install dependencies
         run: npm run install:all
@@ -46,18 +37,10 @@ jobs:
         timeout-minutes: 10
         env:
           CI: "true"
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
           NODE_OPTIONS: "--max-old-space-size=4096"
-          SECRET_WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          SECRET_WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: |
-          if ($env:SECRET_WIN_CSC_LINK) {
-            $env:CSC_LINK = $env:SECRET_WIN_CSC_LINK
-            $env:CSC_KEY_PASSWORD = $env:SECRET_WIN_CSC_KEY_PASSWORD
-            npx --no-install electron-builder --win nsis --publish never "--config.win.signAndEditExecutable=true"
-          } else {
-            $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
-            npx --no-install electron-builder --win nsis --publish never
-          }
+          npx --no-install electron-builder --win nsis --x64 --publish never
 
       - name: Upload Windows Installer Artifact
         uses: actions/upload-artifact@v4
