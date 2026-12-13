@@ -110,6 +110,18 @@ export class ZwiftApiProvider {
       entrants: Array<{ id: number; fullName: string; weightKg: number | null }>;
     }
   >();
+  private subgroupRouteCache = new Map<
+    number,
+    {
+      fetchedAt: number;
+      routeId?: number;
+      name?: string;
+      subgroupLabel?: string;
+      distanceInMeters?: number;
+      laps?: number;
+    }
+  >();
+  private lastAutoResolvedSubgroupId: number | null = null;
   private dropinCache: {
     fetchedAt: number;
     byWorld: Map<
@@ -1091,7 +1103,7 @@ export class ZwiftApiProvider {
     return raw
       .filter((ev) => !ev.sport || ev.sport === 'CYCLING')
       .filter((ev) => new Date(ev.eventStart).getTime() >= nowMinus30m)
-      .slice(0, 60)
+      .slice(0, 120)
       .map((ev) => {
         const baseStart = new Date(ev.eventStart).getTime();
         const subgroups: ZwiftEventSubgroup[] = (ev.eventSubgroups ?? []).map((sg) => {
@@ -1463,6 +1475,93 @@ export class ZwiftApiProvider {
     }));
     this.subgroupEntrantsCache.set(subgroupId, { fetchedAt: nowMs, entrants });
     return entrants;
+  }
+
+  /**
+   * Automatically resolves the exact Zwift routeId & distance for whatever Event / Group Workout
+   * starting pen the watched rider is currently sitting in or racing.
+   */
+  private async resolveEventSubgroupRoute(subgroupId: number, nowMs: number): Promise<void> {
+    if (!subgroupId || subgroupId <= 0) return;
+    if (this.engine.getRouteLoopMeta().manualRouteLocked) return;
+
+    let cached = this.subgroupRouteCache.get(subgroupId);
+    if (!cached || nowMs - cached.fetchedAt > 5 * 60_000) {
+      let routeId: number | undefined;
+      let name: string | undefined;
+      let subgroupLabel: string | undefined;
+      let distanceInMeters: number | undefined;
+      let laps: number | undefined;
+
+      // 1. Direct subgroup metadata endpoint
+      try {
+        const raw = await this.zwiftFetch<{
+          id?: number;
+          routeId?: number;
+          name?: string;
+          subgroupLabel?: string;
+          distanceInMeters?: number;
+          laps?: number;
+        }>(`/events/subgroups/${subgroupId}`);
+        if (raw) {
+          routeId = raw.routeId;
+          name = raw.name;
+          subgroupLabel = raw.subgroupLabel;
+          distanceInMeters = raw.distanceInMeters;
+          laps = raw.laps;
+        }
+      } catch {
+        // Fallback to public upcoming events list below
+      }
+
+      // 2. Fallback: scan upcoming/live public events for this exact subgroupId
+      if (!routeId) {
+        try {
+          const events = await this.listEvents();
+          for (const ev of events) {
+            const sg = ev.subgroups.find((s) => s.id === subgroupId);
+            if (sg) {
+              routeId = sg.routeId;
+              name = sg.name || ev.name;
+              subgroupLabel = sg.subgroupLabel;
+              distanceInMeters = sg.distanceInMeters;
+              laps = sg.laps;
+              break;
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      cached = {
+        fetchedAt: nowMs,
+        routeId,
+        name,
+        subgroupLabel,
+        distanceInMeters,
+        laps,
+      };
+      this.subgroupRouteCache.set(subgroupId, cached);
+    }
+
+    if (cached.routeId || cached.name) {
+      this.lastAutoResolvedSubgroupId = subgroupId;
+      this.engine.applyZwiftRoute({
+        id: cached.routeId,
+        name: cached.name,
+      });
+      if (cached.distanceInMeters && cached.distanceInMeters > 500) {
+        this.engine.updateConfig({
+          courseTotalKm: Number((cached.distanceInMeters / 1000).toFixed(2)),
+        });
+      }
+      if (cached.subgroupLabel && /^[A-E]$/i.test(cached.subgroupLabel.trim())) {
+        this.engine.updateConfig({
+          chaserPen: `PEN ${cached.subgroupLabel.trim().toUpperCase()}`,
+        });
+      }
+    }
   }
 
   private async fetchDropinWorldRiders(worldId: number, nowMs: number) {
@@ -2078,6 +2177,16 @@ export class ZwiftApiProvider {
           bestPlayer.distance !== undefined ? Number((bestPlayer.distance / 1000).toFixed(3)) : 0;
         if (!udpFresh && bestPlayer.altitudeM !== undefined) {
           this.engine.recordLiveElevation(rawRiddenKm, bestPlayer.altitudeM, athleteMeta.id);
+        }
+
+        const liveSubgroupId =
+          bestPlayer.groupId || (isWatchingOther ? watchedSubgroupId : me.eventSubgroupId) || 0;
+        if (liveSubgroupId > 0) {
+          if (this.lastAutoResolvedSubgroupId !== liveSubgroupId) {
+            await this.resolveEventSubgroupRoute(liveSubgroupId, now).catch(() => undefined);
+          }
+        } else if (this.lastAutoResolvedSubgroupId !== null) {
+          this.lastAutoResolvedSubgroupId = null;
         }
 
         const freshLoopMeta = this.engine.getRouteLoopMeta();

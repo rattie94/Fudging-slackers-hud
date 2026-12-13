@@ -1280,7 +1280,17 @@ export class ChaseEngine {
         : resolved.leadInFreeRideKm;
       this.config.courseTotalKm = Number((resolved.totalKm + effectiveLeadIn).toFixed(2));
     } else if (query.name) {
+      const sameRoute = this.routeMeta.routeName === query.name;
       this.routeMeta.routeName = query.name;
+      if (!sameRoute) {
+        // Clear stale segments & elevation profile from the previous route so old arches (e.g. Fuego Flats) never stick!
+        this.routeMeta.segments = [];
+        this.routeMeta.elevationProfile = [];
+        this.lastAltSample = null;
+        this.altTrackHistory = [];
+        this.lapPhaseOffsetKm = null;
+        this.routeMeta.lastCheckpointAtMs = 0;
+      }
     }
 
     if (

@@ -223,6 +223,9 @@ export class ZwiftLogWatcher {
       this.engine.applyZwiftRoute({ name: routeName }, current, total);
       updated = true;
     } else {
+      const routeIdMatch =
+        line.match(/\broute_?id\s*[:=]\s*(\d{6,12})\b/i) ||
+        line.match(/\bRoute\s+ID\s*[:=]\s*(\d{6,12})\b/i);
       const routeStartMatch =
         line.match(/Found Start Position on Route:\s*([^,\r\n]+)/i) ||
         line.match(/user_route_name:\s*"([^"]+)"/i) ||
@@ -233,7 +236,16 @@ export class ZwiftLogWatcher {
         const routeName = routeStartMatch[1].trim();
         if (routeName) {
           this.snapshot.detectedRoute = routeName;
-          this.engine.applyZwiftRoute({ name: routeName });
+          this.engine.applyZwiftRoute({
+            id: routeIdMatch ? Number(routeIdMatch[1]) : undefined,
+            name: routeName,
+          });
+          updated = true;
+        }
+      } else if (routeIdMatch) {
+        const routeId = Number(routeIdMatch[1]);
+        if (routeId > 0) {
+          this.engine.applyZwiftRoute({ id: routeId });
           updated = true;
         }
       }

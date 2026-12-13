@@ -16,6 +16,99 @@ export interface ResolvedZwiftRoute {
 }
 
 const segmentBySlug = new Map(segments.map((s) => [s.slug, s]));
+
+interface ExtraRouteDef {
+  id: number;
+  name: string;
+  slug: string;
+  world: string;
+  distance: number;
+  leadInDistance: number;
+  leadInDistanceFreeRide: number;
+  elevation: number;
+  lap: boolean;
+  segments: RouteSegmentInfo[];
+}
+
+// Recent 2025/2026 & event-only Zwift routes not yet present in zwift-data@2.1.2
+const EXTRA_ZWIFT_ROUTES: ExtraRouteDef[] = [
+  {
+    id: 4123597378,
+    name: 'Better Lap Than Never',
+    slug: 'better-lap-than-never',
+    world: 'watopia',
+    distance: 15.07,
+    leadInDistance: 35.34,
+    leadInDistanceFreeRide: 0,
+    elevation: 185,
+    lap: true,
+    segments: [
+      {
+        name: 'Jarvis Sprint Reverse',
+        slug: 'jarvis-sprint-reverse',
+        type: 'sprint',
+        fromKm: 1.4,
+        toKm: 1.6,
+        lengthM: 200,
+        avgIncline: 0.2,
+      },
+      {
+        name: 'Jarvis KOM Reverse',
+        slug: 'jarvis-kom-reverse',
+        type: 'climb',
+        fromKm: 2.1,
+        toKm: 3.4,
+        lengthM: 1300,
+        avgIncline: 3.1,
+      },
+      {
+        name: 'Sunset Sprint Reverse',
+        slug: 'sunset-sprint-reverse',
+        type: 'sprint',
+        fromKm: 5.2,
+        toKm: 5.45,
+        lengthM: 250,
+        avgIncline: -0.4,
+      },
+      {
+        name: 'Mayan Mountainside KOM',
+        slug: 'mayan-mountainside-kom',
+        type: 'climb',
+        fromKm: 6.8,
+        toKm: 8.79,
+        lengthM: 1990,
+        avgIncline: 3.1,
+      },
+      {
+        name: 'Itza KOM',
+        slug: 'itza-kom',
+        type: 'climb',
+        fromKm: 9.6,
+        toKm: 13.35,
+        lengthM: 3750,
+        avgIncline: 2.0,
+      },
+      {
+        name: 'Acropolis Sprint Reverse',
+        slug: 'acropolis-sprint-reverse',
+        type: 'sprint',
+        fromKm: 13.8,
+        toKm: 14.25,
+        lengthM: 450,
+        avgIncline: -1.1,
+      },
+      {
+        name: 'Stoneway Sprint Reverse',
+        slug: 'stoneway-sprint-reverse',
+        type: 'sprint',
+        fromKm: 14.55,
+        toKm: 14.95,
+        lengthM: 400,
+        avgIncline: 0.8,
+      },
+    ],
+  },
+];
 const routeStreamMap = routeStreams as Record<
   string,
   { distance?: number[]; altitude?: number[]; latlng?: Array<[number, number]> } | undefined
@@ -185,7 +278,8 @@ let cachedCatalog: ZwiftRouteCatalogItem[] | null = null;
 
 export function listAllZwiftRoutes(): ZwiftRouteCatalogItem[] {
   if (cachedCatalog) return cachedCatalog;
-  cachedCatalog = routes
+  const existingIds = new Set(routes.map((r) => r.id));
+  const baseItems: ZwiftRouteCatalogItem[] = routes
     .filter((r) => Boolean(r.name))
     .map((r) => ({
       id: r.id ?? 0,
@@ -196,8 +290,24 @@ export function listAllZwiftRoutes(): ZwiftRouteCatalogItem[] {
       elevationM: Math.round(r.elevation ?? 0),
       lap: Boolean(r.lap),
       hasRealProfile: Boolean(r.slug && routeStreamMap[r.slug]?.altitude?.length),
-    }))
-    .sort((a, b) => a.world.localeCompare(b.world) || a.name.localeCompare(b.name));
+    }));
+  for (const extra of EXTRA_ZWIFT_ROUTES) {
+    if (!existingIds.has(extra.id)) {
+      baseItems.push({
+        id: extra.id,
+        name: extra.name,
+        slug: extra.slug,
+        world: WORLD_DISPLAY[extra.world] || extra.world || 'Watopia',
+        totalKm: Number(extra.distance.toFixed(2)),
+        elevationM: Math.round(extra.elevation),
+        lap: extra.lap,
+        hasRealProfile: false,
+      });
+    }
+  }
+  cachedCatalog = baseItems.sort(
+    (a, b) => a.world.localeCompare(b.world) || a.name.localeCompare(b.name)
+  );
   return cachedCatalog;
 }
 
@@ -209,7 +319,38 @@ export function findZwiftRoute(query: { id?: number; name?: string }): ResolvedZ
       routes.find((r) => normalizeName(r.name) === norm) ||
       routes.find((r) => normalizeName(r.name).includes(norm) || norm.includes(normalizeName(r.name)));
   }
-  if (!match) return null;
+
+  // Fallback to recent/event-only EXTRA_ZWIFT_ROUTES if not yet in zwift-data
+  if (!match) {
+    const extraMatch =
+      (query.id ? EXTRA_ZWIFT_ROUTES.find((r) => r.id === query.id) : undefined) ||
+      (query.name
+        ? EXTRA_ZWIFT_ROUTES.find((r) => {
+            const norm = normalizeName(query.name!);
+            const eNorm = normalizeName(r.name);
+            return eNorm === norm || eNorm.includes(norm) || norm.includes(eNorm);
+          })
+        : undefined);
+    if (extraMatch) {
+      return {
+        id: extraMatch.id,
+        name: extraMatch.name,
+        world: WORLD_DISPLAY[extraMatch.world] || extraMatch.world,
+        totalKm: extraMatch.distance,
+        leadInKm: extraMatch.leadInDistance,
+        leadInFreeRideKm: extraMatch.leadInDistanceFreeRide,
+        elevationM: extraMatch.elevation,
+        lap: extraMatch.lap,
+        segments: extraMatch.segments,
+        baselineProfile: buildBaselineProfile(
+          extraMatch.distance,
+          extraMatch.elevation,
+          extraMatch.segments
+        ),
+      };
+    }
+    return null;
+  }
 
   const totalKm = Math.max(1, match.distance || 20);
   const routeSegs: RouteSegmentInfo[] = (match.segmentsOnRoute ?? []).map((entry) => {
