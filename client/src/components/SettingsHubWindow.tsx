@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Bluetooth,
   Calendar,
+  Camera,
   CheckCircle2,
   Copy,
   Download,
@@ -15,11 +16,13 @@ import {
   RefreshCw,
   RotateCcw,
   Trash2,
+  Tv,
   Unlock,
   Upload,
   X,
 } from 'lucide-react';
 import type { ChaseConfig, ChaseTelemetry, ZwiftEventInfo } from '../types';
+import { exportDiscordRaceCard } from '../utils/discordCard';
 import {
   applyThemeToAllPanels,
   DEFAULT_PANEL_THEME,
@@ -107,6 +110,7 @@ const HUD_WINDOW_CATALOG: Array<{ id: string; label: string; category: string }>
   { id: 'groups', label: 'Groups (Pack Gaps)', category: 'Peloton' },
   { id: 'map', label: 'Live Pack Map (2D Radar)', category: 'Peloton' },
   { id: 'chat', label: 'Live Chat Feed', category: 'Social' },
+  { id: 'ttt', label: 'TTT Rotation & FS Squad', category: 'Team' },
   { id: 'chasecards', label: 'Chase Gap & Timer Cards', category: 'Chase' },
   { id: 'chasehud', label: 'Chase Control & Roster', category: 'Chase' },
   { id: 'vs', label: 'VS Head-to-Head Pill', category: 'Chase' },
@@ -154,6 +158,13 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
   const [showMainEmail, setShowMainEmail] = useState(false);
   const [showMonitorEmail, setShowMonitorEmail] = useState(false);
   const [authFormOpen, setAuthFormOpen] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<{
+    currentVersion: string;
+    latestVersion: string;
+    updateAvailable: boolean;
+    url: string;
+  } | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const authFormOpenRef = useRef(false);
   useEffect(() => {
     authFormOpenRef.current = authFormOpen;
@@ -485,13 +496,13 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
 
   return (
     <div
-      className={`flex flex-col text-zinc-100 select-none overflow-hidden bg-gradient-to-b from-[#6e0b22] via-[#3c0929] to-[#0b0a24] ${
-        standaloneWindow ? 'h-screen w-screen' : 'rounded-xl border border-pink-500/40 max-h-[82vh]'
+      className={`flex flex-col text-zinc-100 select-none overflow-hidden bg-gradient-to-b from-[#2b0938] via-[#180724] to-[#0e0415] ${
+        standaloneWindow ? 'h-screen w-screen' : 'rounded-xl border border-pink-500/50 max-h-[82vh]'
       }`}
     >
       {/* Top Window Chrome */}
       <div
-        className={`flex items-center justify-between bg-[#1c1c20] px-3.5 py-2 border-b border-white/10 ${
+        className={`flex items-center justify-between bg-[#14061b] px-3.5 py-2 border-b border-pink-500/35 ${
           standaloneWindow && isElectron ? 'drag-region' : ''
         }`}
       >
@@ -502,8 +513,8 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
             className="h-5 w-5 object-contain drop-shadow-[0_0_6px_rgba(255,31,142,0.6)]"
             draggable={false}
           />
-          <span className="text-sm font-semibold tracking-tight text-white">Settings</span>
-          <span className="ml-1 rounded bg-pink-500/15 border border-pink-400/30 px-1.5 py-0.5 text-[10px] font-mono-tabular text-pink-200 uppercase">
+          <span className="text-sm font-bold tracking-tight text-amber-300">Settings</span>
+          <span className="ml-1 rounded bg-pink-500/20 border border-pink-400/45 px-1.5 py-0.5 text-[10px] font-mono-tabular text-pink-200 uppercase">
             Fudging Slacker Hud
           </span>
         </div>
@@ -511,7 +522,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="no-drag rounded p-1 text-zinc-300 hover:bg-white/10 hover:text-white transition"
+            className="no-drag rounded p-1 text-pink-200 hover:bg-pink-500/20 hover:text-white transition"
             title="Close Settings"
           >
             <X className="h-4 w-4" />
@@ -520,7 +531,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
       </div>
 
       {/* 5-Tab Bar */}
-      <div className="flex items-end bg-[#54081b]/70 border-b border-white/15 px-2 pt-1.5 gap-0.5">
+      <div className="flex items-end bg-[#1a0724] border-b border-pink-500/35 px-2 pt-1.5 gap-0.5">
         {TABS.map((t) => {
           const active = tab === t.id;
           return (
@@ -528,10 +539,10 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className={`px-3.5 py-2 text-[11px] font-bold tracking-[0.09em] transition rounded-t-md ${
+              className={`px-3.5 py-2 text-[11px] font-extrabold tracking-[0.09em] transition rounded-t-md ${
                 active
-                  ? 'bg-[#6e0b22] text-white border-t border-x border-white/25 -mb-px'
-                  : 'text-white/75 hover:text-white hover:bg-white/5'
+                  ? 'bg-gradient-to-b from-pink-600/45 to-[#2b0938] text-amber-300 border-t-2 border-x border-pink-400 -mb-px'
+                  : 'text-white/70 hover:text-pink-200 hover:bg-pink-500/10'
               }`}
             >
               {t.label}
@@ -593,8 +604,50 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
             {/* Version & Zwift Account Rows */}
             <div className="space-y-2.5 text-xs">
               <div className="grid grid-cols-[150px_1fr] items-center gap-2">
-                <span className="text-white/80 font-medium">Version:</span>
-                <span className="font-mono-tabular text-white font-semibold">1.0.0</span>
+                <span className="text-white/80 font-medium">Version &amp; Updates:</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono-tabular text-white font-semibold">1.0.0</span>
+                  <button
+                    type="button"
+                    disabled={checkingUpdate}
+                    onClick={async () => {
+                      setCheckingUpdate(true);
+                      try {
+                        const res = await fetch(`${apiBase}/api/app/update-check`);
+                        if (res.ok) {
+                          const d = (await res.json()) as {
+                            currentVersion: string;
+                            latestVersion: string;
+                            updateAvailable: boolean;
+                            url: string;
+                          };
+                          setUpdateInfo(d);
+                          flash(
+                            true,
+                            d.updateAvailable
+                              ? `Update v${d.latestVersion} available on GitHub Releases!`
+                              : `You are running the latest version (v${d.currentVersion}).`
+                          );
+                        }
+                      } finally {
+                        setCheckingUpdate(false);
+                      }
+                    }}
+                    className="rounded border border-pink-400/50 bg-pink-500/20 px-2 py-0.5 text-[11px] font-bold text-pink-200 hover:bg-pink-500/30 transition"
+                  >
+                    {checkingUpdate ? 'Checking...' : 'Check Updates'}
+                  </button>
+                  {updateInfo?.updateAvailable && (
+                    <a
+                      href={updateInfo.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="rounded bg-amber-400 px-2 py-0.5 text-[11px] font-black text-zinc-950 hover:bg-amber-300"
+                    >
+                      Download v{updateInfo.latestVersion}
+                    </a>
+                  )}
+                </div>
               </div>
 
               <div className="grid grid-cols-[150px_1fr] items-center gap-2">
@@ -995,7 +1048,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                       type="button"
                       onClick={() => void ble.connect()}
                       disabled={!ble.supported}
-                      className="inline-flex items-center gap-1.5 rounded bg-sky-500 px-3 py-1 text-[11px] font-bold text-white hover:bg-sky-400 disabled:opacity-40"
+                      className="inline-flex items-center gap-1.5 rounded bg-pink-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-pink-500 disabled:opacity-40"
                     >
                       <Bluetooth className="h-3 w-3" />
                       Pair BLE Trainer
@@ -1050,8 +1103,73 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
 
             <hr className="border-white/15" />
 
-            {/* STATS Section (Photo 2 exact feel) */}
+            {/* STATS & TACTICAL RACING Section */}
             <div className="space-y-2.5">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
+                TACTICAL RACING &amp; RACE TOOLS:
+              </div>
+
+              <label className="grid grid-cols-[185px_1fr] items-center gap-2 cursor-pointer">
+                <span className="text-white/90">Live Attack &amp; Split Alerts:</span>
+                <input
+                  type="checkbox"
+                  checked={prefs.attackAlerts}
+                  onChange={(e) => updatePrefs({ attackAlerts: e.target.checked })}
+                  className="h-4 w-4 accent-pink-500"
+                />
+              </label>
+
+              <label className="grid grid-cols-[185px_1fr] items-center gap-2 cursor-pointer">
+                <span className="text-white/90">Hands-Free Voice Callouts:</span>
+                <input
+                  type="checkbox"
+                  checked={prefs.voiceCallouts}
+                  onChange={(e) => updatePrefs({ voiceCallouts: e.target.checked })}
+                  className="h-4 w-4 accent-pink-500"
+                />
+              </label>
+
+              <label className="grid grid-cols-[185px_1fr] items-center gap-2 cursor-pointer">
+                <span className="text-white/90">Auto-Zoom Climbs/Sprints:</span>
+                <input
+                  type="checkbox"
+                  checked={prefs.autoZoomSegments}
+                  onChange={(e) => updatePrefs({ autoZoomSegments: e.target.checked })}
+                  className="h-4 w-4 accent-pink-500"
+                />
+              </label>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const ok = await exportDiscordRaceCard(telemetry);
+                    flash(
+                      ok,
+                      ok
+                        ? 'Exported Fudging Slackers Discord Race Card PNG (downloaded & copied)!'
+                        : 'Could not render race card.'
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400 bg-gradient-to-r from-pink-600 to-amber-500 px-3 py-1.5 text-xs font-black text-white shadow hover:brightness-110 transition"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  Export Discord Race Card (PNG)
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await fetch(`${apiBase}/api/tactical/reset`, { method: 'POST' });
+                    flash(true, "Reset W'bal tank, power peaks, and draft kJ saved.");
+                  }}
+                  className="rounded-lg border border-pink-500/40 bg-pink-500/15 px-3 py-1.5 text-xs font-bold text-pink-200 hover:bg-pink-500/25 transition"
+                >
+                  Reset W&apos;bal &amp; Peaks
+                </button>
+              </div>
+
+              <hr className="border-pink-500/20 my-2" />
+
               <div className="text-xs font-extrabold uppercase tracking-wider text-white/90">
                 STATS &amp; RACE:
               </div>
@@ -1062,7 +1180,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                   type="checkbox"
                   checked={prefs.autoResetEvents}
                   onChange={(e) => updatePrefs({ autoResetEvents: e.target.checked })}
-                  className="h-4 w-4 accent-sky-500"
+                  className="h-4 w-4 accent-pink-500"
                 />
               </label>
 
@@ -1073,7 +1191,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                     type="checkbox"
                     checked={prefs.autoLapEnabled}
                     onChange={(e) => updatePrefs({ autoLapEnabled: e.target.checked })}
-                    className="h-4 w-4 accent-sky-500"
+                    className="h-4 w-4 accent-pink-500"
                   />
                   <input
                     type="number"
@@ -1202,7 +1320,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                   type="checkbox"
                   checked={prefs.colorDeficiency}
                   onChange={(e) => updatePrefs({ colorDeficiency: e.target.checked })}
-                  className="h-4 w-4 accent-sky-500"
+                  className="h-4 w-4 accent-pink-500"
                 />
               </label>
 
@@ -1214,7 +1332,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                   onChange={(e) =>
                     updatePrefs({ units: e.target.checked ? 'imperial' : 'metric' })
                   }
-                  className="h-4 w-4 accent-sky-500"
+                  className="h-4 w-4 accent-pink-500"
                 />
               </label>
 
@@ -1226,7 +1344,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                   onChange={(e) =>
                     setGlobalTheme((prev) => ({ ...prev, autoHideHeader: e.target.checked }))
                   }
-                  className="h-4 w-4 accent-sky-500"
+                  className="h-4 w-4 accent-pink-500"
                 />
               </label>
 
@@ -1238,7 +1356,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                   onChange={(e) =>
                     setGlobalTheme((prev) => ({ ...prev, showBorders: e.target.checked }))
                   }
-                  className="h-4 w-4 accent-sky-500"
+                  className="h-4 w-4 accent-pink-500"
                 />
               </label>
 
@@ -1364,25 +1482,26 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                   type="checkbox"
                   checked={lockPositions}
                   onChange={(e) => void handleToggleLockPositions(e.target.checked)}
-                  className="h-4 w-4 accent-sky-500 cursor-pointer"
+                  className="h-4 w-4 accent-pink-500 cursor-pointer"
                 />
               </label>
             </div>
 
-            {/* Active Windows Table */}
-            <div className="rounded-md border border-white/15 bg-black/35 overflow-hidden">
-              <div className="grid grid-cols-[1fr_72px_74px] items-center bg-[#090818]/90 px-3 py-1.5 text-[11px] font-bold text-white/90 border-b border-white/10">
+            {/* Active Windows Table + 1-Click OBS Browser Source Copy */}
+            <div className="rounded-md border border-pink-500/30 bg-black/35 overflow-hidden">
+              <div className="grid grid-cols-[1fr_58px_118px] items-center bg-[#180724]/95 px-3 py-1.5 text-[11px] font-bold text-amber-300 border-b border-pink-500/25">
                 <span>Name</span>
                 <span>Status</span>
-                <span className="text-right">Actions</span>
+                <span className="text-right">Actions / OBS</span>
               </div>
-              <div className="max-h-56 overflow-y-auto divide-y divide-white/10">
+              <div className="max-h-56 overflow-y-auto divide-y divide-pink-500/15">
                 {HUD_WINDOW_CATALOG.map((w) => {
                   const isOpen = effectiveOpen(w.id);
+                  const obsUrl = `${(lanUrl || apiBase).replace(/\/$/, '')}/?panel=${w.id}&obs=1`;
                   return (
                     <div
                       key={w.id}
-                      className="grid grid-cols-[1fr_72px_74px] items-center px-3 py-2 text-xs hover:bg-white/[0.06] transition"
+                      className="grid grid-cols-[1fr_58px_118px] items-center px-3 py-2 text-xs hover:bg-pink-500/10 transition"
                     >
                       <button
                         type="button"
@@ -1396,17 +1515,33 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                           isOpen ? 'text-emerald-300' : 'text-white/40'
                         }`}
                       >
-                        {isOpen ? 'OPEN' : 'CLOSED'}
+                        {isOpen ? 'OPEN' : 'OFF'}
                       </span>
-                      <div className="flex items-center justify-end gap-1.5">
+                      <div className="flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(obsUrl);
+                              flash(true, `Copied OBS Browser Source URL for ${w.label}!`);
+                            } catch {
+                              flash(true, `OBS URL: ${obsUrl}`);
+                            }
+                          }}
+                          title={`Copy transparent OBS Browser Source URL (${obsUrl})`}
+                          className="rounded border border-purple-400/50 bg-purple-500/20 px-1.5 py-0.5 text-[10px] font-bold text-purple-200 hover:bg-purple-500/35 inline-flex items-center gap-0.5"
+                        >
+                          <Tv className="h-2.5 w-2.5" />
+                          OBS
+                        </button>
                         <button
                           type="button"
                           onClick={() => void handleToggleWindow(w.id)}
                           title={isOpen ? 'Close Window' : 'Open Window'}
                           className={`rounded border px-1.5 py-0.5 text-[10px] font-bold transition ${
                             isOpen
-                              ? 'border-white/30 bg-white/10 text-white hover:bg-red-600/80 hover:border-red-400'
-                              : 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/35'
+                              ? 'border-pink-400/45 bg-pink-500/15 text-pink-200 hover:bg-red-600/80 hover:border-red-400 hover:text-white'
+                              : 'border-amber-400/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35'
                           }`}
                         >
                           {isOpen ? 'Hide' : 'Open'}
@@ -1480,7 +1615,9 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                       <div
                         key={p.id}
                         className={`grid grid-cols-[1fr_42px_38px_138px] items-center px-3 py-2 text-xs transition ${
-                          isCurrent ? 'bg-blue-600/85 font-bold text-white' : 'hover:bg-white/[0.06]'
+                          isCurrent
+                            ? 'bg-gradient-to-r from-pink-600/80 to-fuchsia-600/70 border-l-2 border-amber-400 font-bold text-white'
+                            : 'hover:bg-pink-500/10'
                         }`}
                       >
                         <span className="truncate pr-2">{p.name}</span>

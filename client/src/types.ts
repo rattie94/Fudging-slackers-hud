@@ -151,6 +151,59 @@ export interface RouteTelemetry {
   nextClimb: NextSegmentCountdown | null;
 }
 
+export interface TacticalAlert {
+  id: string;
+  kind: 'attack' | 'split' | 'climb' | 'sprint' | 'ttt_rotate' | 'ttt_drop';
+  severity: 'info' | 'warn' | 'danger';
+  title: string;
+  detail: string;
+  ts: number;
+}
+
+export interface TacticalTelemetry {
+  wPrimeMaxJ: number;
+  wPrimeBalJ: number;
+  wPrimePct: number;
+  wPrimeMinPct: number;
+  matchesBurned: number;
+  recoveryEtaSec: number | null;
+  draftZone: 'sweet_spot' | 'partial' | 'wind';
+  draftSavedWatts: number;
+  draftSavedKj: number;
+  normalizedPowerW: number;
+  avgPowerW: number;
+  peak5sW: number;
+  peak1mW: number;
+  peak5mW: number;
+  packAvgWkg: number;
+  activeAlerts: TacticalAlert[];
+}
+
+export interface TttState {
+  active: boolean;
+  pullTargetSec: number;
+  pullElapsedSec: number;
+  frontRiderName: string | null;
+  frontRiderWkg: number | null;
+  blobSpreadM: number;
+  droppedRiders: Array<{ name: string; gapM: number; gapSec: number }>;
+  rotateNow: boolean;
+  rotationCount: number;
+}
+
+export interface SquadMember {
+  id: string;
+  roomCode: string;
+  name: string;
+  powerW: number;
+  wkg: number;
+  wPrimePct: number;
+  powerUp: string | null;
+  gapSec: number;
+  callout: string | null;
+  updatedAt: number;
+}
+
 export interface ChaseTelemetry {
   timestamp: number;
   source: TelemetrySource;
@@ -204,6 +257,12 @@ export interface ChaseTelemetry {
   route: RouteTelemetry;
   roster: RosterRider[];
   matchup: MatchupState;
+  tactical?: TacticalTelemetry;
+  ttt?: TttState;
+  squad?: {
+    roomCode: string | null;
+    members: SquadMember[];
+  };
 }
 
 export interface ZwiftEventSubgroup {

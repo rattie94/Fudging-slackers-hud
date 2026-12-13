@@ -17,7 +17,11 @@ import type {
   SauceAthlete,
   SauceGroup,
   SauceNearbyRider,
+  SquadMember,
+  TacticalAlert,
+  TacticalTelemetry,
   TimingRow,
+  TttState,
 } from '../types.js';
 
 export const DEFAULT_CHASE_CONFIG: ChaseConfig = {
@@ -482,6 +486,34 @@ export class ChaseEngine {
   private lastPairedGapUpdateMs = 0;
   private smoothedClosingSecPerKm: number | null = null;
   private manualGapOverride = false;
+
+  // Tactical W'bal, Draft kJ, Power Peaks, Attack/Split, TTT & Squad state
+  private wPrimeMaxJ = 20000;
+  private wPrimeBalJ = 20000;
+  private wPrimeMinPct = 100;
+  private matchesBurned = 0;
+  private currentMatchDrainJ = 0;
+  private inMatchBurn = false;
+  private draftSavedKj = 0;
+  private powerHistory1s: number[] = [];
+  private powerSumTotal = 0;
+  private powerSampleCount = 0;
+  private np30RollingSum4 = 0;
+  private np30Count = 0;
+  private peak5sW = 0;
+  private peak1mW = 0;
+  private peak5mW = 0;
+  private prevClosestAheadM: number | null = null;
+  private tacticalAlerts: TacticalAlert[] = [];
+  private tttActive = false;
+  private tttPullTargetSec = 45;
+  private tttPullElapsedSec = 0;
+  private tttLastFrontRiderId: number | null = null;
+  private tttRotationCount = 0;
+  private squadRoomCode: string | null = null;
+  private squadLocalPowerUp: string | null = null;
+  private squadLocalCallout: string | null = null;
+  private squadMembers = new Map<string, SquadMember>();
 
   constructor(initial?: Partial<ChaseConfig>, store?: LocalStore) {
     this.store = store;
@@ -1501,7 +1533,377 @@ export class ChaseEngine {
       this.liveGapSource = 'pace';
       this.liveGapDistanceM = null;
     }
+    this.tickTacticalAndTtt(dtSec, now);
     return this.getTelemetry();
+  }
+
+  public updateTttConfig(patch: { active?: boolean; pullTargetSec?: number }) {
+    if (patch.active !== undefined) {
+      this.tttActive = Boolean(patch.active);
+      if (this.tttActive) {
+        this.tttPullElapsedSec = 0;
+      }
+    }
+    if (typeof patch.pullTargetSec === 'number' && Number.isFinite(patch.pullTargetSec)) {
+      this.tttPullTargetSec = Math.max(10, Math.min(300, Math.round(patch.pullTargetSec)));
+    }
+  }
+
+  public triggerTttRotate() {
+    this.tttPullElapsedSec = 0;
+    this.tttRotationCount += 1;
+    this.pushTacticalAlert('ttt_rotate', 'info', 'ROTATE NOW!', `Pull #${this.tttRotationCount} complete — next rider up!`);
+  }
+
+  public resetTtt() {
+    this.tttPullElapsedSec = 0;
+    this.tttRotationCount = 0;
+    this.tttLastFrontRiderId = null;
+  }
+
+  public resetTacticalSession() {
+    this.wPrimeBalJ = this.wPrimeMaxJ;
+    this.wPrimeMinPct = 100;
+    this.matchesBurned = 0;
+    this.currentMatchDrainJ = 0;
+    this.inMatchBurn = false;
+    this.draftSavedKj = 0;
+    this.powerHistory1s = [];
+    this.powerSumTotal = 0;
+    this.powerSampleCount = 0;
+    this.np30RollingSum4 = 0;
+    this.np30Count = 0;
+    this.peak5sW = 0;
+    this.peak1mW = 0;
+    this.peak5mW = 0;
+    this.tacticalAlerts = [];
+  }
+
+  public setSquadRoom(roomCode: string | null) {
+    const clean = roomCode ? roomCode.trim().toUpperCase().slice(0, 20) : null;
+    this.squadRoomCode = clean || null;
+    if (!this.squadRoomCode) {
+      this.squadMembers.clear();
+    }
+  }
+
+  public setLocalSquadStatus(patch: { powerUp?: string | null; callout?: string | null }) {
+    if (patch.powerUp !== undefined) this.squadLocalPowerUp = patch.powerUp;
+    if (patch.callout !== undefined) this.squadLocalCallout = patch.callout;
+  }
+
+  public upsertSquadMember(member: Omit<SquadMember, 'updatedAt'>) {
+    const key = `${member.roomCode}:${member.id}`;
+    this.squadMembers.set(key, { ...member, updatedAt: Date.now() });
+  }
+
+  private pushTacticalAlert(
+    kind: TacticalAlert['kind'],
+    severity: TacticalAlert['severity'],
+    title: string,
+    detail: string
+  ) {
+    const now = Date.now();
+    // Deduplicate same alert kind within 6 seconds
+    if (this.tacticalAlerts.some((a) => a.kind === kind && now - a.ts < 6000)) {
+      return;
+    }
+    this.tacticalAlerts.unshift({
+      id: `${kind}-${now}`,
+      kind,
+      severity,
+      title,
+      detail,
+      ts: now,
+    });
+    if (this.tacticalAlerts.length > 6) {
+      this.tacticalAlerts = this.tacticalAlerts.slice(0, 6);
+    }
+  }
+
+  private tickTacticalAndTtt(dtSec: number, now: number) {
+    const dt = Math.max(0.1, Math.min(5, dtSec));
+    const powerW = Math.max(0, Math.round(this.watching.state.power || this.config.powerW || 0));
+    const cp = Math.max(120, Math.round(this.watching.ftp || 260));
+
+    // 1. Skiba W'bal Model
+    if (powerW > cp) {
+      const drain = (powerW - cp) * dt;
+      this.wPrimeBalJ = Math.max(0, this.wPrimeBalJ - drain);
+      this.currentMatchDrainJ += drain;
+      if (!this.inMatchBurn && this.currentMatchDrainJ >= 1500) {
+        this.inMatchBurn = true;
+        this.matchesBurned += 1;
+      }
+    } else {
+      const dcp = Math.max(1, cp - powerW);
+      const tau = 546 * Math.exp(-0.01 * dcp) + 316;
+      const deficit = this.wPrimeMaxJ - this.wPrimeBalJ;
+      this.wPrimeBalJ = Math.min(this.wPrimeMaxJ, this.wPrimeMaxJ - deficit * Math.exp(-dt / tau));
+      if (this.currentMatchDrainJ > 0) {
+        this.currentMatchDrainJ = Math.max(0, this.currentMatchDrainJ - 250 * dt);
+        if (this.currentMatchDrainJ === 0) this.inMatchBurn = false;
+      }
+    }
+    const wPct = Number(((this.wPrimeBalJ / this.wPrimeMaxJ) * 100).toFixed(1));
+    if (wPct < this.wPrimeMinPct) this.wPrimeMinPct = wPct;
+
+    // 2. Power Peaks (5s / 1m / 5m) & Normalized Power
+    if (powerW > 0) {
+      this.powerHistory1s.push(powerW);
+      if (this.powerHistory1s.length > 300) this.powerHistory1s.shift();
+      this.powerSumTotal += powerW;
+      this.powerSampleCount += 1;
+
+      const avgTail = (len: number) => {
+        if (this.powerHistory1s.length < len) return 0;
+        let s = 0;
+        for (let i = this.powerHistory1s.length - len; i < this.powerHistory1s.length; i++) {
+          s += this.powerHistory1s[i];
+        }
+        return Math.round(s / len);
+      };
+      this.peak5sW = Math.max(this.peak5sW, avgTail(5));
+      this.peak1mW = Math.max(this.peak1mW, avgTail(60));
+      this.peak5mW = Math.max(this.peak5mW, avgTail(300));
+      if (this.powerHistory1s.length >= 30) {
+        const avg30 = avgTail(30);
+        this.np30RollingSum4 += Math.pow(avg30, 4);
+        this.np30Count += 1;
+      }
+    }
+
+    // 3. Draft Energy Saved (kJ)
+    const draftPct = Math.max(0, Math.min(40, this.watching.state.draft || 0));
+    const draftSavedWatts =
+      powerW > 20 && draftPct > 0
+        ? Math.min(135, Math.round(powerW * (draftPct / Math.max(50, 100 - draftPct))))
+        : 0;
+    if (draftSavedWatts > 0 && (this.watching.state.speed || 0) > 5) {
+      this.draftSavedKj = Number((this.draftSavedKj + (draftSavedWatts * dt) / 1000).toFixed(1));
+    }
+
+    // 4. Live Attack & Split Detection + TTT Pull Tracking
+    const activeNearby =
+      this.nearby.length > 0
+        ? this.nearby
+        : this.status.source === 'simulator'
+          ? this.buildSimulatedNearby()
+          : [];
+    const speedMps = Math.max(5, (this.watching.state.speed || 32) / 3.6);
+    const others = activeNearby
+      .filter((r) => !r.isWatching)
+      .map((r) => ({
+        ...r,
+        offsetM: r.gapMeters !== undefined ? r.gapMeters : -r.gapSec * speedMps,
+      }));
+
+    const packRiders = others.filter((r) => Math.abs(r.offsetM) <= 18 && r.wkg !== null);
+    const packAvgWkg =
+      packRiders.length > 0
+        ? packRiders.reduce((acc, r) => acc + (r.wkg ?? 0), 0) / packRiders.length
+        : this.watching.weightKg && this.watching.weightKg > 0
+          ? powerW / this.watching.weightKg
+          : 2.8;
+
+    // Detect rider attacking ahead (+1.5 W/kg over pack avg & >= 4.5 W/kg)
+    const attacker = others.find(
+      (r) =>
+        r.offsetM >= -2 &&
+        r.offsetM <= 25 &&
+        r.wkg !== null &&
+        r.wkg >= 4.5 &&
+        r.wkg >= packAvgWkg + 1.5
+    );
+    if (attacker && attacker.wkg !== null) {
+      const surge = Number((attacker.wkg - packAvgWkg).toFixed(1));
+      this.pushTacticalAlert(
+        'attack',
+        'danger',
+        `ATTACK: ${attacker.fullName}`,
+        `${attacker.wkg.toFixed(1)} w/kg (+${surge} over pack)`
+      );
+    }
+
+    // Detect split opening right in front of you (previously < 3m, now 3.5..18m)
+    const aheadRiders = others.filter((r) => r.offsetM > 0.5).sort((a, b) => a.offsetM - b.offsetM);
+    const closestAhead = aheadRiders[0];
+    if (closestAhead) {
+      if (
+        this.prevClosestAheadM !== null &&
+        this.prevClosestAheadM <= 3.0 &&
+        closestAhead.offsetM >= 3.5 &&
+        closestAhead.offsetM <= 18
+      ) {
+        this.pushTacticalAlert(
+          'split',
+          'warn',
+          `GAP OPENING: ${closestAhead.offsetM.toFixed(1)}m`,
+          `Close onto ${closestAhead.fullName} now!`
+        );
+      }
+      this.prevClosestAheadM = closestAhead.offsetM;
+    } else {
+      this.prevClosestAheadM = null;
+    }
+
+    // TTT front rider pull timer & tail drop tracking
+    if (this.tttActive) {
+      const blob = others.filter((r) => Math.abs(r.offsetM) <= 60);
+      const frontMost = blob.reduce<(typeof blob)[number] | null>(
+        (best, r) => (!best || r.offsetM > best.offsetM ? r : best),
+        null
+      );
+      const frontId = frontMost && frontMost.offsetM > 0.5 ? frontMost.athleteId : this.watching.id;
+      if (this.tttLastFrontRiderId !== null && this.tttLastFrontRiderId !== frontId) {
+        this.tttPullElapsedSec = 0;
+        this.tttRotationCount += 1;
+      }
+      this.tttLastFrontRiderId = frontId;
+      this.tttPullElapsedSec = Number((this.tttPullElapsedSec + dt).toFixed(1));
+
+      if (this.tttPullElapsedSec >= this.tttPullTargetSec) {
+        this.pushTacticalAlert(
+          'ttt_rotate',
+          'warn',
+          'TTT ROTATE NOW!',
+          `Pull hit ${this.tttPullTargetSec}s — swing off cleanly`
+        );
+      }
+      const dropped = blob.filter((r) => r.offsetM < -10);
+      if (dropped.length > 0) {
+        this.pushTacticalAlert(
+          'ttt_drop',
+          'danger',
+          `RIDER SLIPPING: ${dropped[0].fullName}`,
+          `${Math.abs(Math.round(dropped[0].offsetM))}m off the back — ease 0.2 w/kg`
+        );
+      }
+    }
+
+    // Prune expired alerts (> 9s old)
+    this.tacticalAlerts = this.tacticalAlerts.filter((a) => now - a.ts <= 9000);
+
+    // Auto-sync local rider into active FS Squad Room & prune > 35s stale members
+    if (this.squadRoomCode) {
+      const myWkg =
+        this.watching.weightKg && this.watching.weightKg > 0
+          ? Number((powerW / this.watching.weightKg).toFixed(2))
+          : Number((powerW / 75).toFixed(2));
+      this.upsertSquadMember({
+        id: String(this.watching.id || 'local'),
+        roomCode: this.squadRoomCode,
+        name: this.watching.fullName || 'You',
+        powerW,
+        wkg: myWkg,
+        wPrimePct: wPct,
+        powerUp: this.squadLocalPowerUp,
+        gapSec: 0,
+        callout: this.squadLocalCallout,
+      });
+      for (const [k, m] of this.squadMembers.entries()) {
+        if (now - m.updatedAt > 35_000 || m.roomCode !== this.squadRoomCode) {
+          this.squadMembers.delete(k);
+        }
+      }
+    }
+  }
+
+  private buildTacticalTelemetry(activeNearby: SauceNearbyRider[]): TacticalTelemetry {
+    const powerW = Math.max(0, Math.round(this.watching.state.power || this.config.powerW || 0));
+    const cp = Math.max(120, Math.round(this.watching.ftp || 260));
+    const draftPct = Math.max(0, Math.min(40, this.watching.state.draft || 0));
+    const draftSavedWatts =
+      powerW > 20 && draftPct > 0
+        ? Math.min(135, Math.round(powerW * (draftPct / Math.max(50, 100 - draftPct))))
+        : 0;
+    const draftZone: TacticalTelemetry['draftZone'] =
+      draftPct >= 18 ? 'sweet_spot' : draftPct >= 6 ? 'partial' : 'wind';
+
+    const wPct = Number(((this.wPrimeBalJ / this.wPrimeMaxJ) * 100).toFixed(1));
+    let recoveryEtaSec: number | null = null;
+    if (wPct < 90 && powerW < cp) {
+      const dcp = Math.max(1, cp - powerW);
+      const tau = 546 * Math.exp(-0.01 * dcp) + 316;
+      const targetDeficit = this.wPrimeMaxJ * 0.1;
+      const curDeficit = Math.max(targetDeficit + 1, this.wPrimeMaxJ - this.wPrimeBalJ);
+      recoveryEtaSec = Math.max(1, Math.round(tau * Math.log(curDeficit / targetDeficit)));
+    }
+
+    const avgPowerW =
+      this.powerSampleCount > 0 ? Math.round(this.powerSumTotal / this.powerSampleCount) : powerW;
+    const normalizedPowerW =
+      this.np30Count > 0 ? Math.round(Math.pow(this.np30RollingSum4 / this.np30Count, 0.25)) : avgPowerW;
+
+    const wkgSamples = activeNearby.filter((r) => !r.isWatching && r.wkg !== null);
+    const packAvgWkg =
+      wkgSamples.length > 0
+        ? Number((wkgSamples.reduce((s, r) => s + (r.wkg ?? 0), 0) / wkgSamples.length).toFixed(2))
+        : 0;
+
+    return {
+      wPrimeMaxJ: this.wPrimeMaxJ,
+      wPrimeBalJ: Math.round(this.wPrimeBalJ),
+      wPrimePct: wPct,
+      wPrimeMinPct: this.wPrimeMinPct,
+      matchesBurned: this.matchesBurned,
+      recoveryEtaSec,
+      draftZone,
+      draftSavedWatts,
+      draftSavedKj: this.draftSavedKj,
+      normalizedPowerW,
+      avgPowerW,
+      peak5sW: this.peak5sW || powerW,
+      peak1mW: this.peak1mW || avgPowerW,
+      peak5mW: this.peak5mW || avgPowerW,
+      packAvgWkg,
+      activeAlerts: [...this.tacticalAlerts],
+    };
+  }
+
+  private buildTttState(activeNearby: SauceNearbyRider[]): TttState {
+    const speedMps = Math.max(5, (this.watching.state.speed || 35) / 3.6);
+    const blob = activeNearby
+      .filter((r) => !r.isWatching)
+      .map((r) => ({
+        ...r,
+        offsetM: r.gapMeters !== undefined ? r.gapMeters : -r.gapSec * speedMps,
+      }))
+      .filter((r) => Math.abs(r.offsetM) <= 60);
+
+    const offsets = [0, ...blob.map((r) => r.offsetM)];
+    const spread = Math.round(Math.max(...offsets) - Math.min(...offsets));
+    const front = blob.reduce<(typeof blob)[number] | null>(
+      (best, r) => (!best || r.offsetM > best.offsetM ? r : best),
+      null
+    );
+    const isMeFront = !front || front.offsetM <= 0.5;
+    const myWkg =
+      this.watching.weightKg && this.watching.weightKg > 0
+        ? Number(((this.watching.state.power || 0) / this.watching.weightKg).toFixed(2))
+        : null;
+
+    const droppedRiders = blob
+      .filter((r) => r.offsetM < -10)
+      .sort((a, b) => a.offsetM - b.offsetM)
+      .slice(0, 4)
+      .map((r) => ({
+        name: r.fullName,
+        gapM: Math.abs(Math.round(r.offsetM)),
+        gapSec: Math.abs(Math.round(r.gapSec)),
+      }));
+
+    return {
+      active: this.tttActive,
+      pullTargetSec: this.tttPullTargetSec,
+      pullElapsedSec: Math.round(this.tttPullElapsedSec),
+      frontRiderName: isMeFront ? this.watching.fullName : front!.fullName,
+      frontRiderWkg: isMeFront ? myWkg : front!.wkg,
+      blobSpreadM: spread,
+      droppedRiders,
+      rotateNow: this.tttActive && this.tttPullElapsedSec >= this.tttPullTargetSec,
+      rotationCount: this.tttRotationCount,
+    };
   }
 
   private buildWatchingAthlete(): SauceAthlete {
@@ -1796,6 +2198,12 @@ export class ChaseEngine {
       route: this.buildRouteTelemetry(),
       roster: [...this.roster],
       matchup: { ...this.matchup },
+      tactical: this.buildTacticalTelemetry(activeNearby),
+      ttt: this.buildTttState(activeNearby),
+      squad: {
+        roomCode: this.squadRoomCode,
+        members: Array.from(this.squadMembers.values()).sort((a, b) => a.gapSec - b.gapSec),
+      },
     };
   }
 }

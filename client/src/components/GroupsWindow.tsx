@@ -6,6 +6,7 @@ import { formatMinSecSigned } from '../utils/format';
 import {
   getReadableTextShadow,
   hexToRgba,
+  isObsBroadcastMode,
   useGlobalHudPrefs,
   usePanelTheme,
 } from '../utils/panelTheme';
@@ -31,10 +32,10 @@ export const GroupsWindow: React.FC<GroupsWindowProps> = ({
   const isImp = prefs.units === 'imperial';
 
   const { theme, updateTheme, resetTheme } = usePanelTheme('groups', {
-    bgColor: '#120718',
+    bgColor: '#120616',
     bgOpacity: 0,
-    borderColor: '#ec4899',
-    accentColor: '#38bdf8',
+    borderColor: '#ff1f8e',
+    accentColor: '#f5b700',
     textColor: '#ffffff',
     showBorders: true,
     autoHideHeader: true,
@@ -53,7 +54,7 @@ export const GroupsWindow: React.FC<GroupsWindowProps> = ({
   const groups = telemetry.peloton?.groups ?? [];
   const noBg = theme.bgOpacity <= 1;
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const hideHeader = theme.autoHideHeader && !styleOpen;
+  const hideHeader = isObsBroadcastMode() || (theme.autoHideHeader && !styleOpen);
 
   return (
     <div

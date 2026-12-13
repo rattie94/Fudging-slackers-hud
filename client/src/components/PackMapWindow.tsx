@@ -5,6 +5,7 @@ import { PanelAppearanceBar } from './PanelAppearanceBar';
 import {
   getReadableTextShadow,
   hexToRgba,
+  isObsBroadcastMode,
   usePanelTheme,
 } from '../utils/panelTheme';
 
@@ -37,10 +38,10 @@ export const PackMapWindow: React.FC<PackMapWindowProps> = ({
   const isElectron = Boolean(window.electronOverlay?.isElectron);
 
   const { theme, updateTheme, resetTheme } = usePanelTheme('map', {
-    bgColor: '#0b121a',
+    bgColor: '#120616',
     bgOpacity: 40,
-    borderColor: '#22d3ee',
-    accentColor: '#38bdf8',
+    borderColor: '#ff1f8e',
+    accentColor: '#f5b700',
     textColor: '#ffffff',
     showBorders: true,
     autoHideHeader: true,
@@ -61,7 +62,7 @@ export const PackMapWindow: React.FC<PackMapWindowProps> = ({
   const trail = telemetry.peloton?.trail ?? [];
   const noBg = theme.bgOpacity <= 1;
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const hideHeader = theme.autoHideHeader && !styleOpen;
+  const hideHeader = isObsBroadcastMode() || (theme.autoHideHeader && !styleOpen);
 
   // Map meters (dxM = right, dzM = forward/up) into SVG 200x200 space centered at (100,100)
   const scale = 88 / rangeM;

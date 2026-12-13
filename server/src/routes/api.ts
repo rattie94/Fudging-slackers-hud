@@ -464,5 +464,98 @@ export function createApiRouter(
     res.json(telemetry);
   });
 
+  // TTT Pull Rotation controls
+  router.post('/ttt/config', (req, res) => {
+    const { active, pullTargetSec, action } = (req.body ?? {}) as {
+      active?: boolean;
+      pullTargetSec?: number;
+      action?: 'rotate' | 'reset';
+    };
+    if (action === 'rotate') engine.triggerTttRotate();
+    else if (action === 'reset') engine.resetTtt();
+    else engine.updateTttConfig({ active, pullTargetSec });
+    onBroadcast();
+    res.json({ success: true, telemetry: engine.getTelemetry() });
+  });
+
+  // Tactical W'bal / Power / Draft session reset
+  router.post('/tactical/reset', (_req, res) => {
+    engine.resetTacticalSession();
+    onBroadcast();
+    res.json({ success: true, telemetry: engine.getTelemetry() });
+  });
+
+  // Shared Fudging Slackers Squad Room (LAN / Teammate Live Sync)
+  router.post('/squad/room', (req, res) => {
+    const { roomCode, powerUp, callout } = (req.body ?? {}) as {
+      roomCode?: string | null;
+      powerUp?: string | null;
+      callout?: string | null;
+    };
+    if (roomCode !== undefined) engine.setSquadRoom(roomCode);
+    if (powerUp !== undefined || callout !== undefined) {
+      engine.setLocalSquadStatus({ powerUp, callout });
+    }
+    onBroadcast();
+    res.json({ success: true, telemetry: engine.getTelemetry() });
+  });
+
+  router.post('/squad/sync', (req, res) => {
+    const { id, roomCode, name, powerW, wkg, wPrimePct, powerUp, gapSec, callout } = (req.body ?? {}) as {
+      id?: string;
+      roomCode?: string;
+      name?: string;
+      powerW?: number;
+      wkg?: number;
+      wPrimePct?: number;
+      powerUp?: string | null;
+      gapSec?: number;
+      callout?: string | null;
+    };
+    if (!roomCode || !id || !name) {
+      res.status(400).json({ error: 'roomCode, id, and name are required' });
+      return;
+    }
+    engine.upsertSquadMember({
+      id: String(id),
+      roomCode: String(roomCode).trim().toUpperCase(),
+      name: String(name).trim(),
+      powerW: Number(powerW) || 0,
+      wkg: Number(wkg) || 0,
+      wPrimePct: Number(wPrimePct ?? 100),
+      powerUp: powerUp ?? null,
+      gapSec: Number(gapSec) || 0,
+      callout: callout ?? null,
+    });
+    onBroadcast();
+    res.json({ success: true, squad: engine.getTelemetry().squad });
+  });
+
+  // Auto-Updater check against public GitHub Releases
+  router.get('/app/update-check', async (_req, res) => {
+    const currentVersion = '1.0.0';
+    try {
+      const resp = await fetch(
+        'https://api.github.com/repos/rattie94/Fudging-slackers-hud/releases/latest',
+        { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Fudging-Slacker-Hud' } }
+      );
+      if (!resp.ok) {
+        res.json({ currentVersion, updateAvailable: false, latestVersion: currentVersion, url: 'https://github.com/rattie94/Fudging-slackers-hud/releases' });
+        return;
+      }
+      const data = (await resp.json()) as { tag_name?: string; html_url?: string; name?: string };
+      const latest = (data.tag_name || '').replace(/^v/i, '').trim() || currentVersion;
+      res.json({
+        currentVersion,
+        latestVersion: latest,
+        updateAvailable: latest !== currentVersion,
+        releaseName: data.name || data.tag_name || latest,
+        url: data.html_url || 'https://github.com/rattie94/Fudging-slackers-hud/releases',
+      });
+    } catch {
+      res.json({ currentVersion, updateAvailable: false, latestVersion: currentVersion, url: 'https://github.com/rattie94/Fudging-slackers-hud/releases' });
+    }
+  });
+
   return router;
 }

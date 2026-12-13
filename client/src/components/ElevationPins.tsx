@@ -49,14 +49,14 @@ export const DEFAULT_PIN_SETTINGS: PinSettings = {
   pinSize: 1,
   colorByCategory: false,
   showMyPin: true,
-  myPinColor: '#ff430e',
+  myPinColor: '#ff1f8e',
   showTeamMembers: true,
-  teamColor: '#ff0080',
+  teamColor: '#f5b700',
   teamTagFilter: '(FS)',
   showMarkedRiders: true,
-  markedColor: '#9cb7ec',
+  markedColor: '#c084fc',
   showFollowing: false,
-  followingColor: '#ff0080',
+  followingColor: '#ff1f8e',
   showRobopacers: false,
   robopacerShowGap: false,
   showLeadersSweepers: false,
@@ -368,25 +368,25 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
   onClose,
 }) => {
   return (
-    <div className="border-t border-white/15 bg-[#07070b]/98 text-zinc-100 text-xs overflow-y-auto max-h-[520px]">
+    <div className="border-t border-pink-500/35 bg-[#120616]/98 text-zinc-100 text-xs overflow-y-auto max-h-[520px]">
       {/* Header */}
-      <div className="sticky top-0 z-10 flex items-center justify-between bg-[#1b1b20] px-4 py-2 border-b border-white/10">
+      <div className="sticky top-0 z-10 flex items-center justify-between bg-gradient-to-r from-[#240a30] via-[#1b0824] to-[#240a30] px-4 py-2 border-b border-pink-500/35">
         <div className="flex items-center gap-2">
           <img src="/fs-logo.png" alt="FS" className="h-4 w-4 object-contain" />
-          <span className="font-semibold text-sm text-white">Pins - Settings</span>
+          <span className="font-bold text-sm text-amber-300 tracking-wide">Pins - Settings</span>
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={onResetPins}
-            className="rounded border border-white/20 bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-white/20"
+            className="rounded border border-pink-500/40 bg-pink-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-pink-200 hover:bg-pink-500/25"
           >
             Reset Defaults
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="rounded p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+            className="rounded p-1 text-pink-300 hover:bg-pink-500/20 hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
@@ -405,7 +405,7 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
               step={0.1}
               value={pins.pinSize}
               onChange={(e) => onUpdatePins('pinSize', Number(e.target.value))}
-              className="flex-1 accent-sky-500"
+              className="flex-1 accent-pink-500"
             />
             <input
               type="number"
@@ -425,7 +425,7 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
             type="checkbox"
             checked={pins.colorByCategory}
             onChange={(e) => onUpdatePins('colorByCategory', e.target.checked)}
-            className="h-4 w-4 accent-sky-500"
+            className="h-4 w-4 accent-pink-500"
           />
         </label>
 
@@ -435,7 +435,7 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
             type="checkbox"
             checked={useGroupsView}
             onChange={(e) => onToggleGroupsView(e.target.checked)}
-            className="h-4 w-4 accent-sky-500"
+            className="h-4 w-4 accent-pink-500"
           />
         </label>
 
@@ -451,7 +451,7 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
               type="checkbox"
               checked={pins.showMyPin}
               onChange={(e) => onUpdatePins('showMyPin', e.target.checked)}
-              className="h-4 w-4 accent-sky-500"
+              className="h-4 w-4 accent-pink-500"
             />
             <input
               type="color"
@@ -476,7 +476,7 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
               type="checkbox"
               checked={pins.showTeamMembers}
               onChange={(e) => onUpdatePins('showTeamMembers', e.target.checked)}
-              className="h-4 w-4 accent-sky-500"
+              className="h-4 w-4 accent-pink-500"
             />
             <input
               type="color"
@@ -508,7 +508,7 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
               type="checkbox"
               checked={pins.showMarkedRiders}
               onChange={(e) => onUpdatePins('showMarkedRiders', e.target.checked)}
-              className="h-4 w-4 accent-sky-500"
+              className="h-4 w-4 accent-pink-500"
             />
             <input
               type="color"
@@ -533,7 +533,7 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
               type="checkbox"
               checked={pins.showFollowing}
               onChange={(e) => onUpdatePins('showFollowing', e.target.checked)}
-              className="h-4 w-4 accent-sky-500"
+              className="h-4 w-4 accent-pink-500"
             />
             <input
               type="color"
@@ -558,7 +558,7 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
               type="checkbox"
               checked={pins.showRobopacers}
               onChange={(e) => onUpdatePins('showRobopacers', e.target.checked)}
-              className="h-4 w-4 accent-sky-500"
+              className="h-4 w-4 accent-pink-500"
             />
             <label className="inline-flex items-center gap-1.5 cursor-pointer text-zinc-300">
               <span>show gap</span>
@@ -566,7 +566,7 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
                 type="checkbox"
                 checked={pins.robopacerShowGap}
                 onChange={(e) => onUpdatePins('robopacerShowGap', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
           </div>
@@ -579,7 +579,7 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
             type="checkbox"
             checked={pins.showLeadersSweepers}
             onChange={(e) => onUpdatePins('showLeadersSweepers', e.target.checked)}
-            className="h-4 w-4 accent-sky-500"
+            className="h-4 w-4 accent-pink-500"
           />
         </label>
 
@@ -590,7 +590,7 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
             type="checkbox"
             checked={pins.showAllRiders}
             onChange={(e) => onUpdatePins('showAllRiders', e.target.checked)}
-            className="h-4 w-4 accent-sky-500"
+            className="h-4 w-4 accent-pink-500"
           />
         </label>
 
@@ -602,7 +602,7 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
               type="checkbox"
               checked={pins.emphasizeRiders}
               onChange={(e) => onUpdatePins('emphasizeRiders', e.target.checked)}
-              className="h-4 w-4 accent-sky-500"
+              className="h-4 w-4 accent-pink-500"
             />
             <input
               type="text"
@@ -621,7 +621,7 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
             disabled={!pins.emphasizeRiders}
             checked={pins.emphasizeShowDistanceGap}
             onChange={(e) => onUpdatePins('emphasizeShowDistanceGap', e.target.checked)}
-            className="h-4 w-4 accent-sky-500 disabled:opacity-40"
+            className="h-4 w-4 accent-pink-500 disabled:opacity-40"
           />
         </label>
 
@@ -632,7 +632,7 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
             disabled={!pins.emphasizeRiders}
             checked={pins.emphasizeShowTimeGap}
             onChange={(e) => onUpdatePins('emphasizeShowTimeGap', e.target.checked)}
-            className="h-4 w-4 accent-sky-500 disabled:opacity-40"
+            className="h-4 w-4 accent-pink-500 disabled:opacity-40"
           />
         </label>
 
@@ -646,7 +646,7 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
               step={0.05}
               value={pins.badgeBgOpacity}
               onChange={(e) => onUpdatePins('badgeBgOpacity', Number(e.target.value))}
-              className="flex-1 accent-sky-500"
+              className="flex-1 accent-pink-500"
             />
             <input
               type="number"
@@ -698,7 +698,7 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
               type="checkbox"
               checked={pins.useCustomPin}
               onChange={(e) => onUpdatePins('useCustomPin', e.target.checked)}
-              className="h-4 w-4 accent-sky-500"
+              className="h-4 w-4 accent-pink-500"
             />
             <input
               type="text"

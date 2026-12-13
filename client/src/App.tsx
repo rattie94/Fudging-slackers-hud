@@ -14,7 +14,11 @@ import { RouteSidebarWindow } from './components/RouteSidebarWindow';
 import { GroupsWindow } from './components/GroupsWindow';
 import { PackMapWindow } from './components/PackMapWindow';
 import { ChatWindow } from './components/ChatWindow';
+import { TttSquadWindow } from './components/TttSquadWindow';
 import { SettingsHubWindow, type ProfileStoreSnapshot } from './components/SettingsHubWindow';
+import { useGlobalHudPrefs } from './utils/panelTheme';
+import { useVoiceTacticalCallouts } from './utils/voiceAlerts';
+import { exportDiscordRaceCard } from './utils/discordCard';
 
 const ALL_MOD_PANELS: ModPanelId[] = [
   'chasecards',
@@ -28,6 +32,7 @@ const ALL_MOD_PANELS: ModPanelId[] = [
   'groups',
   'map',
   'chat',
+  'ttt',
 ];
 
 function isModPanelId(val: string): val is ModPanelId {
@@ -98,6 +103,9 @@ export function App() {
   const searchParams = new URLSearchParams(window.location.search);
   const panelParam = searchParams.get('panel');
   const openSettingsParam = searchParams.get('settings') === '1';
+  const { prefs, updatePrefs } = useGlobalHudPrefs();
+  // Speak tactical callouts ONLY from the primary dock/controller window so multi-window Electron never double-speaks
+  useVoiceTacticalCallouts(telemetry, prefs.voiceCallouts && !panelParam);
 
   const [panelsHidden, setPanelsHidden] = useState(false);
   const [panelsMenuOpen, setPanelsMenuOpen] = useState(false);
@@ -115,6 +123,7 @@ export function App() {
     groups: false,
     map: false,
     chat: false,
+    ttt: false,
   });
   const [inlineSettingsPanel, setInlineSettingsPanel] = useState<ModPanelId | null>(null);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
@@ -403,6 +412,17 @@ export function App() {
     );
   }
 
+  if (panelParam === 'ttt') {
+    return (
+      <TttSquadWindow
+        telemetry={telemetry}
+        apiBase={apiBase || window.location.origin}
+        standaloneWindow
+        onClose={() => window.electronOverlay?.closeApp()}
+      />
+    );
+  }
+
   if (panelParam === 'vs') {
     return (
       <VsMatchupPill
@@ -500,9 +520,78 @@ export function App() {
           onToggleClickThrough={() => void handleToggleClickThrough()}
           onMinimize={() => window.electronOverlay?.minimizeApp()}
           onQuit={() => (isElectron ? window.electronOverlay?.closeApp() : setModalOpen(true))}
+          onExportRaceCard={async () => {
+            await exportDiscordRaceCard(telemetry);
+          }}
           onPanelsMenuChange={setPanelsMenuOpen}
           onStyleDrawerChange={setDockStyleOpen}
         />
+
+        {/* Android / Mobile Handlebar Remote Bar (large sweat/glove-friendly FS controls when on mobile/browser) */}
+        {!isElectron && (
+          <div className="rounded-2xl border border-pink-500/45 bg-gradient-to-r from-[#22092e]/95 via-[#15061c]/95 to-[#22092e]/95 p-2.5 shadow-[0_0_20px_rgba(255,31,142,0.22)]">
+            <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-widest text-amber-300 mb-2 px-1">
+              <span>FS HANDLEBAR REMOTE</span>
+              <span className="font-mono-tabular text-pink-300">
+                {Math.round(telemetry.watching.state.power)}W • W&apos; {Math.round(telemetry.tactical?.wPrimePct ?? 100)}% • Draft {(telemetry.tactical?.draftSavedKj ?? 0).toFixed(0)}kJ
+              </span>
+            </div>
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+              <button
+                type="button"
+                onClick={async () => {
+                  await fetch(`${(apiBase || window.location.origin).replace(/\/$/, '')}/api/ttt/config`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'rotate' }),
+                  });
+                }}
+                className="cursor-pointer rounded-xl border border-pink-400 bg-pink-600/80 py-2.5 text-xs font-black uppercase text-white active:scale-95 transition"
+              >
+                TTT Rotate
+              </button>
+              <button
+                type="button"
+                onClick={() => void sendAction('nudge', -5)}
+                className="cursor-pointer rounded-xl border border-amber-400/70 bg-amber-500/20 py-2.5 text-xs font-black uppercase text-amber-200 active:scale-95 transition"
+              >
+                Gap -5s
+              </button>
+              <button
+                type="button"
+                onClick={() => void sendAction('nudge', 5)}
+                className="cursor-pointer rounded-xl border border-amber-400/70 bg-amber-500/20 py-2.5 text-xs font-black uppercase text-amber-200 active:scale-95 transition"
+              >
+                Gap +5s
+              </button>
+              <button
+                type="button"
+                onClick={() => void setWatchTarget('self')}
+                className="cursor-pointer rounded-xl border border-fuchsia-400/60 bg-fuchsia-500/20 py-2.5 text-xs font-black uppercase text-fuchsia-200 active:scale-95 transition"
+              >
+                Watch Me
+              </button>
+              <button
+                type="button"
+                onClick={() => updatePrefs({ voiceCallouts: !prefs.voiceCallouts })}
+                className={`cursor-pointer rounded-xl border py-2.5 text-xs font-black uppercase active:scale-95 transition ${
+                  prefs.voiceCallouts
+                    ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
+                    : 'border-pink-500/40 bg-black/40 text-zinc-300'
+                }`}
+              >
+                Voice {prefs.voiceCallouts ? 'ON' : 'OFF'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void exportDiscordRaceCard(telemetry)}
+                className="cursor-pointer rounded-xl border border-amber-300 bg-gradient-to-r from-pink-600 to-amber-500 py-2.5 text-xs font-black uppercase text-white active:scale-95 transition"
+              >
+                Race Card
+              </button>
+            </div>
+          </div>
+        )}
 
         {clickThrough && (
           <div className="rounded border border-amber-500/40 bg-[#120616]/95 px-3 py-1 text-center text-[10px] font-mono-tabular uppercase tracking-widest text-amber-300">
@@ -568,6 +657,14 @@ export function App() {
                 telemetry={telemetry}
                 onRefresh={forceRefresh}
                 onClose={() => setOpenPanels((p) => ({ ...p, chat: false }))}
+              />
+            )}
+
+            {openPanels.ttt && (
+              <TttSquadWindow
+                telemetry={telemetry}
+                apiBase={apiBase || window.location.origin}
+                onClose={() => setOpenPanels((p) => ({ ...p, ttt: false }))}
               />
             )}
 

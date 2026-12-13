@@ -19,6 +19,9 @@ export interface GlobalHudPrefs {
   autoLapEnabled: boolean;
   autoLapIntervalKm: number;
   colorDeficiency: boolean;
+  voiceCallouts: boolean;
+  attackAlerts: boolean;
+  autoZoomSegments: boolean;
 }
 
 export interface ThemePreset {
@@ -43,16 +46,41 @@ export const ALL_THEME_PANEL_KEYS = [
   'groups',
   'map',
   'chat',
+  'ttt',
 ] as const;
 
 export const THEME_PRESETS: ThemePreset[] = [
   {
     id: 'fs-neon',
-    name: 'FS Neon',
-    bgColor: '#120718',
-    borderColor: '#ec4899',
+    name: 'FS Signature',
+    bgColor: '#120616',
+    borderColor: '#ff1f8e',
     accentColor: '#f5b700',
     textColor: '#ffffff',
+  },
+  {
+    id: 'fs-electric',
+    name: 'FS Electric',
+    bgColor: '#160726',
+    borderColor: '#d946ef',
+    accentColor: '#22d3ee',
+    textColor: '#ffffff',
+  },
+  {
+    id: 'fs-gold',
+    name: 'FS Gold Rush',
+    bgColor: '#180914',
+    borderColor: '#f5b700',
+    accentColor: '#ff1f8e',
+    textColor: '#fffbeb',
+  },
+  {
+    id: 'ultra-violet',
+    name: 'FS Violet',
+    bgColor: '#140920',
+    borderColor: '#a855f7',
+    accentColor: '#f5b700',
+    textColor: '#faf5ff',
   },
   {
     id: 'cyan-ice',
@@ -63,43 +91,19 @@ export const THEME_PRESETS: ThemePreset[] = [
     textColor: '#f0f9ff',
   },
   {
-    id: 'toxic-lime',
-    name: 'Toxic Lime',
-    bgColor: '#08160d',
-    borderColor: '#84cc16',
-    accentColor: '#34d399',
-    textColor: '#f7fee7',
-  },
-  {
-    id: 'fire',
-    name: 'Fire',
-    bgColor: '#1a0b08',
-    borderColor: '#f97316',
-    accentColor: '#fbbf24',
-    textColor: '#fff7ed',
-  },
-  {
-    id: 'ultra-violet',
-    name: 'Violet',
-    bgColor: '#140920',
-    borderColor: '#a855f7',
-    accentColor: '#e879f9',
-    textColor: '#faf5ff',
-  },
-  {
     id: 'stealth',
     name: 'Stealth',
     bgColor: '#0d0e12',
     borderColor: '#e4e4e7',
-    accentColor: '#fbbf24',
+    accentColor: '#f5b700',
     textColor: '#ffffff',
   },
 ];
 
 export const DEFAULT_PANEL_THEME: PanelTheme = {
-  bgColor: '#120718',
+  bgColor: '#120616',
   bgOpacity: 0,
-  borderColor: '#ec4899',
+  borderColor: '#ff1f8e',
   accentColor: '#f5b700',
   textColor: '#ffffff',
   showBorders: true,
@@ -115,7 +119,18 @@ export const DEFAULT_GLOBAL_PREFS: GlobalHudPrefs = {
   autoLapEnabled: false,
   autoLapIntervalKm: 5,
   colorDeficiency: false,
+  voiceCallouts: false,
+  attackAlerts: true,
+  autoZoomSegments: true,
 };
+
+export function isObsBroadcastMode(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get('obs') === '1';
+  } catch {
+    return false;
+  }
+}
 
 const GLOBAL_PREFS_KEY = 'fshud-global-prefs-v1';
 

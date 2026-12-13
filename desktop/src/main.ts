@@ -25,7 +25,8 @@ type PanelId =
   | 'nearby'
   | 'groups'
   | 'map'
-  | 'chat';
+  | 'chat'
+  | 'ttt';
 
 const ALL_PANEL_IDS: PanelId[] = [
   'settings',
@@ -37,6 +38,7 @@ const ALL_PANEL_IDS: PanelId[] = [
   'groups',
   'map',
   'chat',
+  'ttt',
   'chasecards',
   'chasehud',
   'vs',
@@ -81,6 +83,7 @@ const PANEL_DEFAULTS: Record<
   groups: { title: 'Fudging Slacker Hud - Groups', width: 330, height: 290, minW: 250, minH: 180 },
   map: { title: 'Fudging Slacker Hud - Live Pack Map', width: 280, height: 260, minW: 200, minH: 190 },
   chat: { title: 'Fudging Slacker Hud - Live Chat', width: 330, height: 240, minW: 230, minH: 150 },
+  ttt: { title: 'Fudging Slacker Hud - TTT & Squad', width: 340, height: 320, minW: 280, minH: 220 },
 };
 
 function getAppPaths() {
@@ -140,30 +143,52 @@ function saveWindowBounds(id: string, win: BrowserWindow) {
 }
 
 function getDefaultProfileStore(): ProfileStore {
+  const now = Date.now();
   return {
     activeProfileId: 'default',
     lockPositions: false,
     profiles: [
       {
         id: 'default',
-        name: 'Default',
+        name: 'Default FS',
         openPanels: ['livedata', 'nearby', 'route'],
         bounds: {},
-        updatedAt: Date.now(),
+        updatedAt: now,
       },
       {
-        id: 'race-hud',
-        name: 'Full Race HUD',
-        openPanels: ['livedata', 'packradar', 'routecard', 'nearby', 'route', 'groups'],
+        id: 'crit-sprint',
+        name: 'Crit / Sprint Race',
+        openPanels: ['livedata', 'packradar', 'nearby', 'route', 'groups'],
         bounds: {},
-        updatedAt: Date.now(),
+        updatedAt: now,
       },
       {
         id: 'chase-race',
         name: 'Chase Race',
         openPanels: ['chasecards', 'chasehud', 'livedata', 'nearby', 'route'],
         bounds: {},
-        updatedAt: Date.now(),
+        updatedAt: now,
+      },
+      {
+        id: 'ttt-captain',
+        name: 'TTT Captain',
+        openPanels: ['ttt', 'livedata', 'packradar', 'route', 'nearby'],
+        bounds: {},
+        updatedAt: now,
+      },
+      {
+        id: 'climber',
+        name: 'Climber',
+        openPanels: ['livedata', 'route', 'routecard', 'groups'],
+        bounds: {},
+        updatedAt: now,
+      },
+      {
+        id: 'minimal-streamer',
+        name: 'Minimalist Streamer',
+        openPanels: ['livedata', 'route'],
+        bounds: {},
+        updatedAt: now,
       },
     ],
   };

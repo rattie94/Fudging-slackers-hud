@@ -15,6 +15,7 @@
   "build": {
     "appId": "com.fudgingslacker.hud",
     "productName": "Fudging Slacker Hud",
+    "afterPack": "scripts/afterPack.cjs",
     "directories": {
       "output": "release"
     },
@@ -63,6 +64,7 @@
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "installerHeaderIcon": "build/icon.ico",
+      "include": "build/installer.nsh",
       "artifactName": "Fudging-Slacker-Hud-Setup-${version}.exe"
     },
     "mac": {
@@ -97,6 +99,7 @@
   "devDependencies": {
     "electron": "^35.0.0",
     "electron-builder": "^25.1.8",
+    "rcedit": "^5.0.2",
     "typescript": "^5.7.3"
   }
 }

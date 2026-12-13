@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ArrowLeftRight,
+  Camera,
   ChevronDown,
   Compass,
   Eye,
@@ -19,14 +20,22 @@ import {
   Power,
   Radar,
   RefreshCw,
+  RotateCw,
   Settings,
   SlidersHorizontal,
   Star,
   Unlock,
   Users,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
-import { getReadableTextShadow, hexToRgba, usePanelTheme } from '../utils/panelTheme';
+import {
+  getReadableTextShadow,
+  hexToRgba,
+  useGlobalHudPrefs,
+  usePanelTheme,
+} from '../utils/panelTheme';
 
 export type ModPanelId =
   | 'chasecards'
@@ -39,7 +48,8 @@ export type ModPanelId =
   | 'nearby'
   | 'groups'
   | 'map'
-  | 'chat';
+  | 'chat'
+  | 'ttt';
 
 interface FudgingSlackersDockProps {
   statusText: string;
@@ -58,6 +68,7 @@ interface FudgingSlackersDockProps {
   onToggleClickThrough: () => void;
   onMinimize: () => void;
   onQuit: () => void;
+  onExportRaceCard?: () => Promise<void>;
   onPanelsMenuChange?: (open: boolean) => void;
   onStyleDrawerChange?: (open: boolean) => void;
 }
@@ -98,17 +109,20 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
   onToggleClickThrough,
   onMinimize,
   onQuit,
+  onExportRaceCard,
   onPanelsMenuChange,
   onStyleDrawerChange,
 }) => {
   const [panelsOpen, setPanelsOpen] = useState(false);
   const [styleOpen, setStyleOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [cardExported, setCardExported] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const { prefs, updatePrefs } = useGlobalHudPrefs();
   const { theme, updateTheme, resetTheme } = usePanelTheme('maindock', {
     bgColor: '#120616',
     bgOpacity: 92,
-    borderColor: '#ec4899',
+    borderColor: '#ff1f8e',
     accentColor: '#f5b700',
     textColor: '#ffffff',
     showBorders: true,
@@ -169,6 +183,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
     { id: 'groups', label: 'Groups (Pack Gaps)', icon: Layers, color: 'text-cyan-300' },
     { id: 'map', label: 'Live Pack Map (2D Radar)', icon: Compass, color: 'text-teal-300' },
     { id: 'chat', label: 'Live Chat Feed', icon: MessageSquare, color: 'text-yellow-300' },
+    { id: 'ttt', label: 'TTT Rotation & FS Squad', icon: RotateCw, color: 'text-pink-400' },
     { id: 'chasecards', label: 'Chase Gap & Timer', icon: Gauge, color: 'text-amber-400' },
     { id: 'chasehud', label: 'Chase Control & Roster', icon: SlidersHorizontal, color: 'text-pink-400' },
     { id: 'vs', label: 'VS Head-to-Head Pill', icon: ArrowLeftRight, color: 'text-amber-300' },
@@ -211,6 +226,36 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
 
       {/* Right: Panels Menu + Compact Controls (single row) */}
       <div className="flex items-center gap-1.5 no-drag shrink-0">
+        {onExportRaceCard && (
+          <button
+            type="button"
+            onClick={async () => {
+              await onExportRaceCard();
+              setCardExported(true);
+              setTimeout(() => setCardExported(false), 2000);
+            }}
+            title="Export Fudging Slackers Discord Race Debrief PNG Card"
+            className={`cursor-pointer inline-flex h-9 w-9 items-center justify-center rounded-xl border transition ${
+              cardExported
+                ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
+                : 'border-pink-500/45 bg-[#1b0924] text-amber-300 hover:border-amber-400'
+            }`}
+          >
+            <Camera className="h-4 w-4" />
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => updatePrefs({ voiceCallouts: !prefs.voiceCallouts })}
+          title={prefs.voiceCallouts ? 'Voice Tactical Callouts: ON' : 'Voice Tactical Callouts: OFF'}
+          className={`cursor-pointer inline-flex h-9 w-9 items-center justify-center rounded-xl border transition ${
+            prefs.voiceCallouts
+              ? 'border-amber-400 bg-amber-500/20 text-amber-300'
+              : 'border-pink-500/45 bg-[#1b0924] text-zinc-400 hover:border-amber-400'
+          }`}
+        >
+          {prefs.voiceCallouts ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+        </button>
         {/* Panels Dropdown */}
         <div className="relative" ref={menuRef}>
           <button

@@ -1,9 +1,31 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Settings, X, Pin, PinOff, Flame, Heart, Gauge, Wind, Mountain, Palette, RefreshCw } from 'lucide-react';
+import {
+  AlertTriangle,
+  BatteryCharging,
+  Flame,
+  Gauge,
+  Heart,
+  Mountain,
+  Palette,
+  Pin,
+  PinOff,
+  RefreshCw,
+  Settings,
+  Volume2,
+  VolumeX,
+  Wind,
+  X,
+} from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { FsLogoMark } from './FudgingSlackersDock';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
-import { getReadableTextShadow, hexToRgba, usePanelTheme } from '../utils/panelTheme';
+import {
+  getReadableTextShadow,
+  hexToRgba,
+  isObsBroadcastMode,
+  useGlobalHudPrefs,
+  usePanelTheme,
+} from '../utils/panelTheme';
 
 export interface LiveDataSettings {
   theme: 'FS Neon' | 'FS Compact' | 'Semi' | 'Transparent';
@@ -20,6 +42,7 @@ export interface LiveDataSettings {
   showCadence: boolean;
   showHeartrate: boolean;
   showGrade: boolean;
+  showWPrime: boolean;
   solidBackground: boolean;
   bgColor: string;
   bgOpacity: number;
@@ -40,8 +63,9 @@ export const DEFAULT_LIVEDATA_SETTINGS: LiveDataSettings = {
   showCadence: true,
   showHeartrate: true,
   showGrade: true,
+  showWPrime: true,
   solidBackground: true,
-  bgColor: '#0c0612',
+  bgColor: '#120616',
   bgOpacity: 92,
 };
 
@@ -77,11 +101,14 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
   const [styleOpen, setStyleOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
+  const didInitResizeRef = useRef(false);
   const powerHistoryRef = useRef<number[]>([]);
+  const { prefs, updatePrefs } = useGlobalHudPrefs();
+  const isObs = isObsBroadcastMode();
   const { theme, updateTheme, resetTheme } = usePanelTheme('livedata', {
-    bgColor: '#0c0612',
+    bgColor: '#120616',
     bgOpacity: 0,
-    borderColor: '#ec4899',
+    borderColor: '#ff1f8e',
     accentColor: '#f5b700',
     textColor: '#ffffff',
     showBorders: true,
@@ -160,6 +187,13 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
         ? 'justify-end text-right'
         : 'justify-center text-center';
 
+  const tac = telemetry.tactical;
+  const draftZone = tac?.draftZone ?? (draftPct >= 18 ? 'sweet_spot' : draftPct >= 6 ? 'partial' : 'wind');
+  const draftSavedKj = tac?.draftSavedKj ?? 0;
+  const wPrimePct = Math.round(tac?.wPrimePct ?? 100);
+  const matchesBurned = tac?.matchesBurned ?? 0;
+  const topAlert = prefs.attackAlerts ? tac?.activeAlerts?.[0] ?? null : null;
+
   const metrics = [
     settings.showPower && {
       key: 'power',
@@ -167,7 +201,7 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
       value: `${smoothedPower}`,
       unit: 'W',
       color: 'text-amber-400',
-      border: 'border-amber-500/40',
+      border: 'border-amber-400/45',
       icon: Flame,
     },
     settings.showPowerWkg && {
@@ -175,9 +209,24 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
       label: 'W/KG',
       value: wkg.toFixed(2),
       unit: 'W/KG',
-      color: 'text-amber-300',
-      border: 'border-amber-500/35',
+      color: 'text-pink-400',
+      border: 'border-pink-500/45',
       icon: Flame,
+    },
+    settings.showWPrime && {
+      key: 'wprime',
+      label: matchesBurned > 0 ? `W'BAL • 🔥${matchesBurned}` : "W'BAL TANK",
+      value: `${wPrimePct}%`,
+      unit: `${((tac?.wPrimeBalJ ?? 20000) / 1000).toFixed(1)}kJ`,
+      color:
+        wPrimePct <= 25
+          ? 'text-red-400'
+          : wPrimePct <= 55
+            ? 'text-amber-300'
+            : 'text-fuchsia-300',
+      border: 'border-fuchsia-500/45',
+      icon: BatteryCharging,
+      barPct: wPrimePct,
     },
     settings.showHeartrate && {
       key: 'hr',
@@ -193,8 +242,8 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
       label: 'SPEED',
       value: telemetry.watching.state.speed.toFixed(1),
       unit: 'KM/H',
-      color: 'text-zinc-100',
-      border: 'border-pink-500/30',
+      color: 'text-white',
+      border: 'border-pink-500/35',
       icon: Gauge,
     },
     settings.showCadence && {
@@ -202,26 +251,40 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
       label: 'CADENCE',
       value: `${telemetry.watching.state.cadence || '—'}`,
       unit: 'RPM',
-      color: 'text-sky-300',
-      border: 'border-sky-500/30',
+      color: 'text-purple-300',
+      border: 'border-purple-500/35',
       icon: Gauge,
     },
     settings.showDraft && {
       key: 'draft',
-      label: 'DRAFT',
+      label:
+        draftZone === 'sweet_spot'
+          ? 'DRAFT • SWEET SPOT'
+          : draftZone === 'partial'
+            ? 'DRAFT • PARTIAL'
+            : 'DRAFT • IN WIND',
       value: `${draftWatts}`,
-      unit: `W (${draftPct}%)`,
-      color: 'text-emerald-300',
-      border: 'border-emerald-500/30',
+      unit: draftSavedKj > 0 ? `W • ${draftSavedKj.toFixed(0)}kJ` : `W (${draftPct}%)`,
+      color:
+        draftZone === 'sweet_spot'
+          ? 'text-emerald-300'
+          : draftZone === 'partial'
+            ? 'text-amber-300'
+            : 'text-pink-300',
+      border:
+        draftZone === 'sweet_spot'
+          ? 'border-emerald-400/45'
+          : 'border-pink-500/35',
       icon: Wind,
+      barPct: Math.min(100, Math.round((draftPct / 30) * 100)),
     },
     settings.showDraftWkg && {
       key: 'draftWkg',
       label: 'DRAFT W/KG',
       value: draftWkg.toFixed(2),
       unit: 'W/KG',
-      color: 'text-emerald-400',
-      border: 'border-emerald-500/30',
+      color: 'text-emerald-300',
+      border: 'border-emerald-400/35',
       icon: Wind,
     },
     settings.showGrade && {
@@ -229,8 +292,8 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
       label: 'GRADE',
       value: `${telemetry.watching.state.grade >= 0 ? '+' : ''}${telemetry.watching.state.grade.toFixed(1)}`,
       unit: '%',
-      color: 'text-pink-300',
-      border: 'border-pink-500/30',
+      color: 'text-amber-300',
+      border: 'border-amber-400/35',
       icon: Mountain,
     },
   ].filter(Boolean) as Array<{
@@ -241,17 +304,22 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
     color: string;
     border: string;
     icon: React.FC<{ className?: string }>;
+    barPct?: number;
   }>;
 
   const isElectron = Boolean(window.electronOverlay?.isElectron);
 
   useEffect(() => {
     if (!standaloneWindow || !isElectron) return;
-    const h = settingsOpen ? 520 : styleOpen ? 265 : 145;
+    if (!didInitResizeRef.current) {
+      didInitResizeRef.current = true;
+      if (!settingsOpen && !styleOpen) return;
+    }
+    const h = settingsOpen ? 540 : styleOpen ? 265 : 145;
     void window.electronOverlay?.resizeSelf(null, h);
   }, [settingsOpen, styleOpen, standaloneWindow, isElectron]);
   const isCompactMode = settings.compactStrip || settings.theme === 'FS Compact';
-  const hideHeader = (theme.autoHideHeader || isCompactMode) && !settingsOpen && !styleOpen;
+  const hideHeader = isObs || ((theme.autoHideHeader || isCompactMode) && !settingsOpen && !styleOpen);
 
   return (
     <div
@@ -286,6 +354,18 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 no-drag">
+          <button
+            type="button"
+            onClick={() => updatePrefs({ voiceCallouts: !prefs.voiceCallouts })}
+            title={prefs.voiceCallouts ? 'Voice Tactical Callouts: ON' : 'Voice Tactical Callouts: OFF'}
+            className={`rounded-lg border p-1.5 transition ${
+              prefs.voiceCallouts
+                ? 'border-amber-400 bg-amber-500/20 text-amber-300'
+                : 'border-pink-500/35 bg-[#1b0b1e] text-zinc-400 hover:border-amber-400'
+            }`}
+          >
+            {prefs.voiceCallouts ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+          </button>
           <button
             type="button"
             onClick={() => updateTheme({ bgOpacity: noBg ? 85 : 0 })}
@@ -368,6 +448,21 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
         </div>
       </div>
 
+      {/* Live Tactical Attack / Split Alert Banner */}
+      {topAlert && (
+        <div
+          className={`mx-2.5 mt-1.5 flex items-center justify-center gap-2 rounded-lg border px-3 py-1 text-xs font-extrabold tracking-wide uppercase animate-pulse ${
+            topAlert.severity === 'danger'
+              ? 'border-pink-400 bg-pink-600/85 text-white shadow-[0_0_16px_rgba(255,31,142,0.7)]'
+              : 'border-amber-300 bg-amber-500/85 text-black shadow-[0_0_14px_rgba(245,183,0,0.65)]'
+          }`}
+        >
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          <span>{topAlert.title}</span>
+          <span className="opacity-90 font-semibold normal-case">— {topAlert.detail}</span>
+        </div>
+      )}
+
       {/* Metrics Strip / Grid */}
       <div
         className={`${isCompactMode ? 'px-2.5 py-2' : 'p-2.5'} flex ${
@@ -427,6 +522,22 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
                   {m.unit}
                 </span>
               </div>
+              {m.barPct !== undefined && (
+                <div className="mt-1.5 h-1.5 w-full rounded-full bg-black/50 overflow-hidden border border-white/10">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      m.key === 'wprime'
+                        ? m.barPct <= 25
+                          ? 'bg-red-500'
+                          : m.barPct <= 55
+                            ? 'bg-amber-400'
+                            : 'bg-gradient-to-r from-pink-500 to-fuchsia-400'
+                        : 'bg-gradient-to-r from-amber-400 to-emerald-400'
+                    }`}
+                    style={{ width: `${Math.max(4, Math.min(100, m.barPct))}%` }}
+                  />
+                </div>
+              )}
             </div>
           );
         })}

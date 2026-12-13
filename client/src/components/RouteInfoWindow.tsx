@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, MapPin, Navigation, Palette, Pin, PinOff, RefreshCw, Search, Settings, X } from 'lucide-react';
 import type { ChaseTelemetry, RouteElevationPoint } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
-import { hexToRgba, useGlobalHudPrefs, usePanelTheme } from '../utils/panelTheme';
+import { hexToRgba, isObsBroadcastMode, useGlobalHudPrefs, usePanelTheme } from '../utils/panelTheme';
 import { ZwiftPowerUpBadge, type ZwiftPowerUpId } from './ZwiftPowerUps';
 import {
   DEFAULT_PIN_SETTINGS,
@@ -232,9 +232,9 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const resolvedApiBase = (apiBase || window.location.origin).replace(/\/$/, '');
 
   const { theme, updateTheme, resetTheme } = usePanelTheme('route', {
-    bgColor: '#000000',
+    bgColor: '#120616',
     bgOpacity: 0,
-    borderColor: '#ec4899',
+    borderColor: '#ff1f8e',
     accentColor: '#f5b700',
     textColor: '#ffffff',
     showBorders: false,
@@ -373,16 +373,30 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   // Determine active X-axis window [viewStartKm, viewEndKm]
   let viewStartKm = 0;
   let viewEndKm = rawTotalKm;
+  let autoZoomActive = false;
+
+  const shouldSmartAutoZoom =
+    prefs.autoZoomSegments &&
+    !settings.profileZoom &&
+    !settings.zoomToNextSegment &&
+    Boolean(activeTarget) &&
+    (activeTarget!.inSegment || activeTarget!.distanceToStartM <= 500);
 
   if (
-    settings.zoomToNextSegment &&
-    activeTarget &&
-    (!settings.onlyWithinApproach || activeTarget.distanceToStartM <= settings.approachMeters)
+    shouldSmartAutoZoom ||
+    (settings.zoomToNextSegment &&
+      activeTarget &&
+      (!settings.onlyWithinApproach || activeTarget.distanceToStartM <= settings.approachMeters))
   ) {
-    const startSeg = riddenKm + activeTarget.distanceToStartM / 1000;
-    const endSeg = startSeg + activeTarget.lengthM / 1000;
-    viewStartKm = Math.max(0, Math.min(riddenKm, startSeg) - 0.25);
+    const startSeg = activeTarget!.inSegment
+      ? riddenKm
+      : riddenKm + activeTarget!.distanceToStartM / 1000;
+    const endSeg = activeTarget!.inSegment
+      ? riddenKm + (activeTarget!.distanceRemainingM ?? 150) / 1000
+      : startSeg + activeTarget!.lengthM / 1000;
+    viewStartKm = Math.max(0, Math.min(riddenKm, startSeg) - 0.18);
     viewEndKm = Math.min(rawTotalKm, endSeg + 0.25);
+    autoZoomActive = shouldSmartAutoZoom;
   } else if (settings.profileZoom) {
     if (settings.remainingRouteOnly) {
       viewStartKm = riddenKm;
@@ -657,7 +671,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
     settings.theme === 'Transparent'
       ? 0
       : Math.max(0, Math.min(0.95, settings.dataTransparency));
-  const dataBoxBg = `rgba(8, 10, 16, ${dataBoxAlpha})`;
+  const dataBoxBg = `rgba(18, 6, 22, ${dataBoxAlpha})`;
 
   const unitDist = isImp ? 'mi' : 'km';
   const fmtKm = (km: number) =>
@@ -683,10 +697,22 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
   const labelFontPx = Math.max(8, Math.round(11 * (0.65 + settings.fontScale * 0.7)));
   const dataFontPx = Math.max(12, Math.round(14 + settings.fontScale * 6));
-  const controlsVisibility =
-    settingsOpen || pinsOpen || styleOpen || routePickerOpen || !theme.autoHideHeader
+  const isObs = isObsBroadcastMode();
+  const controlsVisibility = isObs
+    ? 'hidden'
+    : settingsOpen || pinsOpen || styleOpen || routePickerOpen || !theme.autoHideHeader
       ? 'flex'
       : 'hidden group-hover:flex';
+
+  // Predicted Chase Race Catch-Point pin along the elevation profile
+  const catchKm =
+    telemetry.derived.catchPredicted &&
+    telemetry.derived.distanceToCatchKm !== null &&
+    telemetry.derived.distanceToCatchKm > 0.05 &&
+    telemetry.config.gapSec > 0
+      ? riddenKm + telemetry.derived.distanceToCatchKm
+      : null;
+  const showCatchPin = catchKm !== null && catchKm >= viewStartKm && catchKm <= viewEndKm;
 
   const activeWorldClean = (route.worldName || '').replace(/\s*\(\d+\)\s*$/, '').trim();
   const availableWorlds = useMemo(() => {
@@ -733,7 +759,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
     >
       {/* Sleek Auto-Hide Hover Titlebar (drag-region ONLY on left title so buttons ALWAYS click cleanly!) */}
       <div
-        className={`absolute top-0 left-0 right-0 z-40 items-center justify-between bg-[#1e1e24]/95 px-3 py-1 border-b border-white/10 ${controlsVisibility}`}
+        className={`absolute top-0 left-0 right-0 z-40 items-center justify-between bg-gradient-to-r from-[#260b33]/95 via-[#180720]/95 to-[#260b33]/95 px-3 py-1 border-b border-pink-500/40 ${controlsVisibility}`}
       >
         <div
           className={`flex items-center gap-2 flex-1 min-w-0 pr-2 ${
@@ -741,7 +767,9 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
           }`}
         >
           <img src="/fs-logo.png" alt="FS" className="h-4 w-4 object-contain shrink-0" draggable={false} />
-          <span className="text-xs font-semibold text-white truncate">Elevation with Segments</span>
+          <span className="text-xs font-extrabold tracking-wide text-amber-300 truncate">
+            FS Elevation &amp; Segments
+          </span>
         </div>
         <div className="flex items-center gap-1.5 no-drag shrink-0">
           <button
@@ -866,10 +894,16 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                   color: theme.textColor,
                   fontSize: `${dataFontPx}px`,
                   textShadow: '0 1px 4px rgba(0,0,0,0.95)',
+                  borderColor: autoZoomActive ? 'rgba(255,31,142,0.85)' : 'rgba(255,31,142,0.35)',
                 }}
-                className="rounded px-3 py-1 font-sans font-semibold tracking-tight leading-tight truncate"
+                className="rounded border px-3 py-1 font-sans font-semibold tracking-tight leading-tight truncate inline-flex items-center gap-2"
               >
-                {leftFieldText}
+                <span>{leftFieldText}</span>
+                {autoZoomActive && activeTarget && (
+                  <span className="rounded bg-pink-500/85 px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white animate-pulse">
+                    {activeTarget.inSegment ? 'IN SEGMENT' : 'AUTO-ZOOM'}
+                  </span>
+                )}
               </div>
               {settings.showEventPowerups && (
                 <div
@@ -919,7 +953,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                       setSettings((s) => ({ ...s, profileZoom: true, showNextMeters: val }));
                     }
                   }}
-                  className="w-20 accent-sky-500 cursor-pointer"
+                  className="w-20 accent-pink-500 cursor-pointer"
                 />
               </div>
             )}
@@ -1026,6 +1060,23 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             >
               {settings.showEventPowerups && <ZwiftPowerUpBadge id="draft" size={15} />}
               {settings.showCompletedLaps ? 'LAP' : ''}
+            </div>
+          )}
+
+          {/* Predicted Chase Race Catch-Point Target Pin ON TOP of the Road */}
+          {showCatchPin && catchKm !== null && (
+            <div
+              style={{
+                left: `${toFrac(catchKm) * 100}%`,
+                bottom: `${Math.max(6, H - toY(interpolateAlt(pts, catchKm)))}px`,
+                zIndex: 38,
+              }}
+              className="absolute -translate-x-1/2 flex flex-col items-center"
+            >
+              <span className="mb-0.5 rounded-full border border-amber-300 bg-gradient-to-r from-pink-600 to-amber-500 px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-[0_0_12px_rgba(255,31,142,0.85)] whitespace-nowrap">
+                🎯 CATCH +{telemetry.derived.distanceToCatchKm?.toFixed(1)}km
+              </span>
+              <div className="h-3.5 w-0.5 bg-amber-300 shadow-[0_0_6px_#f5b700]" />
             </div>
           )}
 
@@ -1272,8 +1323,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
       {/* Searchable 353-Route Zwift Route Picker + Pin Position Alignment */}
       {routePickerOpen && (
-        <div className="no-drag border-t border-white/15 bg-[#09090f]/98 text-zinc-100 text-xs flex flex-col max-h-[324px]">
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-[#16161f] px-3 py-2 border-b border-white/10">
+        <div className="no-drag border-t border-pink-500/35 bg-[#120616]/98 text-zinc-100 text-xs flex flex-col max-h-[324px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-gradient-to-r from-[#240a30] via-[#1b0824] to-[#240a30] px-3 py-2 border-b border-pink-500/35">
             <div className="flex items-center gap-2 flex-1 min-w-[200px]">
               <Search className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
               <input
@@ -1441,29 +1492,29 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
         />
       )}
 
-      {/* Elevation with Segments - Full Settings Panel (Photos 1-3 exact organization, FS branded) */}
+      {/* Elevation with Segments - Full Settings Panel (FS Signature Branded) */}
       {settingsOpen && (
-        <div className="border-t border-white/15 bg-[#07070b]/98 text-zinc-100 text-xs overflow-y-auto max-h-[500px]">
+        <div className="border-t border-pink-500/35 bg-[#120616]/98 text-zinc-100 text-xs overflow-y-auto max-h-[500px]">
           {/* Settings Header */}
-          <div className="sticky top-0 z-10 flex items-center justify-between bg-[#1b1b20] px-4 py-2 border-b border-white/10">
+          <div className="sticky top-0 z-10 flex items-center justify-between bg-gradient-to-r from-[#240a30] via-[#1b0824] to-[#240a30] px-4 py-2 border-b border-pink-500/35">
             <div className="flex items-center gap-2">
               <img src="/fs-logo.png" alt="FS" className="h-4 w-4 object-contain" />
-              <span className="font-semibold text-sm text-white">
-                Elevation with Segments - Settings
+              <span className="font-bold text-sm text-amber-300 tracking-wide">
+                FS Elevation &amp; Segments - Settings
               </span>
             </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setSettings(DEFAULT_ELEVATION_SETTINGS)}
-                className="rounded border border-white/20 bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-white/20"
+                className="rounded border border-pink-500/40 bg-pink-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-pink-200 hover:bg-pink-500/25"
               >
                 Reset Defaults
               </button>
               <button
                 type="button"
                 onClick={() => setSettingsOpen(false)}
-                className="rounded p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+                className="rounded p-1 text-pink-300 hover:bg-pink-500/20 hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1490,7 +1541,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.disableRouteOptimization}
                 onChange={(e) => update('disableRouteOptimization', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -1503,7 +1554,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.useGroupsView}
                 onChange={(e) => update('useGroupsView', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -1513,7 +1564,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.showMaxElevation}
                 onChange={(e) => update('showMaxElevation', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -1523,7 +1574,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.showCurrentAltitude}
                 onChange={(e) => update('showCurrentAltitude', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -1533,7 +1584,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.showRouteMaxZoomed}
                 onChange={(e) => update('showRouteMaxZoomed', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -1543,7 +1594,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.showSegments}
                 onChange={(e) => update('showSegments', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -1553,7 +1604,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.showSegmentFinish}
                 onChange={(e) => update('showSegmentFinish', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -1564,7 +1615,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                   type="checkbox"
                   checked={settings.showSegmentColorBar}
                   onChange={(e) => update('showSegmentColorBar', e.target.checked)}
-                  className="h-4 w-4 accent-sky-500"
+                  className="h-4 w-4 accent-pink-500"
                 />
                 <span className="text-[11px] text-zinc-400">Sprint</span>
                 <input
@@ -1590,7 +1641,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                   disabled={!settings.showSegmentColorBar}
                   value={settings.segmentBarOpacity}
                   onChange={(e) => update('segmentBarOpacity', Number(e.target.value))}
-                  className="w-20 accent-sky-500 disabled:opacity-40"
+                  className="w-20 accent-pink-500 disabled:opacity-40"
                 />
               </div>
             </label>
@@ -1605,7 +1656,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                   step={50}
                   value={settings.minSegmentLength}
                   onChange={(e) => update('minSegmentLength', Number(e.target.value))}
-                  className="flex-1 accent-sky-500"
+                  className="flex-1 accent-pink-500"
                 />
                 <input
                   type="number"
@@ -1622,7 +1673,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.nextSegmentData}
                 onChange={(e) => update('nextSegmentData', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -1632,7 +1683,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.includeDistanceToEnd}
                 onChange={(e) => update('includeDistanceToEnd', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -1642,7 +1693,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.showEventPowerups}
                 onChange={(e) => update('showEventPowerups', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -1652,7 +1703,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.showAllArches}
                 onChange={(e) => update('showAllArches', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -1662,7 +1713,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.includeLoops}
                 onChange={(e) => update('includeLoops', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -1672,7 +1723,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.showLapMarkers}
                 onChange={(e) => update('showLapMarkers', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -1682,7 +1733,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.showCompletedLaps}
                 onChange={(e) => update('showCompletedLaps', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -1693,7 +1744,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.showXAxis}
                 onChange={(e) => update('showXAxis', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -1708,7 +1759,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                   disabled={!settings.showXAxis}
                   value={settings.kmIncrements}
                   onChange={(e) => update('kmIncrements', Number(e.target.value))}
-                  className="flex-1 accent-sky-500 disabled:opacity-40"
+                  className="flex-1 accent-pink-500 disabled:opacity-40"
                 />
                 <input
                   type="number"
@@ -1726,7 +1777,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.invertXAxis}
                 onChange={(e) => update('invertXAxis', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -1736,7 +1787,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.showLineAhead}
                 onChange={(e) => update('showLineAhead', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -1751,7 +1802,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                   disabled={!settings.showLineAhead}
                   value={settings.lineAheadMeters}
                   onChange={(e) => update('lineAheadMeters', Number(e.target.value))}
-                  className="flex-1 accent-sky-500 disabled:opacity-40"
+                  className="flex-1 accent-pink-500 disabled:opacity-40"
                 />
                 <input
                   type="number"
@@ -1816,7 +1867,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                   step={0.05}
                   value={settings.gradientOpacity}
                   onChange={(e) => update('gradientOpacity', Number(e.target.value))}
-                  className="flex-1 accent-sky-500"
+                  className="flex-1 accent-pink-500"
                 />
                 <input
                   type="number"
@@ -1840,7 +1891,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                   step={0.1}
                   value={settings.fontScale}
                   onChange={(e) => update('fontScale', Number(e.target.value))}
-                  className="flex-1 accent-sky-500"
+                  className="flex-1 accent-pink-500"
                 />
                 <input
                   type="number"
@@ -1896,7 +1947,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                   step={0.5}
                   value={settings.lineSize}
                   onChange={(e) => update('lineSize', Number(e.target.value))}
-                  className="flex-1 accent-sky-500"
+                  className="flex-1 accent-pink-500"
                 />
                 <input
                   type="number"
@@ -1957,7 +2008,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.solidBackground}
                 onChange={(e) => update('solidBackground', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -1982,7 +2033,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                   step={0.05}
                   value={settings.dataTransparency}
                   onChange={(e) => update('dataTransparency', Number(e.target.value))}
-                  className="flex-1 accent-sky-500"
+                  className="flex-1 accent-pink-500"
                 />
                 <input
                   type="number"
@@ -2031,7 +2082,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                   step={10}
                   value={settings.yAxisMin}
                   onChange={(e) => update('yAxisMin', Number(e.target.value))}
-                  className="flex-1 accent-sky-500"
+                  className="flex-1 accent-pink-500"
                 />
                 <input
                   type="number"
@@ -2048,7 +2099,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.singleLapView}
                 onChange={(e) => update('singleLapView', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -2058,7 +2109,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.profileZoom}
                 onChange={(e) => update('profileZoom', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -2069,7 +2120,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 disabled={!settings.profileZoom}
                 checked={settings.remainingRouteOnly}
                 onChange={(e) => update('remainingRouteOnly', e.target.checked)}
-                className="h-4 w-4 accent-sky-500 disabled:opacity-40"
+                className="h-4 w-4 accent-pink-500 disabled:opacity-40"
               />
             </label>
 
@@ -2083,7 +2134,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                   step={500}
                   value={settings.showNextMeters}
                   onChange={(e) => update('showNextMeters', Number(e.target.value))}
-                  className="flex-1 accent-sky-500"
+                  className="flex-1 accent-pink-500"
                 />
                 <input
                   type="number"
@@ -2105,7 +2156,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                   step={100}
                   value={settings.showPrevMeters}
                   onChange={(e) => update('showPrevMeters', Number(e.target.value))}
-                  className="flex-1 accent-sky-500"
+                  className="flex-1 accent-pink-500"
                 />
                 <input
                   type="number"
@@ -2123,7 +2174,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.zoomToNextSegment}
                 onChange={(e) => update('zoomToNextSegment', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -2134,7 +2185,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 disabled={!settings.zoomToNextSegment}
                 checked={settings.onlyWithinApproach}
                 onChange={(e) => update('onlyWithinApproach', e.target.checked)}
-                className="h-4 w-4 accent-sky-500 disabled:opacity-40"
+                className="h-4 w-4 accent-pink-500 disabled:opacity-40"
               />
             </label>
 
@@ -2149,7 +2200,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                   disabled={!settings.zoomToNextSegment}
                   value={settings.approachMeters}
                   onChange={(e) => update('approachMeters', Number(e.target.value))}
-                  className="flex-1 accent-sky-500 disabled:opacity-40"
+                  className="flex-1 accent-pink-500 disabled:opacity-40"
                 />
                 <input
                   type="number"
@@ -2168,7 +2219,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.afterLastShowFinalKm}
                 onChange={(e) => update('afterLastShowFinalKm', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
 
@@ -2178,7 +2229,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.enableZoomSlider}
                 onChange={(e) => update('enableZoomSlider', e.target.checked)}
-                className="h-4 w-4 accent-sky-500"
+                className="h-4 w-4 accent-pink-500"
               />
             </label>
           </div>

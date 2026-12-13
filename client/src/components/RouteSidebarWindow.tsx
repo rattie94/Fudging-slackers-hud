@@ -5,6 +5,7 @@ import { PanelAppearanceBar } from './PanelAppearanceBar';
 import {
   getReadableTextShadow,
   hexToRgba,
+  isObsBroadcastMode,
   useGlobalHudPrefs,
   usePanelTheme,
 } from '../utils/panelTheme';
@@ -39,10 +40,10 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
   const isImp = prefs.units === 'imperial';
 
   const { theme, updateTheme, resetTheme } = usePanelTheme('routecard', {
-    bgColor: '#0e1118',
+    bgColor: '#120616',
     bgOpacity: 55,
-    borderColor: '#ec4899',
-    accentColor: '#38bdf8',
+    borderColor: '#ff1f8e',
+    accentColor: '#f5b700',
     textColor: '#ffffff',
     showBorders: true,
     autoHideHeader: true,
@@ -73,7 +74,7 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
   const noBg = theme.bgOpacity <= 1;
   const cardBg = noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity);
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const hideHeader = theme.autoHideHeader && !styleOpen;
+  const hideHeader = isObsBroadcastMode() || (theme.autoHideHeader && !styleOpen);
 
   return (
     <div

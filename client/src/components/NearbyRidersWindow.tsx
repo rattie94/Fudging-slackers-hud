@@ -6,6 +6,7 @@ import { formatMinSecSigned } from '../utils/format';
 import {
   getReadableTextShadow,
   hexToRgba,
+  isObsBroadcastMode,
   usePanelTheme,
 } from '../utils/panelTheme';
 
@@ -38,10 +39,10 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
   const isElectron = Boolean(window.electronOverlay?.isElectron);
 
   const { theme, updateTheme, resetTheme } = usePanelTheme('nearby', {
-    bgColor: '#120718',
+    bgColor: '#120616',
     bgOpacity: 0,
-    borderColor: '#ec4899',
-    accentColor: '#38bdf8',
+    borderColor: '#ff1f8e',
+    accentColor: '#f5b700',
     textColor: '#ffffff',
     showBorders: true,
     autoHideHeader: true,
@@ -60,7 +61,7 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
   const riders = telemetry.nearby ?? [];
   const noBg = theme.bgOpacity <= 1;
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const hideHeader = theme.autoHideHeader && !styleOpen;
+  const hideHeader = isObsBroadcastMode() || (theme.autoHideHeader && !styleOpen);
 
   return (
     <div

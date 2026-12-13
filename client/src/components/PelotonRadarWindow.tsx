@@ -105,10 +105,10 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
   const isImp = prefs.units === 'imperial';
 
   const { theme, updateTheme, resetTheme } = usePanelTheme('packradar', {
-    bgColor: '#120718',
+    bgColor: '#120616',
     bgOpacity: 0,
-    borderColor: '#ec4899',
-    accentColor: '#38bdf8',
+    borderColor: '#ff1f8e',
+    accentColor: '#f5b700',
     textColor: '#ffffff',
     showBorders: false,
     autoHideHeader: true,
