@@ -390,14 +390,14 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       activeTarget &&
       (!settings.onlyWithinApproach || activeTarget.distanceToStartM <= settings.approachMeters))
   ) {
-    const startSeg = activeTarget!.inSegment
-      ? riddenKm
-      : riddenKm + activeTarget!.distanceToStartM / 1000;
+    const segLenKm = Math.max(0.05, activeTarget!.lengthM / 1000);
     const endSeg = activeTarget!.inSegment
-      ? riddenKm + (activeTarget!.distanceRemainingM ?? 150) / 1000
-      : startSeg + activeTarget!.lengthM / 1000;
-    viewStartKm = Math.max(0, Math.min(riddenKm, startSeg) - 0.18);
-    viewEndKm = Math.min(rawTotalKm, endSeg + 0.25);
+      ? riddenKm + Math.max(0, activeTarget!.distanceRemainingM ?? 0) / 1000
+      : riddenKm + activeTarget!.distanceToStartM / 1000 + segLenKm;
+    const startSeg = Math.max(0, endSeg - segLenKm);
+    const padKm = Math.max(0.08, Math.min(0.22, segLenKm * 0.2));
+    viewStartKm = Math.max(0, Math.min(riddenKm, startSeg) - padKm);
+    viewEndKm = Math.min(rawTotalKm, endSeg + padKm);
     autoZoomActive = shouldSmartAutoZoom;
   } else if (settings.profileZoom) {
     if (settings.remainingRouteOnly) {
@@ -417,31 +417,50 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   }
 
   const viewSpanKm = Math.max(0.25, viewEndKm - viewStartKm);
-  const visiblePts = pts.filter(
-    (p) => p.km >= viewStartKm - 0.5 && p.km <= viewEndKm + 0.5
-  );
-  const renderPts = visiblePts.length > 1 ? visiblePts : pts;
+  const interiorPts = pts.filter((p) => p.km > viewStartKm && p.km < viewEndKm);
+  const startAlt = interpolateAlt(pts, viewStartKm);
+  const endAlt = interpolateAlt(pts, viewEndKm);
+  const startGrade = interiorPts[0]?.grade ?? pts[0]?.grade ?? 0;
+  const endGrade = interiorPts[interiorPts.length - 1]?.grade ?? pts[pts.length - 1]?.grade ?? 0;
+  const renderPts: RouteElevationPoint[] = [
+    { km: viewStartKm, alt: startAlt, grade: startGrade },
+    ...interiorPts,
+    { km: viewEndKm, alt: endAlt, grade: endGrade },
+  ];
 
   const minAlt = Math.min(...renderPts.map((p) => p.alt));
   const rawMaxAlt = Math.max(...renderPts.map((p) => p.alt));
   const routeMaxAlt = Math.max(...pts.map((p) => p.alt));
   const displayedMaxAlt = settings.showRouteMaxZoomed ? rawMaxAlt : routeMaxAlt;
 
-  // Scale Y-axis cleanly so flat routes like Big Flat 8 (-6m..28m) show real terrain contours
-  // without getting squished flat, while steep climbs like Alpe du Zwift fill the full height!
-  const yRange = Math.max(rawMaxAlt - minAlt, Math.max(25, settings.yAxisMin * 0.45));
+  const isZoomedView =
+    autoZoomActive ||
+    settings.profileZoom ||
+    (settings.zoomToNextSegment &&
+      Boolean(activeTarget) &&
+      (!settings.onlyWithinApproach || activeTarget!.distanceToStartM <= settings.approachMeters));
+
+  // Scale Y-axis cleanly so zoomed-in flat sprints (like Fuego Flats) stay tall, bold, and readable,
+  // while climbs still fill the full vertical height!
+  const altSpan = Math.max(0, rawMaxAlt - minAlt);
+  const yRange = isZoomedView
+    ? Math.max(altSpan, 8)
+    : Math.max(altSpan, Math.max(22, settings.yAxisMin * 0.4));
   const roadAltAtRider = interpolateAlt(pts, riddenKm);
   const currentAlt = route.currentAltM ?? roadAltAtRider;
 
   const W = 1200;
   const H = 104;
+  const baseFloorPx = isZoomedView ? 34 : 12;
+  const topHeadroomPx = 22;
   const toFrac = (km: number) => {
     const frac = (km - viewStartKm) / viewSpanKm;
     const clamped = Math.max(0, Math.min(1, frac));
     return settings.invertXAxis ? 1 - clamped : clamped;
   };
   const toX = (km: number) => toFrac(km) * W;
-  const toY = (alt: number) => H - 3 - ((alt - minAlt) / yRange) * (H - 22);
+  const toY = (alt: number) =>
+    H - baseFloorPx - ((alt - minAlt) / yRange) * (H - baseFloorPx - topHeadroomPx);
 
   const maxLineY = toY(rawMaxAlt);
   const riderFrac = toFrac(riddenKm);
@@ -770,6 +789,19 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const availablePowerUpIds: ZwiftPowerUpId[] = ['aero', 'feather', 'draft', 'anvil', 'ghost'];
   const recommendedPowerUp: ZwiftPowerUpId | null =
     activeTarget?.type === 'climb' ? 'feather' : activeTarget?.type === 'sprint' ? 'aero' : null;
+  const inActiveSegment = Boolean(activeTarget?.inSegment);
+  const activeSegColor =
+    activeTarget?.type === 'climb' ? settings.climbBarColor : settings.sprintBarColor;
+  const activeSegRemPct =
+    inActiveSegment && activeTarget
+      ? Math.max(
+          0,
+          Math.min(
+            100,
+            ((activeTarget.distanceRemainingM ?? 0) / Math.max(1, activeTarget.lengthM)) * 100
+          )
+        )
+      : 0;
 
   return (
     <div
@@ -934,16 +966,38 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                   color: theme.textColor,
                   fontSize: `${dataFontPx}px`,
                   textShadow: '0 1px 4px rgba(0,0,0,0.95)',
-                  borderColor: autoZoomActive ? 'rgba(255,31,142,0.85)' : 'rgba(255,31,142,0.35)',
+                  borderColor: inActiveSegment
+                    ? activeSegColor
+                    : autoZoomActive
+                      ? 'rgba(255,31,142,0.85)'
+                      : 'rgba(255,31,142,0.35)',
+                  boxShadow: inActiveSegment ? `0 0 14px ${activeSegColor}77` : undefined,
                 }}
-                className="rounded border px-3 py-1 font-sans font-semibold tracking-tight leading-tight truncate inline-flex items-center gap-2"
+                className={`relative overflow-hidden rounded border px-3 py-1 font-sans font-semibold tracking-tight leading-tight inline-flex items-center gap-2 ${
+                  inActiveSegment ? 'min-w-[270px] justify-between' : 'truncate'
+                }`}
               >
-                <span>{leftFieldText}</span>
-                {autoZoomActive && activeTarget && (
-                  <span className="rounded bg-pink-500/85 px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white animate-pulse">
-                    {activeTarget.inSegment ? 'IN SEGMENT' : 'AUTO-ZOOM'}
-                  </span>
+                {inActiveSegment && (
+                  <div
+                    className="pointer-events-none absolute inset-y-0 left-0 z-0 transition-[width] duration-300 ease-linear"
+                    style={{
+                      width: `${activeSegRemPct}%`,
+                      background: `linear-gradient(90deg, ${activeSegColor}f0 0%, ${activeSegColor}cc 82%, ${activeSegColor}ff 100%)`,
+                      borderRight: activeSegRemPct > 1 ? '2px solid rgba(255,255,255,0.95)' : 'none',
+                      boxShadow: `0 0 12px ${activeSegColor}`,
+                    }}
+                  />
                 )}
+                <span className="relative z-10 truncate">{leftFieldText}</span>
+                {inActiveSegment && activeTarget ? (
+                  <span className="relative z-10 shrink-0 rounded bg-black/55 border border-white/30 px-1.5 py-0.5 text-[10px] font-black font-mono-tabular uppercase tracking-wider text-white">
+                    {Math.round(activeSegRemPct)}% LEFT
+                  </span>
+                ) : autoZoomActive && activeTarget ? (
+                  <span className="relative z-10 shrink-0 rounded bg-pink-500/85 px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white animate-pulse">
+                    AUTO-ZOOM
+                  </span>
+                ) : null}
               </div>
               {settings.showEventPowerups && (
                 <div
@@ -1249,7 +1303,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             />
           )}
 
-          {/* Segment Color Bars (running top-to-bottom from Start to Finish) + Start/Finish Lines */}
+          {/* Segment Color Bars (full color at start, running down to 0% as segment ends) + Start/Finish Lines */}
           {visibleSegments.map((seg, segIdx) => {
             if (seg.toKm < viewStartKm || seg.fromKm > viewEndKm) return null;
             const xStart = toX(seg.fromKm);
@@ -1260,35 +1314,93 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
               seg.type === 'climb' ? settings.climbBarColor : settings.sprintBarColor;
             const gradId = `seg-bar-grad-${segIdx}`;
             const strokeCol = settings.lineTextColor || '#ffffff';
+
+            const isInsideSeg = riddenKm >= seg.fromKm && riddenKm <= seg.toKm;
+            const isPastSeg = riddenKm > seg.toKm;
+            const xRiderClamped = toX(Math.max(seg.fromKm, Math.min(seg.toKm, riddenKm)));
+            const remLeft = Math.min(xRiderClamped, xEnd);
+            const remWidth = Math.max(0, Math.abs(xEnd - xRiderClamped));
+            const doneLeft = Math.min(xStart, xRiderClamped);
+            const doneWidth = Math.max(0, Math.abs(xRiderClamped - xStart));
+            const activeOpacityTop = isInsideSeg
+              ? Math.min(0.9, Math.max(0.65, settings.segmentBarOpacity + 0.38))
+              : isPastSeg
+                ? Math.max(0.08, settings.segmentBarOpacity * 0.3)
+                : Math.min(0.75, Math.max(0.45, settings.segmentBarOpacity + 0.2));
+            const activeOpacityBot = isInsideSeg
+              ? activeOpacityTop * 0.52
+              : activeOpacityTop * 0.35;
+
             return (
               <g key={`${seg.slug}-${seg.fromKm}`}>
                 {settings.showSegmentColorBar && (
                   <>
                     <defs>
                       <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor={segColor} stopOpacity={settings.segmentBarOpacity} />
-                        <stop
-                          offset="100%"
-                          stopColor={segColor}
-                          stopOpacity={settings.segmentBarOpacity * 0.35}
-                        />
+                        <stop offset="0%" stopColor={segColor} stopOpacity={activeOpacityTop} />
+                        <stop offset="100%" stopColor={segColor} stopOpacity={activeOpacityBot} />
                       </linearGradient>
                     </defs>
-                    <rect
-                      x={barLeft}
-                      y={2}
-                      width={barWidth}
-                      height={H - 2}
-                      fill={`url(#${gradId})`}
-                    />
-                    <rect
-                      x={barLeft}
-                      y={0}
-                      width={barWidth}
-                      height={3.5}
-                      fill={segColor}
-                      fillOpacity={Math.min(1, settings.segmentBarOpacity + 0.55)}
-                    />
+                    {isInsideSeg ? (
+                      <>
+                        {doneWidth > 0.5 && (
+                          <rect
+                            x={doneLeft}
+                            y={2}
+                            width={doneWidth}
+                            height={H - 2}
+                            fill={segColor}
+                            fillOpacity={0.09}
+                          />
+                        )}
+                        {remWidth > 0.5 && (
+                          <>
+                            <rect
+                              x={remLeft}
+                              y={2}
+                              width={remWidth}
+                              height={H - 2}
+                              fill={`url(#${gradId})`}
+                            />
+                            <rect
+                              x={remLeft}
+                              y={0}
+                              width={remWidth}
+                              height={5}
+                              fill={segColor}
+                              fillOpacity={0.98}
+                            />
+                            <line
+                              x1={xRiderClamped}
+                              y1={0}
+                              x2={xRiderClamped}
+                              y2={H}
+                              stroke="#ffffff"
+                              strokeOpacity="0.95"
+                              strokeWidth={2}
+                            />
+                          </>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <rect
+                          x={barLeft}
+                          y={2}
+                          width={barWidth}
+                          height={H - 2}
+                          fill={`url(#${gradId})`}
+                        />
+                        <rect
+                          x={barLeft}
+                          y={0}
+                          width={barWidth}
+                          height={4}
+                          fill={segColor}
+                          fillOpacity={isPastSeg ? 0.25 : 0.92}
+                        />
+                      </>
+                    )}
                   </>
                 )}
                 {settings.startLineType !== 'None' && (
