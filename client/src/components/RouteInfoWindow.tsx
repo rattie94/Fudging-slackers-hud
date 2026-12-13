@@ -1,7 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, MapPin, Navigation, Palette, Pin, PinOff, RefreshCw, Search, Settings, X } from 'lucide-react';
 import type { ChaseTelemetry, RouteElevationPoint } from '../types';
-import { PanelAppearanceBar } from './PanelAppearanceBar';
+import { ColorPaletteInput, PanelAppearanceBar } from './PanelAppearanceBar';
+import {
+  CornerResizeGrip,
+  useWindowContextMenu,
+  WindowContextMenu,
+} from './WindowContextMenu';
 import { hexToRgba, isObsBroadcastMode, useGlobalHudPrefs, usePanelTheme } from '../utils/panelTheme';
 import { ZwiftPowerUpBadge, type ZwiftPowerUpId } from './ZwiftPowerUps';
 import {
@@ -226,6 +231,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const didInitResizeRef = useRef(false);
+  const ctxMenu = useWindowContextMenu();
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const { prefs } = useGlobalHudPrefs();
   const isImp = prefs.units === 'imperial';
@@ -747,6 +753,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
   return (
     <div
+      onContextMenu={ctxMenu.onContextMenu}
       className={`group relative overflow-hidden select-none ${
         standaloneWindow ? 'min-h-screen flex flex-col' : 'rounded-lg'
       }`}
@@ -1618,20 +1625,16 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                   className="h-4 w-4 accent-pink-500"
                 />
                 <span className="text-[11px] text-zinc-400">Sprint</span>
-                <input
-                  type="color"
-                  disabled={!settings.showSegmentColorBar}
+                <ColorPaletteInput
                   value={settings.sprintBarColor}
-                  onChange={(e) => update('sprintBarColor', e.target.value)}
-                  className="h-5 w-8 rounded cursor-pointer disabled:opacity-40"
+                  onChange={(hex) => update('sprintBarColor', hex)}
+                  compact
                 />
                 <span className="text-[11px] text-zinc-400">KOM</span>
-                <input
-                  type="color"
-                  disabled={!settings.showSegmentColorBar}
+                <ColorPaletteInput
                   value={settings.climbBarColor}
-                  onChange={(e) => update('climbBarColor', e.target.value)}
-                  className="h-5 w-8 rounded cursor-pointer disabled:opacity-40"
+                  onChange={(hex) => update('climbBarColor', hex)}
+                  compact
                 />
                 <input
                   type="range"
@@ -1829,12 +1832,10 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                   <option value="Dashed">Dashed</option>
                   <option value="Dotted">Dotted</option>
                 </select>
-                <input
-                  type="color"
-                  disabled={!settings.showLineAhead}
+                <ColorPaletteInput
                   value={settings.lineAheadColor}
-                  onChange={(e) => update('lineAheadColor', e.target.value)}
-                  className="h-6 w-10 rounded cursor-pointer disabled:opacity-40"
+                  onChange={(hex) => update('lineAheadColor', hex)}
+                  compact
                 />
               </div>
             </div>
@@ -1963,11 +1964,10 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
             <div className="grid grid-cols-[200px_1fr] items-center gap-2">
               <span className="font-semibold">Line/text color</span>
-              <input
-                type="color"
+              <ColorPaletteInput
                 value={settings.lineTextColor}
-                onChange={(e) => update('lineTextColor', e.target.value)}
-                className="h-6 w-12 rounded border border-white/30 cursor-pointer"
+                onChange={(hex) => update('lineTextColor', hex)}
+                compact
               />
             </div>
 
@@ -2014,12 +2014,10 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
             <div className="grid grid-cols-[200px_1fr] items-center gap-2">
               <span className="text-zinc-300">Background color:</span>
-              <input
-                type="color"
-                disabled={!settings.solidBackground}
+              <ColorPaletteInput
                 value={settings.bgColor}
-                onChange={(e) => update('bgColor', e.target.value)}
-                className="h-6 w-12 rounded cursor-pointer disabled:opacity-40"
+                onChange={(hex) => update('bgColor', hex)}
+                compact
               />
             </div>
 
@@ -2235,6 +2233,60 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
           </div>
         </div>
       )}
+
+      <WindowContextMenu
+        menu={ctxMenu.menu}
+        title="Elevation & Segments"
+        panelId="route"
+        styleOpen={styleOpen}
+        onToggleStyle={() => {
+          setStyleOpen((o) => !o);
+          setSettingsOpen(false);
+          setPinsOpen(false);
+          setRoutePickerOpen(false);
+        }}
+        settingsOpen={settingsOpen}
+        onToggleSettings={() => {
+          setSettingsOpen((o) => !o);
+          setPinsOpen(false);
+          setStyleOpen(false);
+          setRoutePickerOpen(false);
+        }}
+        extraItems={[
+          {
+            label: routePickerOpen ? 'Hide Route Picker' : 'Select Route (353 Routes)',
+            icon: <Navigation className="h-3.5 w-3.5 text-emerald-300 shrink-0" />,
+            active: routePickerOpen,
+            onClick: () => {
+              setRoutePickerOpen((o) => !o);
+              setSettingsOpen(false);
+              setPinsOpen(false);
+              setStyleOpen(false);
+            },
+          },
+          {
+            label: pinsOpen ? 'Hide Pins Settings' : 'Pins Settings (FS Logo)',
+            icon: <MapPin className="h-3.5 w-3.5 text-pink-400 shrink-0" />,
+            active: pinsOpen,
+            onClick: () => {
+              setPinsOpen((o) => !o);
+              setSettingsOpen(false);
+              setStyleOpen(false);
+              setRoutePickerOpen(false);
+            },
+          },
+        ]}
+        onRefresh={onRefresh}
+        alwaysOnTop={alwaysOnTop}
+        onToggleAlwaysOnTop={async () => {
+          const next = !alwaysOnTop;
+          setAlwaysOnTop(next);
+          await window.electronOverlay?.setAlwaysOnTop(next);
+        }}
+        onCloseWindow={onClose}
+        onDismiss={ctxMenu.dismiss}
+      />
+      <CornerResizeGrip standaloneWindow={standaloneWindow} />
     </div>
   );
 };

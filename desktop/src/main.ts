@@ -76,7 +76,7 @@ const PANEL_DEFAULTS: Record<
   chasehud: { title: 'Fudging Slacker Hud - Chase Control', width: 820, height: 420, minW: 540, minH: 220 },
   livedata: { title: 'Fudging Slacker Hud - Live Data', width: 760, height: 118, minW: 260, minH: 78 },
   packradar: { title: 'Fudging Slacker Hud - Peloton Strip', width: 790, height: 128, minW: 420, minH: 94 },
-  routecard: { title: 'Fudging Slacker Hud - Route & Segments', width: 245, height: 470, minW: 210, minH: 260 },
+  routecard: { title: 'Fudging Slacker Hud - Overview', width: 250, height: 460, minW: 210, minH: 260 },
   vs: { title: 'Fudging Slacker Hud - VS Matchup', width: 560, height: 112, minW: 360, minH: 90 },
   route: { title: 'Fudging Slacker Hud - Elevation Profile', width: 1200, height: 144, minW: 460, minH: 96 },
   nearby: { title: 'Fudging Slacker Hud - Zwifters Nearby', width: 300, height: 450, minW: 240, minH: 220 },
@@ -352,7 +352,7 @@ async function createOverlayWindow(port: number) {
     transparent: true,
     alwaysOnTop: true,
     hasShadow: false,
-    resizable: true,
+    resizable: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -454,7 +454,7 @@ async function openPanelWindow(
     ...(isTransparent ? {} : { backgroundColor: '#120616' }),
     alwaysOnTop: true,
     hasShadow: !isTransparent,
-    resizable: true,
+    resizable: !isTransparent,
     movable: !lockThis,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),

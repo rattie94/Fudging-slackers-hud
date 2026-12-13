@@ -2005,9 +2005,33 @@ export class ChaseEngine {
       'T. Becker',
     ];
 
+    const simClockSec = Math.floor(Date.now() / 1000);
+    const simPuCycle: Array<{
+      id: 'aero' | 'feather' | 'draft' | 'anvil' | 'ghost';
+      dur: number;
+    }> = [
+      { id: 'aero', dur: 15 },
+      { id: 'feather', dur: 30 },
+      { id: 'draft', dur: 30 },
+      { id: 'ghost', dur: 10 },
+      { id: 'anvil', dur: 30 },
+    ];
+
     const list: SauceNearbyRider[] = names.map((name, idx) => {
       const gapOffset = (idx - 3) * 4 + (idx < 3 ? -2 : 2);
       const riderWkg = Number(Math.max(1.2, myWkg + (3 - idx) * 0.2).toFixed(1));
+      let activePowerUp: SauceNearbyRider['activePowerUp'] = null;
+      if (idx === 1 || idx === 4) {
+        const pu = simPuCycle[(idx + Math.floor(simClockSec / 35)) % simPuCycle.length];
+        const cyclePos = (simClockSec + idx * 9) % 35;
+        if (cyclePos < pu.dur) {
+          activePowerUp = {
+            id: pu.id,
+            durationSec: pu.dur,
+            remainingSec: Number(Math.max(0.5, pu.dur - cyclePos).toFixed(1)),
+          };
+        }
+      }
       return {
         athleteId: 900100 + idx,
         fullName: name,
@@ -2018,6 +2042,7 @@ export class ChaseEngine {
         wkg: riderWkg,
         heartrate: 142 + idx * 4,
         distanceKm: Number((myDist + (gapOffset * -0.01)).toFixed(2)),
+        activePowerUp,
         isWatching: false,
       };
     });

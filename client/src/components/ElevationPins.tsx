@@ -1,5 +1,6 @@
 import React from 'react';
 import { X } from 'lucide-react';
+import { ColorPaletteInput } from './PanelAppearanceBar';
 
 export type PinStyleId =
   | 'teardrop'
@@ -453,11 +454,10 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
               onChange={(e) => onUpdatePins('showMyPin', e.target.checked)}
               className="h-4 w-4 accent-pink-500"
             />
-            <input
-              type="color"
+            <ColorPaletteInput
               value={pins.myPinColor}
-              onChange={(e) => onUpdatePins('myPinColor', e.target.value)}
-              className="h-6 w-11 rounded border border-white/30 cursor-pointer"
+              onChange={(hex) => onUpdatePins('myPinColor', hex)}
+              compact
             />
             <input
               type="text"
@@ -478,11 +478,10 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
               onChange={(e) => onUpdatePins('showTeamMembers', e.target.checked)}
               className="h-4 w-4 accent-pink-500"
             />
-            <input
-              type="color"
+            <ColorPaletteInput
               value={pins.teamColor}
-              onChange={(e) => onUpdatePins('teamColor', e.target.value)}
-              className="h-6 w-11 rounded border border-white/30 cursor-pointer"
+              onChange={(hex) => onUpdatePins('teamColor', hex)}
+              compact
             />
             <input
               type="text"
@@ -510,11 +509,10 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
               onChange={(e) => onUpdatePins('showMarkedRiders', e.target.checked)}
               className="h-4 w-4 accent-pink-500"
             />
-            <input
-              type="color"
+            <ColorPaletteInput
               value={pins.markedColor}
-              onChange={(e) => onUpdatePins('markedColor', e.target.value)}
-              className="h-6 w-11 rounded border border-white/30 cursor-pointer"
+              onChange={(hex) => onUpdatePins('markedColor', hex)}
+              compact
             />
             <input
               type="text"
@@ -535,11 +533,10 @@ export const PinsSettingsPanel: React.FC<PinsSettingsPanelProps> = ({
               onChange={(e) => onUpdatePins('showFollowing', e.target.checked)}
               className="h-4 w-4 accent-pink-500"
             />
-            <input
-              type="color"
+            <ColorPaletteInput
               value={pins.followingColor}
-              onChange={(e) => onUpdatePins('followingColor', e.target.value)}
-              className="h-6 w-11 rounded border border-white/30 cursor-pointer"
+              onChange={(hex) => onUpdatePins('followingColor', hex)}
+              compact
             />
             <input
               type="text"

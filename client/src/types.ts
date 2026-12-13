@@ -54,6 +54,21 @@ export interface MatchupState {
   deficitSec: number;
 }
 
+export type ZwiftPowerUpType =
+  | 'aero'
+  | 'feather'
+  | 'draft'
+  | 'anvil'
+  | 'ghost'
+  | 'steamroller'
+  | 'burrito';
+
+export interface ActivePowerUpInfo {
+  id: ZwiftPowerUpType;
+  remainingSec: number;
+  durationSec: number;
+}
+
 export interface SauceNearbyRider {
   athleteId: number;
   fullName: string;
@@ -66,6 +81,7 @@ export interface SauceNearbyRider {
   heartrate: number | null;
   distanceKm: number;
   avatarUrl?: string | null;
+  activePowerUp?: ActivePowerUpInfo | null;
   isWatching?: boolean;
 }
 

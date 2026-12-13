@@ -3,6 +3,11 @@ import { Flag, Mountain, Palette, Pin, PinOff, RefreshCw, X } from 'lucide-react
 import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
 import {
+  CornerResizeGrip,
+  useWindowContextMenu,
+  WindowContextMenu,
+} from './WindowContextMenu';
+import {
   getReadableTextShadow,
   hexToRgba,
   isObsBroadcastMode,
@@ -36,17 +41,19 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
   const [styleOpen, setStyleOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
+  const isObs = isObsBroadcastMode();
+  const ctxMenu = useWindowContextMenu();
   const { prefs } = useGlobalHudPrefs();
   const isImp = prefs.units === 'imperial';
 
   const { theme, updateTheme, resetTheme } = usePanelTheme('routecard', {
     bgColor: '#120616',
-    bgOpacity: 55,
+    bgOpacity: 62,
     borderColor: '#ff1f8e',
     accentColor: '#f5b700',
     textColor: '#ffffff',
     showBorders: true,
-    autoHideHeader: true,
+    autoHideHeader: false,
   });
 
   const handleRefresh = async () => {
@@ -65,43 +72,53 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
     isImp ? `${Math.round(m * 3.28084)} ft` : `${Math.round(m)} m`;
 
   const w = telemetry.watching;
-  const inEvent = Boolean(
-    (w.state.eventSubgroupId && w.state.eventSubgroupId > 0) ||
-      telemetry.derived.racePhase !== 'MANUAL'
-  );
   const rt = telemetry.route;
   const nextSeg = rt.nextSprint ?? rt.nextClimb;
   const noBg = theme.bgOpacity <= 1;
   const cardBg = noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity);
+  const headerBarBg = noBg
+    ? 'rgba(24, 7, 32, 0.78)'
+    : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 18));
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const hideHeader = isObsBroadcastMode() || (theme.autoHideHeader && !styleOpen);
+  const hideHeader = isObs || (theme.autoHideHeader && !styleOpen);
 
   return (
     <div
+      onContextMenu={ctxMenu.onContextMenu}
       style={{ opacity: theme.windowOpacity }}
       className={`group relative select-none space-y-2 ${
         standaloneWindow ? 'h-screen overflow-y-auto p-1.5' : ''
       }`}
     >
-      {/* Floating Auto-Hide Control Strip */}
+      {/* Top Bar: Overview + Current Route Name (no Pen badge!) */}
       <div
         style={{
-          backgroundColor: 'rgba(18, 7, 24, 0.85)',
+          backgroundColor: 'rgba(20, 6, 27, 0.88)',
           borderColor: `${theme.borderColor}66`,
         }}
-        className={`items-center justify-between rounded-lg border px-2 py-1 ${
+        className={`items-center justify-between rounded-lg border px-2.5 py-1 ${
           standaloneWindow && isElectron ? 'drag-region' : ''
         } ${hideHeader ? 'hidden group-hover:flex' : 'flex'}`}
       >
-        <span className="text-[10px] font-extrabold uppercase tracking-wider text-white">
-          Route Sidebar
-        </span>
-        <div className="flex items-center gap-1 no-drag">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <img src="/fs-logo.png" alt="FS" className="h-3.5 w-3.5 object-contain shrink-0" draggable={false} />
+          <span className="text-[10px] font-black uppercase tracking-wider text-pink-300 shrink-0">
+            Overview
+          </span>
+          <span className="text-[10px] font-bold text-amber-300 truncate">
+            · {rt.routeName || rt.worldName || 'Watopia'}
+          </span>
+        </div>
+        <div
+          className={`items-center gap-1 no-drag shrink-0 ${
+            isObs ? 'hidden' : styleOpen ? 'flex' : 'hidden group-hover:flex'
+          }`}
+        >
           {onRefresh && (
             <button
               type="button"
               onClick={() => void handleRefresh()}
-              className="rounded border border-zinc-700 bg-[#1b0b1e] p-0.5 text-zinc-300 hover:border-emerald-400"
+              className="cursor-pointer rounded border border-pink-500/40 bg-[#1b0924] p-0.5 text-zinc-200 hover:border-emerald-400"
             >
               <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
@@ -109,7 +126,7 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
           <button
             type="button"
             onClick={() => setStyleOpen((o) => !o)}
-            className="rounded border border-zinc-700 bg-[#1b0b1e] p-0.5 text-zinc-300 hover:border-pink-400"
+            className="cursor-pointer rounded border border-pink-500/40 bg-[#1b0924] p-0.5 text-zinc-200 hover:border-pink-400"
           >
             <Palette className="h-3 w-3" />
           </button>
@@ -121,7 +138,7 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
                 setAlwaysOnTop(next);
                 await window.electronOverlay?.setAlwaysOnTop(next);
               }}
-              className="rounded border border-amber-400/50 bg-amber-500/10 p-0.5 text-amber-300"
+              className="cursor-pointer rounded border border-amber-400/50 bg-amber-500/10 p-0.5 text-amber-300"
             >
               {alwaysOnTop ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
             </button>
@@ -130,7 +147,7 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="rounded border border-pink-500/35 bg-[#1b0b1e] p-0.5 text-zinc-300 hover:text-red-400"
+              className="cursor-pointer rounded border border-pink-500/40 bg-[#1b0924] p-0.5 text-zinc-300 hover:text-red-400"
             >
               <X className="h-3 w-3" />
             </button>
@@ -148,77 +165,80 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
         />
       )}
 
-      {/* Card 1: Watched Rider Stats (Photo 6 top-left) */}
+      {/* Card 1: Rider Summary (NO Pen badge — shows current route name instead!) */}
       <div
         style={{
           backgroundColor: cardBg,
-          borderColor: theme.showBorders ? `${theme.borderColor}66` : 'transparent',
+          borderColor: theme.showBorders ? `${theme.borderColor}77` : 'transparent',
           color: theme.textColor,
           textShadow,
         }}
-        className={`rounded-lg border overflow-hidden ${
+        className={`rounded-xl border overflow-hidden ${
           hideHeader && standaloneWindow && isElectron ? 'drag-region' : ''
         }`}
       >
         <div
-          style={{ backgroundColor: noBg ? 'rgba(0,0,0,0.45)' : 'rgba(255,255,255,0.12)' }}
-          className="flex items-center justify-between px-2.5 py-1 text-xs font-extrabold"
+          style={{
+            backgroundColor: headerBarBg,
+            borderColor: `${theme.borderColor}40`,
+          }}
+          className="flex items-center justify-between gap-2 border-b px-2.5 py-1.5 text-xs font-extrabold"
         >
-          <span className="truncate">{w.fullName}</span>
-          {inEvent && w.pen && (
-            <span
-              style={{ backgroundColor: `${theme.accentColor}33`, color: theme.accentColor }}
-              className="ml-1 shrink-0 rounded px-1.5 py-0.5 text-[9px] font-mono-tabular uppercase"
-            >
-              {w.pen}
-            </span>
-          )}
+          <span className="truncate text-white">{w.fullName}</span>
+          <span
+            style={{ color: theme.accentColor }}
+            className="shrink-0 max-w-[115px] truncate text-[10px] font-bold"
+          >
+            {rt.routeName || rt.worldName}
+          </span>
         </div>
         <div className="px-2.5 py-1.5 space-y-1 text-[11px] font-mono-tabular">
           <div className="flex justify-between">
-            <span className="text-white/75">Distance</span>
+            <span className="text-pink-100/75">Distance</span>
             <span className="font-bold">{fmtDist(w.state.distanceKm)}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-white/75">Climbing</span>
+            <span className="text-pink-100/75">Climbing</span>
             <span className="font-bold">{fmtElev(rt.climbingM)}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-white/75">Time</span>
+            <span className="text-pink-100/75">Time</span>
             <span className="font-bold">{formatHms(w.state.elapsedSec)}</span>
           </div>
         </div>
       </div>
 
-      {/* Card 2: Route Progress (Photo 6 middle-left) */}
+      {/* Card 2: Route Progress */}
       <div
         style={{
           backgroundColor: cardBg,
-          borderColor: theme.showBorders ? `${theme.borderColor}66` : 'transparent',
+          borderColor: theme.showBorders ? `${theme.borderColor}77` : 'transparent',
           color: theme.textColor,
           textShadow,
         }}
-        className="rounded-lg border overflow-hidden"
+        className="rounded-xl border overflow-hidden"
       >
         <div
-          style={{ backgroundColor: noBg ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.88)' }}
-          className={`px-2.5 py-1 text-center text-xs font-extrabold truncate ${
-            noBg ? 'text-white' : 'text-zinc-900'
-          }`}
+          style={{
+            backgroundColor: headerBarBg,
+            borderColor: `${theme.borderColor}40`,
+            color: theme.accentColor,
+          }}
+          className="border-b px-2.5 py-1.5 text-center text-xs font-black tracking-wide truncate"
         >
           {rt.routeName || rt.worldName || 'Watopia'}
         </div>
         <div className="px-2.5 py-1.5 space-y-1 text-[11px] font-mono-tabular">
           <div className="flex justify-between">
-            <span className="text-white/75">Total distance</span>
+            <span className="text-pink-100/75">Total distance</span>
             <span className="font-bold">{fmtDist(rt.totalKm)}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-white/75">Elevation</span>
+            <span className="text-pink-100/75">Elevation</span>
             <span className="font-bold">{fmtElev(rt.climbingM)}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-white/75">Progress</span>
+            <span className="text-pink-100/75">Progress</span>
             <span className="font-bold" style={{ color: theme.accentColor }}>
               {Math.min(100, Math.max(0, rt.progressPct)).toFixed(1)}%
             </span>
@@ -227,21 +247,21 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
             <div
               style={{
                 width: `${Math.min(100, Math.max(2, rt.progressPct))}%`,
-                backgroundColor: theme.accentColor,
+                background: `linear-gradient(90deg, ${theme.borderColor}, ${theme.accentColor})`,
               }}
               className="h-full transition-all duration-500"
             />
           </div>
           <div className="flex justify-between">
-            <span className="text-white/75">Elapsed dist</span>
+            <span className="text-pink-100/75">Elapsed dist</span>
             <span className="font-bold">{fmtDist(rt.riddenKm)}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-white/75">Remaining</span>
+            <span className="text-pink-100/75">Remaining</span>
             <span className="font-bold">{fmtDist(rt.remainingKm)}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-white/75">Expected finish</span>
+            <span className="text-pink-100/75">Expected finish</span>
             <span className="font-bold text-amber-300">
               {rt.expectedFinishSec ? formatHms(rt.expectedFinishSec) : '—'}
             </span>
@@ -249,26 +269,28 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
         </div>
       </div>
 
-      {/* Card 3: Next Segment (Photo 6 lower-left) */}
+      {/* Card 3: Next Segment */}
       <div
         style={{
           backgroundColor: cardBg,
-          borderColor: theme.showBorders ? `${theme.borderColor}66` : 'transparent',
+          borderColor: theme.showBorders ? `${theme.borderColor}77` : 'transparent',
           color: theme.textColor,
           textShadow,
         }}
-        className="rounded-lg border overflow-hidden"
+        className="rounded-xl border overflow-hidden"
       >
         <div
-          style={{ backgroundColor: noBg ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.88)' }}
-          className={`flex items-center justify-center gap-1.5 px-2.5 py-1 text-xs font-extrabold ${
-            noBg ? 'text-white' : 'text-zinc-900'
-          }`}
+          style={{
+            backgroundColor: headerBarBg,
+            borderColor: `${theme.borderColor}40`,
+            color: theme.accentColor,
+          }}
+          className="flex items-center justify-center gap-1.5 border-b px-2.5 py-1.5 text-xs font-black tracking-wide"
         >
           {nextSeg?.type === 'climb' ? (
-            <Mountain className="h-3.5 w-3.5 shrink-0" />
+            <Mountain className="h-3.5 w-3.5 shrink-0 text-pink-400" />
           ) : (
-            <Flag className="h-3.5 w-3.5 shrink-0" />
+            <Flag className="h-3.5 w-3.5 shrink-0 text-pink-400" />
           )}
           <span className="truncate">Next segment</span>
         </div>
@@ -279,7 +301,7 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
                 {nextSeg.name}
               </div>
               <div className="flex justify-between">
-                <span className="text-white/75">Length</span>
+                <span className="text-pink-100/75">Length</span>
                 <span className="font-bold">
                   {nextSeg.lengthM >= 1000
                     ? `${(nextSeg.lengthM / 1000).toFixed(2)} km`
@@ -287,7 +309,7 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-white/75">
+                <span className="text-pink-100/75">
                   {nextSeg.inSegment ? 'Remaining' : 'Distance to start'}
                 </span>
                 <span className="font-bold text-emerald-300">
@@ -299,7 +321,7 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-white/75">Current grade</span>
+                <span className="text-pink-100/75">Current grade</span>
                 <span className="font-bold">
                   {rt.gradePct >= 0 ? `+${rt.gradePct.toFixed(1)}%` : `${rt.gradePct.toFixed(1)}%`}
                 </span>
@@ -307,11 +329,30 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
             </>
           ) : (
             <div className="text-center text-white/65 py-1">
-              {rt.worldName} · Grade {rt.gradePct >= 0 ? `+${rt.gradePct.toFixed(1)}%` : `${rt.gradePct.toFixed(1)}%`}
+              {rt.worldName} · Grade{' '}
+              {rt.gradePct >= 0 ? `+${rt.gradePct.toFixed(1)}%` : `${rt.gradePct.toFixed(1)}%`}
             </div>
           )}
         </div>
       </div>
+
+      <WindowContextMenu
+        menu={ctxMenu.menu}
+        title="Overview"
+        panelId="routecard"
+        styleOpen={styleOpen}
+        onToggleStyle={() => setStyleOpen((o) => !o)}
+        onRefresh={onRefresh}
+        alwaysOnTop={alwaysOnTop}
+        onToggleAlwaysOnTop={async () => {
+          const next = !alwaysOnTop;
+          setAlwaysOnTop(next);
+          await window.electronOverlay?.setAlwaysOnTop(next);
+        }}
+        onCloseWindow={onClose}
+        onDismiss={ctxMenu.dismiss}
+      />
+      <CornerResizeGrip standaloneWindow={standaloneWindow} />
     </div>
   );
 };

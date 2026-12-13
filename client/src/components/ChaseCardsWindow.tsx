@@ -4,6 +4,11 @@ import type { ChaseTelemetry } from '../types';
 import { HeroGlowCards } from './HeroGlowCards';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
 import {
+  CornerResizeGrip,
+  useWindowContextMenu,
+  WindowContextMenu,
+} from './WindowContextMenu';
+import {
   formatDistanceGap,
   formatMinSec,
   formatMinSecSigned,
@@ -35,6 +40,7 @@ export const ChaseCardsWindow: React.FC<ChaseCardsWindowProps> = ({
   onClose,
 }) => {
   const isElectron = Boolean(window.electronOverlay?.isElectron);
+  const ctxMenu = useWindowContextMenu();
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const [styleOpen, setStyleOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -144,6 +150,7 @@ export const ChaseCardsWindow: React.FC<ChaseCardsWindowProps> = ({
 
   return (
     <div
+      onContextMenu={ctxMenu.onContextMenu}
       style={{ opacity: theme.windowOpacity }}
       className={`group relative w-full select-none ${
         standaloneWindow ? 'min-h-screen flex flex-col justify-center px-2 py-2 bg-transparent' : 'py-0.5'
@@ -383,6 +390,24 @@ export const ChaseCardsWindow: React.FC<ChaseCardsWindowProps> = ({
           />
         )}
       </div>
+
+      <WindowContextMenu
+        menu={ctxMenu.menu}
+        title="Chase Gap & Timer"
+        panelId="chasecards"
+        styleOpen={styleOpen}
+        onToggleStyle={() => setStyleOpen((o) => !o)}
+        onRefresh={onRefresh}
+        alwaysOnTop={alwaysOnTop}
+        onToggleAlwaysOnTop={async () => {
+          const next = !alwaysOnTop;
+          setAlwaysOnTop(next);
+          await window.electronOverlay?.setAlwaysOnTop(next);
+        }}
+        onCloseWindow={onClose}
+        onDismiss={ctxMenu.dismiss}
+      />
+      <CornerResizeGrip standaloneWindow={standaloneWindow} />
     </div>
   );
 };

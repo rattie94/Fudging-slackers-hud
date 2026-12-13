@@ -3,6 +3,11 @@ import { Palette, Pin, PinOff, RefreshCw, X } from 'lucide-react';
 import type { ChaseTelemetry, SauceNearbyRider } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
 import {
+  CornerResizeGrip,
+  useWindowContextMenu,
+  WindowContextMenu,
+} from './WindowContextMenu';
+import {
   getReadableTextShadow,
   hexToRgba,
   useGlobalHudPrefs,
@@ -100,6 +105,7 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
   const [styleOpen, setStyleOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
+  const ctxMenu = useWindowContextMenu();
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const { prefs } = useGlobalHudPrefs();
   const isImp = prefs.units === 'imperial';
@@ -305,6 +311,7 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
 
   return (
     <div
+      onContextMenu={ctxMenu.onContextMenu}
       style={{
         opacity: theme.windowOpacity,
         backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
@@ -464,6 +471,24 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
           Add a free Monitor Zwift Account in Settings → About for live peloton riders
         </div>
       )}
+
+      <WindowContextMenu
+        menu={ctxMenu.menu}
+        title="Peloton Strip"
+        panelId="packradar"
+        styleOpen={styleOpen}
+        onToggleStyle={() => setStyleOpen((o) => !o)}
+        onRefresh={onRefresh}
+        alwaysOnTop={alwaysOnTop}
+        onToggleAlwaysOnTop={async () => {
+          const next = !alwaysOnTop;
+          setAlwaysOnTop(next);
+          await window.electronOverlay?.setAlwaysOnTop(next);
+        }}
+        onCloseWindow={onClose}
+        onDismiss={ctxMenu.dismiss}
+      />
+      <CornerResizeGrip standaloneWindow={standaloneWindow} />
     </div>
   );
 };

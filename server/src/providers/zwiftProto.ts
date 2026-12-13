@@ -15,6 +15,7 @@ export interface DecodedPlayerState {
   timeSec?: number;
   f19?: number;
   roadId?: number;
+  activePowerUp?: 'aero' | 'feather' | 'draft' | 'anvil' | 'ghost' | 'steamroller' | 'burrito' | null;
   reverse?: boolean;
   draftPct?: number;
   justWatching?: number;
@@ -1004,10 +1005,24 @@ export function decodePlayerState(buf: Uint8Array): DecodedPlayerState {
           // Zwift f19: bit 2 = RoadDirectionForward (1=forward, 0=reverse)
           out.reverse = !Boolean(num & 0x04);
           break;
-        case 20:
-          // aux3: bits 8..15 = road_id
+        case 20: {
+          // aux3: bits 8..15 = road_id, bits 0..3 = active Power-Up enum (15 = none)
           out.roadId = (num >>> 8) & 0xff;
+          const puCode = num & 0x0f;
+          if (num > 0 && puCode !== 15) {
+            if (puCode === 0 && num >= 256) out.activePowerUp = 'feather';
+            else if (puCode === 1) out.activePowerUp = 'draft';
+            else if (puCode === 4) out.activePowerUp = 'burrito';
+            else if (puCode === 5) out.activePowerUp = 'aero';
+            else if (puCode === 6) out.activePowerUp = 'ghost';
+            else if (puCode === 7) out.activePowerUp = 'steamroller';
+            else if (puCode === 8) out.activePowerUp = 'anvil';
+            else out.activePowerUp = null;
+          } else {
+            out.activePowerUp = null;
+          }
           break;
+        }
         case 23:
           out.justWatching = num;
           break;

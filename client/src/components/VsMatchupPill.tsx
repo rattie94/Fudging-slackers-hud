@@ -2,6 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { ArrowLeftRight, Palette, Pin, PinOff, RefreshCw, X } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
+import {
+  CornerResizeGrip,
+  useWindowContextMenu,
+  WindowContextMenu,
+} from './WindowContextMenu';
 import { formatMinSec, formatMinSecSigned } from '../utils/format';
 import {
   getReadableTextShadow,
@@ -27,6 +32,7 @@ export const VsMatchupPill: React.FC<VsMatchupPillProps> = ({
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const [styleOpen, setStyleOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const ctxMenu = useWindowContextMenu();
   const isElectron = Boolean(window.electronOverlay?.isElectron);
 
   const { theme, updateTheme, resetTheme } = usePanelTheme('vs', {
@@ -69,6 +75,7 @@ export const VsMatchupPill: React.FC<VsMatchupPillProps> = ({
 
   return (
     <div
+      onContextMenu={ctxMenu.onContextMenu}
       style={{
         opacity: theme.windowOpacity,
         backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
@@ -246,6 +253,24 @@ export const VsMatchupPill: React.FC<VsMatchupPillProps> = ({
           accentLabel="Chaser"
         />
       )}
+
+      <WindowContextMenu
+        menu={ctxMenu.menu}
+        title="VS Matchup"
+        panelId="vs"
+        styleOpen={styleOpen}
+        onToggleStyle={() => setStyleOpen((o) => !o)}
+        onRefresh={onRefresh}
+        alwaysOnTop={alwaysOnTop}
+        onToggleAlwaysOnTop={async () => {
+          const next = !alwaysOnTop;
+          setAlwaysOnTop(next);
+          await window.electronOverlay?.setAlwaysOnTop(next);
+        }}
+        onCloseWindow={onClose}
+        onDismiss={ctxMenu.dismiss}
+      />
+      <CornerResizeGrip standaloneWindow={standaloneWindow} />
     </div>
   );
 };

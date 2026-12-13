@@ -18,7 +18,12 @@ import {
 } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { FsLogoMark } from './FudgingSlackersDock';
-import { PanelAppearanceBar } from './PanelAppearanceBar';
+import { ColorPaletteInput, PanelAppearanceBar } from './PanelAppearanceBar';
+import {
+  CornerResizeGrip,
+  useWindowContextMenu,
+  WindowContextMenu,
+} from './WindowContextMenu';
 import {
   getReadableTextShadow,
   hexToRgba,
@@ -105,6 +110,7 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
   const powerHistoryRef = useRef<number[]>([]);
   const { prefs, updatePrefs } = useGlobalHudPrefs();
   const isObs = isObsBroadcastMode();
+  const ctxMenu = useWindowContextMenu();
   const { theme, updateTheme, resetTheme } = usePanelTheme('livedata', {
     bgColor: '#120616',
     bgOpacity: 0,
@@ -323,6 +329,7 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
 
   return (
     <div
+      onContextMenu={ctxMenu.onContextMenu}
       className={`group relative rounded-2xl border overflow-hidden ${
         standaloneWindow ? 'min-h-screen flex flex-col' : ''
       }`}
@@ -632,6 +639,7 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
               { key: 'showSpeed', label: 'Show speed' },
               { key: 'showPower', label: 'Show power' },
               { key: 'showPowerWkg', label: 'Show power W/kg' },
+              { key: 'showWPrime', label: "Show W'bal tank" },
               { key: 'powerSmooth5s', label: 'Power smooth 5s' },
               { key: 'showDraft', label: 'Show draft' },
               { key: 'showDraftWkg', label: 'Show draft W/kg' },
@@ -650,7 +658,7 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
                   onChange={(e) =>
                     update(opt.key as keyof LiveDataSettings, e.target.checked as never)
                   }
-                  className="h-3.5 w-3.5 accent-sky-500 cursor-pointer"
+                  className="h-3.5 w-3.5 accent-pink-500 cursor-pointer"
                 />
               </label>
             ))}
@@ -672,18 +680,17 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
                 type="checkbox"
                 checked={settings.solidBackground}
                 onChange={(e) => update('solidBackground', e.target.checked)}
-                className="h-3.5 w-3.5 accent-sky-500"
+                className="h-3.5 w-3.5 accent-pink-500"
               />
               <span className="text-zinc-300">Solid background</span>
             </label>
 
             <div className="flex items-center gap-2">
-              <span className="text-zinc-400">Bg:</span>
-              <input
-                type="color"
+              <ColorPaletteInput
+                label="Bg"
                 value={settings.bgColor}
-                onChange={(e) => update('bgColor', e.target.value)}
-                className="h-6 w-8 rounded border border-zinc-700 bg-transparent cursor-pointer"
+                onChange={(hex) => update('bgColor', hex)}
+                compact
               />
               <input
                 type="number"
@@ -691,13 +698,39 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
                 max="100"
                 value={settings.bgOpacity}
                 onChange={(e) => update('bgOpacity', Math.max(10, Math.min(100, Number(e.target.value))))}
-                className="w-14 rounded border border-zinc-700 bg-[#180e22] px-2 py-0.5 text-center font-mono-tabular text-zinc-100"
+                className="w-14 rounded border border-pink-500/40 bg-[#180e22] px-2 py-0.5 text-center font-mono-tabular text-zinc-100"
               />
-              <span className="text-zinc-500">%</span>
+              <span className="text-zinc-400">%</span>
             </div>
           </div>
         </div>
       )}
+
+      <WindowContextMenu
+        menu={ctxMenu.menu}
+        title="Live Data"
+        panelId="livedata"
+        styleOpen={styleOpen}
+        onToggleStyle={() => {
+          setStyleOpen((o) => !o);
+          setSettingsOpen(false);
+        }}
+        settingsOpen={settingsOpen}
+        onToggleSettings={() => {
+          setSettingsOpen((o) => !o);
+          setStyleOpen(false);
+        }}
+        onRefresh={onRefresh}
+        alwaysOnTop={alwaysOnTop}
+        onToggleAlwaysOnTop={async () => {
+          const next = !alwaysOnTop;
+          setAlwaysOnTop(next);
+          await window.electronOverlay?.setAlwaysOnTop(next);
+        }}
+        onCloseWindow={onClose}
+        onDismiss={ctxMenu.dismiss}
+      />
+      <CornerResizeGrip standaloneWindow={standaloneWindow} />
     </div>
   );
 };

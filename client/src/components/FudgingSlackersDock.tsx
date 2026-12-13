@@ -178,7 +178,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
     { id: 'livedata', label: 'Live Data Strip', icon: Activity, color: 'text-pink-300' },
     { id: 'packradar', label: 'Peloton Rider Strip', icon: Radar, color: 'text-sky-300' },
     { id: 'nearby', label: 'Zwifters Nearby', icon: Users, color: 'text-emerald-400' },
-    { id: 'routecard', label: 'Route & Segments Sidebar', icon: Flag, color: 'text-amber-300' },
+    { id: 'routecard', label: 'Overview (Route & Rider)', icon: Flag, color: 'text-amber-300' },
     { id: 'route', label: 'Elevation & Sprints Strip', icon: MapIcon, color: 'text-fuchsia-300' },
     { id: 'groups', label: 'Groups (Pack Gaps)', icon: Layers, color: 'text-cyan-300' },
     { id: 'map', label: 'Live Pack Map (2D Radar)', icon: Compass, color: 'text-teal-300' },

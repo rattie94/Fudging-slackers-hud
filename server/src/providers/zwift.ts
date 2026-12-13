@@ -132,6 +132,58 @@ export class ZwiftApiProvider {
     }
   >();
   private lastUdpWatched: { id: number; distanceM: number; state: DecodedPlayerState; updatedAt: number } | null = null;
+  private riderPowerUps = new Map<
+    number,
+    {
+      id: 'aero' | 'feather' | 'draft' | 'anvil' | 'ghost' | 'steamroller' | 'burrito';
+      startedAt: number;
+      durationSec: number;
+    }
+  >();
+
+  private resolveRiderPowerUp(
+    riderId: number,
+    activePu: DecodedPlayerState['activePowerUp'],
+    now: number
+  ): {
+    id: 'aero' | 'feather' | 'draft' | 'anvil' | 'ghost' | 'steamroller' | 'burrito';
+    remainingSec: number;
+    durationSec: number;
+  } | null {
+    const DURATIONS: Record<
+      'aero' | 'feather' | 'draft' | 'anvil' | 'ghost' | 'steamroller' | 'burrito',
+      number
+    > = {
+      aero: 15,
+      feather: 30,
+      draft: 30,
+      anvil: 30,
+      ghost: 10,
+      steamroller: 30,
+      burrito: 10,
+    };
+
+    if (!activePu) {
+      this.riderPowerUps.delete(riderId);
+      return null;
+    }
+
+    const existing = this.riderPowerUps.get(riderId);
+    if (!existing || existing.id !== activePu || now - existing.startedAt > existing.durationSec * 1000 + 2000) {
+      const durationSec = DURATIONS[activePu];
+      const entry = { id: activePu, startedAt: now, durationSec };
+      this.riderPowerUps.set(riderId, entry);
+      return { id: activePu, remainingSec: durationSec, durationSec };
+    }
+
+    const elapsedSec = (now - existing.startedAt) / 1000;
+    const remainingSec = Math.max(0, Number((existing.durationSec - elapsedSec).toFixed(1)));
+    if (remainingSec <= 0) {
+      this.riderPowerUps.delete(riderId);
+      return null;
+    }
+    return { id: existing.id, remainingSec, durationSec: existing.durationSec };
+  }
 
   constructor(private engine: ChaseEngine, private onBroadcast: () => void) {
     this.gameRelay = new ZwiftGameRelay(
@@ -546,6 +598,7 @@ export class ZwiftApiProvider {
         heartrate: ps.heartrate && ps.heartrate > 0 ? ps.heartrate : null,
         distanceKm: Number(((ps.distance ?? 0) / 1000).toFixed(1)),
         avatarUrl: prof?.avatarUrl ?? null,
+        activePowerUp: this.resolveRiderPowerUp(id, ps.activePowerUp, now),
         isWatching: false,
         absDistM,
         isAhead,
@@ -639,6 +692,9 @@ export class ZwiftApiProvider {
           : null,
       distanceKm: Number((wDist / 1000).toFixed(1)),
       avatarUrl: watchedAvatar,
+      activePowerUp: watchedId
+        ? this.resolveRiderPowerUp(watchedId, watchedEntry?.activePowerUp, now)
+        : null,
       isWatching: true,
     };
 

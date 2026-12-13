@@ -7,6 +7,7 @@
     background-color: transparent;
     color: #f4f4f5;
     margin: 0;
+    overflow-x: hidden;
   }
 
   .font-mono-tabular {
@@ -23,15 +24,31 @@
   }
 }
 
-/* Custom thin dark scrollbars */
+/* Hide scrollbars on transparent HUD overlay windows so no dark right-hand bars ever appear */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 0px;
+  height: 0px;
+  background: transparent;
 }
 ::-webkit-scrollbar-track {
-  background: #0d0d10;
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #27272a;
-  border-radius: 3px;
+  background: transparent;
+}
+
+/* Sleek translucent FS scrollbar ONLY where explicitly opted in (Settings drawers) */
+.fs-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.fs-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.fs-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 31, 142, 0.45);
+  border-radius: 9999px;
+}
+.fs-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 183, 0, 0.7);
 }

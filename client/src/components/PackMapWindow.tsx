@@ -3,6 +3,11 @@ import { Compass, Palette, Pin, PinOff, RefreshCw, X } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
 import {
+  CornerResizeGrip,
+  useWindowContextMenu,
+  WindowContextMenu,
+} from './WindowContextMenu';
+import {
   getReadableTextShadow,
   hexToRgba,
   isObsBroadcastMode,
@@ -35,6 +40,7 @@ export const PackMapWindow: React.FC<PackMapWindowProps> = ({
   const [styleOpen, setStyleOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [zoomIdx, setZoomIdx] = useState(1); // default 120m radius
+  const ctxMenu = useWindowContextMenu();
   const isElectron = Boolean(window.electronOverlay?.isElectron);
 
   const { theme, updateTheme, resetTheme } = usePanelTheme('map', {
@@ -75,6 +81,7 @@ export const PackMapWindow: React.FC<PackMapWindowProps> = ({
 
   return (
     <div
+      onContextMenu={ctxMenu.onContextMenu}
       style={{
         opacity: theme.windowOpacity,
         backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
@@ -269,6 +276,24 @@ export const PackMapWindow: React.FC<PackMapWindowProps> = ({
             : `${telemetry.route.gradePct.toFixed(1)}%`}
         </div>
       </div>
+
+      <WindowContextMenu
+        menu={ctxMenu.menu}
+        title="Live Pack Map"
+        panelId="map"
+        styleOpen={styleOpen}
+        onToggleStyle={() => setStyleOpen((o) => !o)}
+        onRefresh={onRefresh}
+        alwaysOnTop={alwaysOnTop}
+        onToggleAlwaysOnTop={async () => {
+          const next = !alwaysOnTop;
+          setAlwaysOnTop(next);
+          await window.electronOverlay?.setAlwaysOnTop(next);
+        }}
+        onCloseWindow={onClose}
+        onDismiss={ctxMenu.dismiss}
+      />
+      <CornerResizeGrip standaloneWindow={standaloneWindow} />
     </div>
   );
 };

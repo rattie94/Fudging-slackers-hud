@@ -1,6 +1,87 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { THEME_PRESETS, type PanelTheme } from '../utils/panelTheme';
+
+export const FS_COLOR_SWATCHES = [
+  '#120616', // FS Midnight
+  '#240a30', // FS Deep Plum
+  '#ff1f8e', // FS Hot Magenta
+  '#ec4899', // Neon Pink
+  '#d946ef', // Electric Fuchsia
+  '#a855f7', // Cyber Violet
+  '#f5b700', // FS Gold
+  '#fbbf24', // Warm Amber
+  '#f97316', // Flame Orange
+  '#ef4444', // Race Red
+  '#22c55e', // Sprint Green
+  '#14b8a6', // Feather Teal
+  '#06b6d4', // Aero Cyan
+  '#38bdf8', // Sky Blue
+  '#ffffff', // Crisp White
+  '#000000', // Pure Black
+] as const;
+
+/**
+ * Compact 1-click Palette Bar that pairs any color setting with FS color swatches + native picker.
+ */
+export const ColorPaletteInput: React.FC<{
+  value: string;
+  onChange: (hex: string) => void;
+  label?: string;
+  compact?: boolean;
+}> = ({ value, onChange, label, compact = false }) => {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className="inline-flex flex-col gap-1">
+      <div className="inline-flex items-center gap-1.5">
+        {label && (
+          <span className="text-[10px] font-semibold uppercase text-zinc-300">{label}</span>
+        )}
+        <input
+          type="color"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className="h-5 w-7 rounded border border-pink-500/45 bg-transparent cursor-pointer"
+        />
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          title="Toggle color swatch palette bar"
+          className={`cursor-pointer rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase transition ${
+            open
+              ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+              : 'border-pink-500/35 bg-[#1b0924] text-pink-200 hover:border-pink-400'
+          }`}
+        >
+          Palette
+        </button>
+      </div>
+      {open && (
+        <div
+          className={`flex flex-wrap items-center gap-1 rounded-lg border border-pink-500/40 bg-[#120616]/95 p-1.5 shadow-lg ${
+            compact ? 'max-w-[200px]' : 'max-w-[260px]'
+          }`}
+        >
+          {FS_COLOR_SWATCHES.map((hex) => (
+            <button
+              key={hex}
+              type="button"
+              onClick={() => onChange(hex)}
+              title={hex}
+              style={{ backgroundColor: hex }}
+              className={`cursor-pointer h-4 w-4 rounded-full border transition hover:scale-115 ${
+                value.toLowerCase() === hex.toLowerCase()
+                  ? 'border-white ring-2 ring-amber-400'
+                  : 'border-white/30'
+              }`}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
 
 interface PanelAppearanceBarProps {
   theme: PanelTheme;
@@ -21,11 +102,25 @@ export const PanelAppearanceBar: React.FC<PanelAppearanceBarProps> = ({
   showAutoHideToggle = true,
   showBordersToggle = true,
 }) => {
+  const [activeSlot, setActiveSlot] = useState<'bgColor' | 'borderColor' | 'accentColor' | 'textColor'>(
+    'borderColor'
+  );
   const noBg = theme.bgOpacity <= 1;
 
+  const slotLabels: Array<{
+    key: 'bgColor' | 'borderColor' | 'accentColor' | 'textColor';
+    label: string;
+    val: string;
+  }> = [
+    { key: 'bgColor', label: 'BG', val: theme.bgColor },
+    { key: 'borderColor', label: borderLabel, val: theme.borderColor },
+    { key: 'accentColor', label: accentLabel, val: theme.accentColor },
+    { key: 'textColor', label: 'Text', val: theme.textColor },
+  ];
+
   return (
-    <div className="no-drag rounded-xl border border-pink-500/45 bg-[#120718]/96 px-3 py-2 text-[11px] text-zinc-200 shadow-2xl space-y-2">
-      {/* Row 1: Theme Presets + No BG + Reset */}
+    <div className="no-drag rounded-xl border border-pink-500/50 bg-[#120616]/98 px-3 py-2 text-[11px] text-zinc-200 shadow-2xl space-y-2">
+      {/* Row 1: FS Theme Presets + No BG + Reset */}
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex flex-wrap items-center gap-1">
           {THEME_PRESETS.map((preset) => (
@@ -41,7 +136,7 @@ export const PanelAppearanceBar: React.FC<PanelAppearanceBarProps> = ({
                 })
               }
               title={`Apply ${preset.name} colors`}
-              className="inline-flex items-center gap-1 rounded-md border border-zinc-700/80 bg-[#1a1024] px-2 py-0.5 text-[10px] font-semibold text-zinc-200 hover:border-white/60 transition"
+              className="cursor-pointer inline-flex items-center gap-1 rounded-md border border-pink-500/35 bg-[#1b0924] px-2 py-0.5 text-[10px] font-semibold text-zinc-100 hover:border-amber-400 transition"
             >
               <span
                 className="h-2.5 w-2.5 rounded-full"
@@ -58,10 +153,10 @@ export const PanelAppearanceBar: React.FC<PanelAppearanceBarProps> = ({
           <button
             type="button"
             onClick={() => onChange({ bgOpacity: noBg ? 85 : 0 })}
-            className={`rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase transition ${
+            className={`cursor-pointer rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase transition ${
               noBg
                 ? 'border-amber-400 bg-amber-500/20 text-amber-300'
-                : 'border-zinc-700 bg-[#1a1024] text-zinc-300 hover:border-amber-400'
+                : 'border-pink-500/35 bg-[#1b0924] text-zinc-200 hover:border-amber-400'
             }`}
           >
             {noBg ? 'No BG: ON' : 'No BG'}
@@ -70,7 +165,7 @@ export const PanelAppearanceBar: React.FC<PanelAppearanceBarProps> = ({
             type="button"
             onClick={onReset}
             title="Reset Appearance"
-            className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-[#1a1024] px-2 py-0.5 text-[10px] font-semibold text-zinc-300 hover:border-pink-400 hover:text-white"
+            className="cursor-pointer inline-flex items-center gap-1 rounded-md border border-pink-500/35 bg-[#1b0924] px-2 py-0.5 text-[10px] font-semibold text-zinc-200 hover:border-pink-400 hover:text-white"
           >
             <RotateCcw className="h-3 w-3" />
             Reset
@@ -79,7 +174,7 @@ export const PanelAppearanceBar: React.FC<PanelAppearanceBarProps> = ({
       </div>
 
       {/* Row 2: BG Opacity + HUD Opacity sliders */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-pink-500/20">
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-pink-500/25">
         <label className="inline-flex items-center gap-2 font-mono-tabular">
           <span className="uppercase tracking-wider text-amber-300 font-bold text-[10px]">
             BG Opacity: {theme.bgOpacity}%
@@ -111,73 +206,76 @@ export const PanelAppearanceBar: React.FC<PanelAppearanceBarProps> = ({
         </label>
       </div>
 
-      {/* Row 3: Custom Color Pickers + Toggles */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-pink-500/20">
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="inline-flex items-center gap-1 cursor-pointer">
-            <span className="text-zinc-400 uppercase text-[10px] font-semibold">BG</span>
-            <input
-              type="color"
-              value={theme.bgColor}
-              onChange={(e) => onChange({ bgColor: e.target.value })}
-              className="h-5 w-6 rounded border border-zinc-700 bg-transparent cursor-pointer"
-            />
-          </label>
+      {/* Row 3: Selectable Color Target + Native Pickers + 16-Swatch Palette Bar */}
+      <div className="space-y-1.5 pt-1 border-t border-pink-500/25">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {slotLabels.map((s) => (
+              <div
+                key={s.key}
+                onClick={() => setActiveSlot(s.key)}
+                className={`cursor-pointer inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 transition ${
+                  activeSlot === s.key
+                    ? 'border-amber-400 bg-pink-500/20 text-amber-200'
+                    : 'border-pink-500/25 bg-[#1b0924] text-zinc-300 hover:border-pink-400'
+                }`}
+              >
+                <span className="uppercase text-[10px] font-bold">{s.label}</span>
+                <input
+                  type="color"
+                  value={s.val}
+                  onChange={(e) => onChange({ [s.key]: e.target.value })}
+                  className="h-4 w-5 rounded border border-white/25 bg-transparent cursor-pointer"
+                />
+              </div>
+            ))}
+          </div>
 
-          <label className="inline-flex items-center gap-1 cursor-pointer">
-            <span className="text-zinc-400 uppercase text-[10px] font-semibold">{borderLabel}</span>
-            <input
-              type="color"
-              value={theme.borderColor}
-              onChange={(e) => onChange({ borderColor: e.target.value })}
-              className="h-5 w-6 rounded border border-zinc-700 bg-transparent cursor-pointer"
-            />
-          </label>
-
-          <label className="inline-flex items-center gap-1 cursor-pointer">
-            <span className="text-zinc-400 uppercase text-[10px] font-semibold">{accentLabel}</span>
-            <input
-              type="color"
-              value={theme.accentColor}
-              onChange={(e) => onChange({ accentColor: e.target.value })}
-              className="h-5 w-6 rounded border border-zinc-700 bg-transparent cursor-pointer"
-            />
-          </label>
-
-          <label className="inline-flex items-center gap-1 cursor-pointer">
-            <span className="text-zinc-400 uppercase text-[10px] font-semibold">Text</span>
-            <input
-              type="color"
-              value={theme.textColor}
-              onChange={(e) => onChange({ textColor: e.target.value })}
-              className="h-5 w-6 rounded border border-zinc-700 bg-transparent cursor-pointer"
-            />
-          </label>
+          <div className="flex items-center gap-3">
+            {showBordersToggle && (
+              <label className="inline-flex items-center gap-1 cursor-pointer text-[10px] font-semibold uppercase text-zinc-200">
+                <input
+                  type="checkbox"
+                  checked={theme.showBorders}
+                  onChange={(e) => onChange({ showBorders: e.target.checked })}
+                  className="accent-pink-500 cursor-pointer"
+                />
+                Borders
+              </label>
+            )}
+            {showAutoHideToggle && (
+              <label className="inline-flex items-center gap-1 cursor-pointer text-[10px] font-semibold uppercase text-zinc-200">
+                <input
+                  type="checkbox"
+                  checked={theme.autoHideHeader}
+                  onChange={(e) => onChange({ autoHideHeader: e.target.checked })}
+                  className="accent-amber-400 cursor-pointer"
+                />
+                Auto-Hide Bar
+              </label>
+            )}
+          </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          {showBordersToggle && (
-            <label className="inline-flex items-center gap-1 cursor-pointer text-[10px] font-semibold uppercase text-zinc-300">
-              <input
-                type="checkbox"
-                checked={theme.showBorders}
-                onChange={(e) => onChange({ showBorders: e.target.checked })}
-                className="accent-pink-500 cursor-pointer"
-              />
-              Borders
-            </label>
-          )}
-          {showAutoHideToggle && (
-            <label className="inline-flex items-center gap-1 cursor-pointer text-[10px] font-semibold uppercase text-zinc-300">
-              <input
-                type="checkbox"
-                checked={theme.autoHideHeader}
-                onChange={(e) => onChange({ autoHideHeader: e.target.checked })}
-                className="accent-amber-400 cursor-pointer"
-              />
-              Auto-Hide Bar
-            </label>
-          )}
+        {/* 1-Click Color Swatch Palette Strip for the selected slot */}
+        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-black/40 border border-pink-500/25 px-2 py-1">
+          <span className="text-[9px] font-extrabold uppercase tracking-wider text-pink-300 mr-1">
+            {slotLabels.find((s) => s.key === activeSlot)?.label}:
+          </span>
+          {FS_COLOR_SWATCHES.map((hex) => (
+            <button
+              key={hex}
+              type="button"
+              onClick={() => onChange({ [activeSlot]: hex })}
+              title={`Set ${activeSlot} to ${hex}`}
+              style={{ backgroundColor: hex }}
+              className={`cursor-pointer h-4 w-4 rounded-full border transition hover:scale-115 ${
+                theme[activeSlot].toLowerCase() === hex.toLowerCase()
+                  ? 'border-white ring-2 ring-amber-400'
+                  : 'border-white/30'
+              }`}
+            />
+          ))}
         </div>
       </div>
     </div>

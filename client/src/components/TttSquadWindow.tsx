@@ -14,6 +14,11 @@ import {
 } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
+import {
+  CornerResizeGrip,
+  useWindowContextMenu,
+  WindowContextMenu,
+} from './WindowContextMenu';
 import { ZwiftPowerUpBadge, type ZwiftPowerUpId } from './ZwiftPowerUps';
 import { exportDiscordRaceCard } from '../utils/discordCard';
 import {
@@ -48,6 +53,7 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
   const [cardSaved, setCardSaved] = useState(false);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const isObs = isObsBroadcastMode();
+  const ctxMenu = useWindowContextMenu();
   const base = (apiBase || window.location.origin).replace(/\/$/, '');
 
   const { theme, updateTheme, resetTheme } = usePanelTheme('ttt', {
@@ -104,6 +110,7 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
 
   return (
     <div
+      onContextMenu={ctxMenu.onContextMenu}
       style={{
         opacity: theme.windowOpacity,
         backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
@@ -440,6 +447,23 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
           </div>
         </div>
       )}
+
+      <WindowContextMenu
+        menu={ctxMenu.menu}
+        title="FS TTT & Squad"
+        panelId="ttt"
+        styleOpen={styleOpen}
+        onToggleStyle={() => setStyleOpen((o) => !o)}
+        alwaysOnTop={alwaysOnTop}
+        onToggleAlwaysOnTop={async () => {
+          const next = !alwaysOnTop;
+          setAlwaysOnTop(next);
+          await window.electronOverlay?.setAlwaysOnTop(next);
+        }}
+        onCloseWindow={onClose}
+        onDismiss={ctxMenu.dismiss}
+      />
+      <CornerResizeGrip standaloneWindow={standaloneWindow} />
     </div>
   );
 };

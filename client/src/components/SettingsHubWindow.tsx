@@ -105,7 +105,7 @@ const HUD_WINDOW_CATALOG: Array<{ id: string; label: string; category: string }>
   { id: 'livedata', label: 'Live Data Strip', category: 'Core' },
   { id: 'packradar', label: 'Peloton Rider Strip (Top)', category: 'Peloton' },
   { id: 'nearby', label: 'Zwifters Nearby (Race v2)', category: 'Peloton' },
-  { id: 'routecard', label: 'Route & Segments Sidebar', category: 'Route' },
+  { id: 'routecard', label: 'Overview (Route & Rider)', category: 'Route' },
   { id: 'route', label: 'Elevation Profile & Sprints', category: 'Route' },
   { id: 'groups', label: 'Groups (Pack Gaps)', category: 'Peloton' },
   { id: 'map', label: 'Live Pack Map (2D Radar)', category: 'Peloton' },
