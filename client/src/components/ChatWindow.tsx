@@ -2,11 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { MessageSquare, Palette, Pin, PinOff, RefreshCw, Settings, X } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
-import {
-  CornerResizeGrip,
-  useWindowContextMenu,
-  WindowContextMenu,
-} from './WindowContextMenu';
+import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
 import {
   getReadableTextShadow,
   hexToRgba,
@@ -71,7 +67,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const listRef = useRef<HTMLDivElement | null>(null);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const isObs = isObsBroadcastMode();
-  const ctxMenu = useWindowContextMenu();
+  const { barOpen, onContextMenu } = useRightClickBar();
 
   const { theme, updateTheme, resetTheme } = usePanelTheme('chat', {
     bgColor: '#120616',
@@ -123,11 +119,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
   const noBg = theme.bgOpacity <= 1;
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const hideHeader = isObs || (theme.autoHideHeader && !styleOpen && !settingsOpen);
+  const showBar = !isObs && (barOpen || styleOpen || settingsOpen);
 
   return (
     <div
-      onContextMenu={ctxMenu.onContextMenu}
+      onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
         backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
@@ -138,41 +134,34 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         standaloneWindow ? 'h-screen flex flex-col' : 'flex flex-col'
       }`}
     >
-      {/* FS Top Bar (always accessible + hover actions + right-click everywhere) */}
-      <div
-        style={{
-          backgroundColor: noBg
-            ? 'rgba(20, 6, 27, 0.82)'
-            : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 14)),
-          borderColor: `${theme.borderColor}55`,
-        }}
-        className={`items-center justify-between border-b px-2.5 py-1.5 ${
-          standaloneWindow && isElectron ? 'drag-region' : ''
-        } ${hideHeader ? 'hidden group-hover:flex' : 'flex'}`}
-      >
-        <div className="flex items-center gap-1.5 min-w-0">
-          <MessageSquare className="h-3.5 w-3.5 text-amber-300 shrink-0" />
-          <span
-            style={{ color: theme.accentColor, textShadow }}
-            className="text-[11px] font-black tracking-wider uppercase truncate"
-          >
-            Live Chat
-          </span>
-          {chatSettings.onlyNewMessages && chatSettings.messageLifetimeSec > 0 && (
-            <span className="rounded bg-pink-500/25 border border-pink-400/40 px-1 py-0.5 text-[9px] font-mono-tabular font-bold text-pink-200 shrink-0">
-              {chatSettings.messageLifetimeSec}s
-            </span>
-          )}
-        </div>
+      {/* FS Floating Top Bar — hidden until Right-Click */}
+      {showBar && (
         <div
-          className={`items-center gap-1 no-drag shrink-0 ${
-            isObs
-              ? 'hidden'
-              : styleOpen || settingsOpen
-                ? 'flex'
-                : 'hidden group-hover:flex'
+          style={{
+            backgroundColor: noBg
+              ? 'rgba(20, 6, 27, 0.92)'
+              : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 14)),
+            borderColor: `${theme.borderColor}55`,
+          }}
+          className={`flex items-center justify-between border-b px-2.5 py-1.5 ${
+            standaloneWindow && isElectron ? 'drag-region' : ''
           }`}
         >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <MessageSquare className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+            <span
+              style={{ color: theme.accentColor, textShadow }}
+              className="text-[11px] font-black tracking-wider uppercase truncate"
+            >
+              Live Chat
+            </span>
+            {chatSettings.onlyNewMessages && chatSettings.messageLifetimeSec > 0 && (
+              <span className="rounded bg-pink-500/25 border border-pink-400/40 px-1 py-0.5 text-[9px] font-mono-tabular font-bold text-pink-200 shrink-0">
+                {chatSettings.messageLifetimeSec}s
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1 no-drag shrink-0">
           {onRefresh && (
             <button
               type="button"
@@ -235,8 +224,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               <X className="h-3 w-3" />
             </button>
           )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Chat Options Drawer */}
       {settingsOpen && (
@@ -328,7 +318,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       <div
         ref={listRef}
         className={`flex-1 overflow-y-auto px-2.5 py-2 space-y-1.5 ${
-          hideHeader && standaloneWindow && isElectron ? 'drag-region' : ''
+          !showBar && standaloneWindow && isElectron ? 'drag-region' : ''
         }`}
       >
         {visibleMessages.length === 0 ? (
@@ -379,31 +369,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         )}
       </div>
 
-      <WindowContextMenu
-        menu={ctxMenu.menu}
-        title="Live Chat"
-        panelId="chat"
-        styleOpen={styleOpen}
-        onToggleStyle={() => {
-          setStyleOpen((o) => !o);
-          setSettingsOpen(false);
-        }}
-        settingsOpen={settingsOpen}
-        onToggleSettings={() => {
-          setSettingsOpen((o) => !o);
-          setStyleOpen(false);
-        }}
-        onRefresh={onRefresh}
-        alwaysOnTop={alwaysOnTop}
-        onToggleAlwaysOnTop={async () => {
-          const next = !alwaysOnTop;
-          setAlwaysOnTop(next);
-          await window.electronOverlay?.setAlwaysOnTop(next);
-        }}
-        onCloseWindow={onClose}
-        onDismiss={ctxMenu.dismiss}
-      />
-      <CornerResizeGrip standaloneWindow={standaloneWindow} />
+      <CornerResizeGrip standaloneWindow={standaloneWindow} visible={showBar} />
     </div>
   );
 };

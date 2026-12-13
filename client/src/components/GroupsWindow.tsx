@@ -2,11 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Palette, Pin, PinOff, RefreshCw, Settings, Users, X } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
-import {
-  CornerResizeGrip,
-  useWindowContextMenu,
-  WindowContextMenu,
-} from './WindowContextMenu';
+import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
 import { formatMinSecSigned } from '../utils/format';
 import {
   getReadableTextShadow,
@@ -60,7 +56,7 @@ export const GroupsWindow: React.FC<GroupsWindowProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const isObs = isObsBroadcastMode();
-  const ctxMenu = useWindowContextMenu();
+  const { barOpen, onContextMenu } = useRightClickBar();
   const { prefs } = useGlobalHudPrefs();
   const isImp = prefs.units === 'imperial';
 
@@ -95,11 +91,11 @@ export const GroupsWindow: React.FC<GroupsWindowProps> = ({
   const groups = (telemetry.peloton?.groups ?? []).slice(0, groupsSettings.maxGroups);
   const noBg = theme.bgOpacity <= 1;
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const hideHeader = isObs || (theme.autoHideHeader && !styleOpen && !settingsOpen);
+  const showBar = !isObs && (barOpen || styleOpen || settingsOpen);
 
   return (
     <div
-      onContextMenu={ctxMenu.onContextMenu}
+      onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
         backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
@@ -110,34 +106,27 @@ export const GroupsWindow: React.FC<GroupsWindowProps> = ({
         standaloneWindow ? 'h-screen flex flex-col' : 'flex flex-col'
       }`}
     >
-      {/* Top FS Bar (always shows Groups title + hover/right-click controls) */}
-      <div
-        style={{
-          backgroundColor: noBg
-            ? 'rgba(20, 6, 27, 0.82)'
-            : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 14)),
-          borderColor: `${theme.borderColor}55`,
-        }}
-        className={`items-center justify-between border-b px-2.5 py-1.5 ${
-          standaloneWindow && isElectron ? 'drag-region' : ''
-        } ${hideHeader ? 'hidden group-hover:flex' : 'flex'}`}
-      >
-        <span
-          style={{ color: theme.accentColor, textShadow }}
-          className="inline-flex items-center gap-1.5 text-[11px] font-black tracking-wider uppercase truncate"
-        >
-          <Users className="h-3.5 w-3.5 text-pink-400 shrink-0" />
-          Groups ({groups.length})
-        </span>
+      {/* Floating FS Top Bar — hidden until Right-Click */}
+      {showBar && (
         <div
-          className={`items-center gap-1 no-drag shrink-0 ${
-            isObs
-              ? 'hidden'
-              : styleOpen || settingsOpen
-                ? 'flex'
-                : 'hidden group-hover:flex'
+          style={{
+            backgroundColor: noBg
+              ? 'rgba(20, 6, 27, 0.92)'
+              : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 14)),
+            borderColor: `${theme.borderColor}55`,
+          }}
+          className={`flex items-center justify-between border-b px-2.5 py-1.5 ${
+            standaloneWindow && isElectron ? 'drag-region' : ''
           }`}
         >
+          <span
+            style={{ color: theme.accentColor, textShadow }}
+            className="inline-flex items-center gap-1.5 text-[11px] font-black tracking-wider uppercase truncate"
+          >
+            <Users className="h-3.5 w-3.5 text-pink-400 shrink-0" />
+            Groups ({groups.length})
+          </span>
+          <div className="flex items-center gap-1 no-drag shrink-0">
           {onRefresh && (
             <button
               type="button"
@@ -200,8 +189,9 @@ export const GroupsWindow: React.FC<GroupsWindowProps> = ({
               <X className="h-3 w-3" />
             </button>
           )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Groups Settings Drawer */}
       {settingsOpen && (
@@ -255,7 +245,7 @@ export const GroupsWindow: React.FC<GroupsWindowProps> = ({
       {/* Groups List */}
       <div
         className={`flex-1 overflow-y-auto divide-y divide-pink-500/15 ${
-          hideHeader && standaloneWindow && isElectron ? 'drag-region' : ''
+          !showBar && standaloneWindow && isElectron ? 'drag-region' : ''
         }`}
       >
         {groups.length === 0 ? (
@@ -348,31 +338,7 @@ export const GroupsWindow: React.FC<GroupsWindowProps> = ({
         {telemetry.peloton?.totalNearby ?? telemetry.nearby.length} riders tracked
       </div>
 
-      <WindowContextMenu
-        menu={ctxMenu.menu}
-        title="Groups"
-        panelId="groups"
-        styleOpen={styleOpen}
-        onToggleStyle={() => {
-          setStyleOpen((o) => !o);
-          setSettingsOpen(false);
-        }}
-        settingsOpen={settingsOpen}
-        onToggleSettings={() => {
-          setSettingsOpen((o) => !o);
-          setStyleOpen(false);
-        }}
-        onRefresh={onRefresh}
-        alwaysOnTop={alwaysOnTop}
-        onToggleAlwaysOnTop={async () => {
-          const next = !alwaysOnTop;
-          setAlwaysOnTop(next);
-          await window.electronOverlay?.setAlwaysOnTop(next);
-        }}
-        onCloseWindow={onClose}
-        onDismiss={ctxMenu.dismiss}
-      />
-      <CornerResizeGrip standaloneWindow={standaloneWindow} />
+      <CornerResizeGrip standaloneWindow={standaloneWindow} visible={showBar} />
     </div>
   );
 };

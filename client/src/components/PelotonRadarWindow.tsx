@@ -2,11 +2,7 @@ import React, { useState } from 'react';
 import { Palette, Pin, PinOff, RefreshCw, X } from 'lucide-react';
 import type { ChaseTelemetry, SauceNearbyRider } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
-import {
-  CornerResizeGrip,
-  useWindowContextMenu,
-  WindowContextMenu,
-} from './WindowContextMenu';
+import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
 import {
   getReadableTextShadow,
   hexToRgba,
@@ -105,7 +101,7 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
   const [styleOpen, setStyleOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
-  const ctxMenu = useWindowContextMenu();
+  const { barOpen, onContextMenu } = useRightClickBar();
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const { prefs } = useGlobalHudPrefs();
   const isImp = prefs.units === 'imperial';
@@ -311,7 +307,7 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
 
   return (
     <div
-      onContextMenu={ctxMenu.onContextMenu}
+      onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
         backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
@@ -331,7 +327,7 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
         }}
         className={`absolute top-0 left-0 right-0 z-20 items-center justify-between border-b px-2.5 py-0.5 ${
           standaloneWindow && isElectron ? 'drag-region' : ''
-        } ${hideHeader ? 'hidden group-hover:flex' : 'flex'}`}
+        } ${barOpen || styleOpen ? 'flex' : 'hidden'}`}
       >
         <span
           style={{ color: theme.textColor }}
@@ -472,23 +468,7 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
         </div>
       )}
 
-      <WindowContextMenu
-        menu={ctxMenu.menu}
-        title="Peloton Strip"
-        panelId="packradar"
-        styleOpen={styleOpen}
-        onToggleStyle={() => setStyleOpen((o) => !o)}
-        onRefresh={onRefresh}
-        alwaysOnTop={alwaysOnTop}
-        onToggleAlwaysOnTop={async () => {
-          const next = !alwaysOnTop;
-          setAlwaysOnTop(next);
-          await window.electronOverlay?.setAlwaysOnTop(next);
-        }}
-        onCloseWindow={onClose}
-        onDismiss={ctxMenu.dismiss}
-      />
-      <CornerResizeGrip standaloneWindow={standaloneWindow} />
+      <CornerResizeGrip standaloneWindow={standaloneWindow} visible={barOpen || styleOpen} />
     </div>
   );
 };

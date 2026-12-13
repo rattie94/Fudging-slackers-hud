@@ -3,11 +3,7 @@ import { Minus, Palette, Pause, Pin, PinOff, Play, Plus, RefreshCw, X } from 'lu
 import type { ChaseTelemetry } from '../types';
 import { HeroGlowCards } from './HeroGlowCards';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
-import {
-  CornerResizeGrip,
-  useWindowContextMenu,
-  WindowContextMenu,
-} from './WindowContextMenu';
+import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
 import {
   formatDistanceGap,
   formatMinSec,
@@ -40,7 +36,7 @@ export const ChaseCardsWindow: React.FC<ChaseCardsWindowProps> = ({
   onClose,
 }) => {
   const isElectron = Boolean(window.electronOverlay?.isElectron);
-  const ctxMenu = useWindowContextMenu();
+  const { barOpen, onContextMenu } = useRightClickBar();
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const [styleOpen, setStyleOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -143,22 +139,20 @@ export const ChaseCardsWindow: React.FC<ChaseCardsWindowProps> = ({
   };
 
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const toolbarVisibility =
-    styleOpen || !theme.autoHideHeader
-      ? 'opacity-100'
-      : 'opacity-0 group-hover:opacity-100';
+  const showBar = barOpen || styleOpen;
+  const toolbarVisibility = showBar ? 'flex' : 'hidden';
 
   return (
     <div
-      onContextMenu={ctxMenu.onContextMenu}
+      onContextMenu={onContextMenu}
       style={{ opacity: theme.windowOpacity }}
       className={`group relative w-full select-none ${
         standaloneWindow ? 'min-h-screen flex flex-col justify-center px-2 py-2 bg-transparent' : 'py-0.5'
       }`}
     >
-      {/* Auto-Hiding Floating Top Bar */}
+      {/* Right-Click Floating Top Bar */}
       <div
-        className={`absolute right-2.5 top-1 z-30 flex items-center gap-1 transition-opacity duration-150 no-drag ${toolbarVisibility}`}
+        className={`absolute right-2.5 top-1 z-30 items-center gap-1 transition-opacity duration-150 no-drag ${toolbarVisibility}`}
       >
         <button
           type="button"
@@ -391,23 +385,7 @@ export const ChaseCardsWindow: React.FC<ChaseCardsWindowProps> = ({
         )}
       </div>
 
-      <WindowContextMenu
-        menu={ctxMenu.menu}
-        title="Chase Gap & Timer"
-        panelId="chasecards"
-        styleOpen={styleOpen}
-        onToggleStyle={() => setStyleOpen((o) => !o)}
-        onRefresh={onRefresh}
-        alwaysOnTop={alwaysOnTop}
-        onToggleAlwaysOnTop={async () => {
-          const next = !alwaysOnTop;
-          setAlwaysOnTop(next);
-          await window.electronOverlay?.setAlwaysOnTop(next);
-        }}
-        onCloseWindow={onClose}
-        onDismiss={ctxMenu.dismiss}
-      />
-      <CornerResizeGrip standaloneWindow={standaloneWindow} />
+      <CornerResizeGrip standaloneWindow={standaloneWindow} visible={showBar} />
     </div>
   );
 };

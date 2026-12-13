@@ -19,11 +19,7 @@ import {
 import type { ChaseTelemetry } from '../types';
 import { FsLogoMark } from './FudgingSlackersDock';
 import { ColorPaletteInput, PanelAppearanceBar } from './PanelAppearanceBar';
-import {
-  CornerResizeGrip,
-  useWindowContextMenu,
-  WindowContextMenu,
-} from './WindowContextMenu';
+import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
 import {
   getReadableTextShadow,
   hexToRgba,
@@ -110,7 +106,7 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
   const powerHistoryRef = useRef<number[]>([]);
   const { prefs, updatePrefs } = useGlobalHudPrefs();
   const isObs = isObsBroadcastMode();
-  const ctxMenu = useWindowContextMenu();
+  const { barOpen, onContextMenu } = useRightClickBar();
   const { theme, updateTheme, resetTheme } = usePanelTheme('livedata', {
     bgColor: '#120616',
     bgOpacity: 0,
@@ -325,11 +321,11 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
     void window.electronOverlay?.resizeSelf(null, h);
   }, [settingsOpen, styleOpen, standaloneWindow, isElectron]);
   const isCompactMode = settings.compactStrip || settings.theme === 'FS Compact';
-  const hideHeader = isObs || ((theme.autoHideHeader || isCompactMode) && !settingsOpen && !styleOpen);
+  const showBar = !isObs && (barOpen || settingsOpen || styleOpen);
 
   return (
     <div
-      onContextMenu={ctxMenu.onContextMenu}
+      onContextMenu={onContextMenu}
       className={`group relative rounded-2xl border overflow-hidden ${
         standaloneWindow ? 'min-h-screen flex flex-col' : ''
       }`}
@@ -348,7 +344,7 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
         }}
         className={`items-center justify-between border-b px-3.5 py-1.5 transition-all ${
           standaloneWindow && isElectron ? 'drag-region' : ''
-        } ${hideHeader ? 'hidden group-hover:flex' : 'flex'}`}
+        } ${showBar ? 'flex' : 'hidden'}`}
       >
         <div className="flex items-center gap-2.5">
           <FsLogoMark size="sm" />
@@ -706,31 +702,7 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
         </div>
       )}
 
-      <WindowContextMenu
-        menu={ctxMenu.menu}
-        title="Live Data"
-        panelId="livedata"
-        styleOpen={styleOpen}
-        onToggleStyle={() => {
-          setStyleOpen((o) => !o);
-          setSettingsOpen(false);
-        }}
-        settingsOpen={settingsOpen}
-        onToggleSettings={() => {
-          setSettingsOpen((o) => !o);
-          setStyleOpen(false);
-        }}
-        onRefresh={onRefresh}
-        alwaysOnTop={alwaysOnTop}
-        onToggleAlwaysOnTop={async () => {
-          const next = !alwaysOnTop;
-          setAlwaysOnTop(next);
-          await window.electronOverlay?.setAlwaysOnTop(next);
-        }}
-        onCloseWindow={onClose}
-        onDismiss={ctxMenu.dismiss}
-      />
-      <CornerResizeGrip standaloneWindow={standaloneWindow} />
+      <CornerResizeGrip standaloneWindow={standaloneWindow} visible={showBar} />
     </div>
   );
 };

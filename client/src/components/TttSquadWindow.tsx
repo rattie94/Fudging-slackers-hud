@@ -14,11 +14,7 @@ import {
 } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
-import {
-  CornerResizeGrip,
-  useWindowContextMenu,
-  WindowContextMenu,
-} from './WindowContextMenu';
+import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
 import { ZwiftPowerUpBadge, type ZwiftPowerUpId } from './ZwiftPowerUps';
 import { exportDiscordRaceCard } from '../utils/discordCard';
 import {
@@ -53,7 +49,7 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
   const [cardSaved, setCardSaved] = useState(false);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const isObs = isObsBroadcastMode();
-  const ctxMenu = useWindowContextMenu();
+  const { barOpen, onContextMenu } = useRightClickBar();
   const base = (apiBase || window.location.origin).replace(/\/$/, '');
 
   const { theme, updateTheme, resetTheme } = usePanelTheme('ttt', {
@@ -70,7 +66,7 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
   const squad = telemetry.squad;
   const noBg = theme.bgOpacity <= 1;
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const hideHeader = isObs || (theme.autoHideHeader && !styleOpen);
+  const showBar = !isObs && (barOpen || styleOpen);
 
   const postTtt = async (body: Record<string, unknown>) => {
     try {
@@ -110,7 +106,7 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
 
   return (
     <div
-      onContextMenu={ctxMenu.onContextMenu}
+      onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
         backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
@@ -131,7 +127,7 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
         }}
         className={`items-center justify-between border-b px-2.5 py-1.5 ${
           standaloneWindow && isElectron ? 'drag-region' : ''
-        } ${hideHeader ? 'hidden group-hover:flex' : 'flex'}`}
+        } ${showBar ? 'flex' : 'hidden'}`}
       >
         <div className="flex items-center gap-1.5 min-w-0">
           <img src="/fs-logo.png" alt="FS" className="h-4 w-4 object-contain shrink-0" draggable={false} />
@@ -448,22 +444,7 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
         </div>
       )}
 
-      <WindowContextMenu
-        menu={ctxMenu.menu}
-        title="FS TTT & Squad"
-        panelId="ttt"
-        styleOpen={styleOpen}
-        onToggleStyle={() => setStyleOpen((o) => !o)}
-        alwaysOnTop={alwaysOnTop}
-        onToggleAlwaysOnTop={async () => {
-          const next = !alwaysOnTop;
-          setAlwaysOnTop(next);
-          await window.electronOverlay?.setAlwaysOnTop(next);
-        }}
-        onCloseWindow={onClose}
-        onDismiss={ctxMenu.dismiss}
-      />
-      <CornerResizeGrip standaloneWindow={standaloneWindow} />
+      <CornerResizeGrip standaloneWindow={standaloneWindow} visible={showBar} />
     </div>
   );
 };

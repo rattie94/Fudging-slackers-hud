@@ -2,11 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, MapPin, Navigation, Palette, Pin, PinOff, RefreshCw, Search, Settings, X } from 'lucide-react';
 import type { ChaseTelemetry, RouteElevationPoint } from '../types';
 import { ColorPaletteInput, PanelAppearanceBar } from './PanelAppearanceBar';
-import {
-  CornerResizeGrip,
-  useWindowContextMenu,
-  WindowContextMenu,
-} from './WindowContextMenu';
+import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
 import { hexToRgba, isObsBroadcastMode, useGlobalHudPrefs, usePanelTheme } from '../utils/panelTheme';
 import { ZwiftPowerUpBadge, type ZwiftPowerUpId } from './ZwiftPowerUps';
 import {
@@ -231,7 +227,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const didInitResizeRef = useRef(false);
-  const ctxMenu = useWindowContextMenu();
+  const { barOpen, onContextMenu } = useRightClickBar();
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const { prefs } = useGlobalHudPrefs();
   const isImp = prefs.units === 'imperial';
@@ -704,11 +700,9 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const labelFontPx = Math.max(8, Math.round(11 * (0.65 + settings.fontScale * 0.7)));
   const dataFontPx = Math.max(12, Math.round(14 + settings.fontScale * 6));
   const isObs = isObsBroadcastMode();
-  const controlsVisibility = isObs
-    ? 'hidden'
-    : settingsOpen || pinsOpen || styleOpen || routePickerOpen || !theme.autoHideHeader
-      ? 'flex'
-      : 'hidden group-hover:flex';
+  const showBar =
+    !isObs && (barOpen || settingsOpen || pinsOpen || styleOpen || routePickerOpen);
+  const controlsVisibility = showBar ? 'flex' : 'hidden';
 
   // Predicted Chase Race Catch-Point pin along the elevation profile
   const catchKm =
@@ -753,7 +747,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
   return (
     <div
-      onContextMenu={ctxMenu.onContextMenu}
+      onContextMenu={onContextMenu}
       className={`group relative overflow-hidden select-none ${
         standaloneWindow ? 'min-h-screen flex flex-col' : 'rounded-lg'
       }`}
@@ -2234,59 +2228,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
         </div>
       )}
 
-      <WindowContextMenu
-        menu={ctxMenu.menu}
-        title="Elevation & Segments"
-        panelId="route"
-        styleOpen={styleOpen}
-        onToggleStyle={() => {
-          setStyleOpen((o) => !o);
-          setSettingsOpen(false);
-          setPinsOpen(false);
-          setRoutePickerOpen(false);
-        }}
-        settingsOpen={settingsOpen}
-        onToggleSettings={() => {
-          setSettingsOpen((o) => !o);
-          setPinsOpen(false);
-          setStyleOpen(false);
-          setRoutePickerOpen(false);
-        }}
-        extraItems={[
-          {
-            label: routePickerOpen ? 'Hide Route Picker' : 'Select Route (353 Routes)',
-            icon: <Navigation className="h-3.5 w-3.5 text-emerald-300 shrink-0" />,
-            active: routePickerOpen,
-            onClick: () => {
-              setRoutePickerOpen((o) => !o);
-              setSettingsOpen(false);
-              setPinsOpen(false);
-              setStyleOpen(false);
-            },
-          },
-          {
-            label: pinsOpen ? 'Hide Pins Settings' : 'Pins Settings (FS Logo)',
-            icon: <MapPin className="h-3.5 w-3.5 text-pink-400 shrink-0" />,
-            active: pinsOpen,
-            onClick: () => {
-              setPinsOpen((o) => !o);
-              setSettingsOpen(false);
-              setStyleOpen(false);
-              setRoutePickerOpen(false);
-            },
-          },
-        ]}
-        onRefresh={onRefresh}
-        alwaysOnTop={alwaysOnTop}
-        onToggleAlwaysOnTop={async () => {
-          const next = !alwaysOnTop;
-          setAlwaysOnTop(next);
-          await window.electronOverlay?.setAlwaysOnTop(next);
-        }}
-        onCloseWindow={onClose}
-        onDismiss={ctxMenu.dismiss}
-      />
-      <CornerResizeGrip standaloneWindow={standaloneWindow} />
+      <CornerResizeGrip standaloneWindow={standaloneWindow} visible={showBar} />
     </div>
   );
 };

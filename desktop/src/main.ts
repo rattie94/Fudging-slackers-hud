@@ -339,20 +339,26 @@ async function createOverlayWindow(port: number) {
   const { iconPath } = getAppPaths();
 
   mainWindow = new BrowserWindow({
-    title: 'Fudging Slacker Hud',
+    title: '',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     width: dockWidth,
     height: 76,
     ...(saved?.x !== undefined && saved?.y !== undefined ? { x: saved.x, y: saved.y } : { center: true }),
     minWidth: 740,
     minHeight: 68,
-    show: true,
+    show: false,
     frame: false,
     thickFrame: false,
     transparent: true,
+    backgroundColor: '#00000000',
+    roundedCorners: false,
     alwaysOnTop: true,
     hasShadow: false,
     resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -360,6 +366,7 @@ async function createOverlayWindow(port: number) {
     },
   });
 
+  mainWindow.removeMenu();
   mainWindow.setAlwaysOnTop(true, 'screen-saver');
   try {
     mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
@@ -426,7 +433,7 @@ async function openPanelWindow(
   const lockThis = panelId !== 'settings' && positionsLocked;
 
   const win = new BrowserWindow({
-    title: def.title,
+    title: isTransparent ? '' : def.title,
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     width: openSettings
       ? panelId === 'route'
@@ -447,14 +454,19 @@ async function openPanelWindow(
         : {}),
     minWidth: def.minW,
     minHeight: def.minH,
-    show: true,
+    show: false,
     frame: false,
     thickFrame: !isTransparent,
     transparent: isTransparent,
-    ...(isTransparent ? {} : { backgroundColor: '#120616' }),
+    backgroundColor: isTransparent ? '#00000000' : '#120616',
+    ...(isTransparent ? { roundedCorners: false } : {}),
     alwaysOnTop: true,
     hasShadow: !isTransparent,
     resizable: !isTransparent,
+    maximizable: !isTransparent,
+    minimizable: !isTransparent,
+    fullscreenable: false,
+    autoHideMenuBar: true,
     movable: !lockThis,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -463,7 +475,14 @@ async function openPanelWindow(
     },
   });
 
+  win.removeMenu();
   win.setAlwaysOnTop(true, 'screen-saver');
+  win.once('ready-to-show', () => {
+    if (!win.isDestroyed()) {
+      if (isTransparent) win.showInactive();
+      else win.show();
+    }
+  });
   try {
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   } catch {
@@ -478,7 +497,10 @@ async function openPanelWindow(
 
   const query = openSettings ? `?panel=${panelId}&settings=1` : `?panel=${panelId}`;
   await win.loadURL(`${getBaseUrl()}/${query}`);
-  win.show();
+  if (!win.isDestroyed() && !win.isVisible()) {
+    if (isTransparent) win.showInactive();
+    else win.show();
+  }
   if (clickThroughLocked && panelId !== 'settings') {
     win.setIgnoreMouseEvents(true, { forward: true });
   }

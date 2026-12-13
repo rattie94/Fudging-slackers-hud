@@ -2,11 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ArrowLeftRight, Palette, Pin, PinOff, RefreshCw, X } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
-import {
-  CornerResizeGrip,
-  useWindowContextMenu,
-  WindowContextMenu,
-} from './WindowContextMenu';
+import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
 import { formatMinSec, formatMinSecSigned } from '../utils/format';
 import {
   getReadableTextShadow,
@@ -32,7 +28,7 @@ export const VsMatchupPill: React.FC<VsMatchupPillProps> = ({
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const [styleOpen, setStyleOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const ctxMenu = useWindowContextMenu();
+  const { barOpen, onContextMenu } = useRightClickBar();
   const isElectron = Boolean(window.electronOverlay?.isElectron);
 
   const { theme, updateTheme, resetTheme } = usePanelTheme('vs', {
@@ -70,12 +66,12 @@ export const VsMatchupPill: React.FC<VsMatchupPillProps> = ({
   const progress = Math.max(4, Math.min(96, derived.progressPct));
   const noBg = theme.bgOpacity <= 1;
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const toolbarVisibility =
-    styleOpen || !theme.autoHideHeader ? 'opacity-100' : 'opacity-0 group-hover:opacity-100';
+  const showBar = barOpen || styleOpen;
+  const toolbarVisibility = showBar ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none';
 
   return (
     <div
-      onContextMenu={ctxMenu.onContextMenu}
+      onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
         backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
@@ -254,23 +250,7 @@ export const VsMatchupPill: React.FC<VsMatchupPillProps> = ({
         />
       )}
 
-      <WindowContextMenu
-        menu={ctxMenu.menu}
-        title="VS Matchup"
-        panelId="vs"
-        styleOpen={styleOpen}
-        onToggleStyle={() => setStyleOpen((o) => !o)}
-        onRefresh={onRefresh}
-        alwaysOnTop={alwaysOnTop}
-        onToggleAlwaysOnTop={async () => {
-          const next = !alwaysOnTop;
-          setAlwaysOnTop(next);
-          await window.electronOverlay?.setAlwaysOnTop(next);
-        }}
-        onCloseWindow={onClose}
-        onDismiss={ctxMenu.dismiss}
-      />
-      <CornerResizeGrip standaloneWindow={standaloneWindow} />
+      <CornerResizeGrip standaloneWindow={standaloneWindow} visible={showBar} />
     </div>
   );
 };

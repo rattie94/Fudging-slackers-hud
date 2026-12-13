@@ -2,11 +2,7 @@ import React, { useState } from 'react';
 import { Compass, Palette, Pin, PinOff, RefreshCw, X } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
-import {
-  CornerResizeGrip,
-  useWindowContextMenu,
-  WindowContextMenu,
-} from './WindowContextMenu';
+import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
 import {
   getReadableTextShadow,
   hexToRgba,
@@ -40,7 +36,7 @@ export const PackMapWindow: React.FC<PackMapWindowProps> = ({
   const [styleOpen, setStyleOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [zoomIdx, setZoomIdx] = useState(1); // default 120m radius
-  const ctxMenu = useWindowContextMenu();
+  const { barOpen, onContextMenu } = useRightClickBar();
   const isElectron = Boolean(window.electronOverlay?.isElectron);
 
   const { theme, updateTheme, resetTheme } = usePanelTheme('map', {
@@ -68,7 +64,8 @@ export const PackMapWindow: React.FC<PackMapWindowProps> = ({
   const trail = telemetry.peloton?.trail ?? [];
   const noBg = theme.bgOpacity <= 1;
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const hideHeader = isObsBroadcastMode() || (theme.autoHideHeader && !styleOpen);
+  const showBar = !isObsBroadcastMode() && (barOpen || styleOpen);
+  const hideHeader = !showBar;
 
   // Map meters (dxM = right, dzM = forward/up) into SVG 200x200 space centered at (100,100)
   const scale = 88 / rangeM;
@@ -81,7 +78,7 @@ export const PackMapWindow: React.FC<PackMapWindowProps> = ({
 
   return (
     <div
-      onContextMenu={ctxMenu.onContextMenu}
+      onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
         backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
@@ -102,7 +99,7 @@ export const PackMapWindow: React.FC<PackMapWindowProps> = ({
         }}
         className={`items-center justify-between border-b px-2.5 py-1 ${
           standaloneWindow && isElectron ? 'drag-region' : ''
-        } ${hideHeader ? 'hidden group-hover:flex' : 'flex'}`}
+        } ${showBar ? 'flex' : 'hidden'}`}
       >
         <span
           style={{ color: theme.textColor, textShadow }}
@@ -277,23 +274,7 @@ export const PackMapWindow: React.FC<PackMapWindowProps> = ({
         </div>
       </div>
 
-      <WindowContextMenu
-        menu={ctxMenu.menu}
-        title="Live Pack Map"
-        panelId="map"
-        styleOpen={styleOpen}
-        onToggleStyle={() => setStyleOpen((o) => !o)}
-        onRefresh={onRefresh}
-        alwaysOnTop={alwaysOnTop}
-        onToggleAlwaysOnTop={async () => {
-          const next = !alwaysOnTop;
-          setAlwaysOnTop(next);
-          await window.electronOverlay?.setAlwaysOnTop(next);
-        }}
-        onCloseWindow={onClose}
-        onDismiss={ctxMenu.dismiss}
-      />
-      <CornerResizeGrip standaloneWindow={standaloneWindow} />
+      <CornerResizeGrip standaloneWindow={standaloneWindow} visible={showBar} />
     </div>
   );
 };

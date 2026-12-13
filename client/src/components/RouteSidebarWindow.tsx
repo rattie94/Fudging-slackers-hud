@@ -2,11 +2,7 @@ import React, { useState } from 'react';
 import { Flag, Mountain, Palette, Pin, PinOff, RefreshCw, X } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
-import {
-  CornerResizeGrip,
-  useWindowContextMenu,
-  WindowContextMenu,
-} from './WindowContextMenu';
+import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
 import {
   getReadableTextShadow,
   hexToRgba,
@@ -42,7 +38,7 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const isObs = isObsBroadcastMode();
-  const ctxMenu = useWindowContextMenu();
+  const { barOpen, onContextMenu } = useRightClickBar();
   const { prefs } = useGlobalHudPrefs();
   const isImp = prefs.units === 'imperial';
 
@@ -80,80 +76,75 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
     ? 'rgba(24, 7, 32, 0.78)'
     : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 18));
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const hideHeader = isObs || (theme.autoHideHeader && !styleOpen);
+  const showBar = !isObs && (barOpen || styleOpen);
 
   return (
     <div
-      onContextMenu={ctxMenu.onContextMenu}
+      onContextMenu={onContextMenu}
       style={{ opacity: theme.windowOpacity }}
       className={`group relative select-none space-y-2 ${
         standaloneWindow ? 'h-screen overflow-y-auto p-1.5' : ''
       }`}
     >
-      {/* Top Bar: Overview + Current Route Name (no Pen badge!) */}
-      <div
-        style={{
-          backgroundColor: 'rgba(20, 6, 27, 0.88)',
-          borderColor: `${theme.borderColor}66`,
-        }}
-        className={`items-center justify-between rounded-lg border px-2.5 py-1 ${
-          standaloneWindow && isElectron ? 'drag-region' : ''
-        } ${hideHeader ? 'hidden group-hover:flex' : 'flex'}`}
-      >
-        <div className="flex items-center gap-1.5 min-w-0">
-          <img src="/fs-logo.png" alt="FS" className="h-3.5 w-3.5 object-contain shrink-0" draggable={false} />
-          <span className="text-[10px] font-black uppercase tracking-wider text-pink-300 shrink-0">
-            Overview
-          </span>
-          <span className="text-[10px] font-bold text-amber-300 truncate">
-            · {rt.routeName || rt.worldName || 'Watopia'}
-          </span>
-        </div>
+      {/* Floating Top Bar — hidden until Right-Click */}
+      {showBar && (
         <div
-          className={`items-center gap-1 no-drag shrink-0 ${
-            isObs ? 'hidden' : styleOpen ? 'flex' : 'hidden group-hover:flex'
+          style={{
+            backgroundColor: 'rgba(20, 6, 27, 0.92)',
+            borderColor: `${theme.borderColor}66`,
+          }}
+          className={`flex items-center justify-between rounded-lg border px-2.5 py-1 ${
+            standaloneWindow && isElectron ? 'drag-region' : ''
           }`}
         >
-          {onRefresh && (
+          <div className="flex items-center gap-1.5 min-w-0">
+            <img src="/fs-logo.png" alt="FS" className="h-3.5 w-3.5 object-contain shrink-0" draggable={false} />
+            <span className="text-[10px] font-black uppercase tracking-wider text-pink-300 shrink-0">
+              Overview
+            </span>
+          </div>
+          <div className="flex items-center gap-1 no-drag shrink-0">
+            {onRefresh && (
+              <button
+                type="button"
+                onClick={() => void handleRefresh()}
+                className="cursor-pointer rounded border border-pink-500/40 bg-[#1b0924] p-0.5 text-zinc-200 hover:border-emerald-400"
+              >
+                <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => void handleRefresh()}
-              className="cursor-pointer rounded border border-pink-500/40 bg-[#1b0924] p-0.5 text-zinc-200 hover:border-emerald-400"
+              onClick={() => setStyleOpen((o) => !o)}
+              className="cursor-pointer rounded border border-pink-500/40 bg-[#1b0924] p-0.5 text-zinc-200 hover:border-pink-400"
             >
-              <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
+              <Palette className="h-3 w-3" />
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setStyleOpen((o) => !o)}
-            className="cursor-pointer rounded border border-pink-500/40 bg-[#1b0924] p-0.5 text-zinc-200 hover:border-pink-400"
-          >
-            <Palette className="h-3 w-3" />
-          </button>
-          {standaloneWindow && isElectron && (
-            <button
-              type="button"
-              onClick={async () => {
-                const next = !alwaysOnTop;
-                setAlwaysOnTop(next);
-                await window.electronOverlay?.setAlwaysOnTop(next);
-              }}
-              className="cursor-pointer rounded border border-amber-400/50 bg-amber-500/10 p-0.5 text-amber-300"
-            >
-              {alwaysOnTop ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
-            </button>
-          )}
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="cursor-pointer rounded border border-pink-500/40 bg-[#1b0924] p-0.5 text-zinc-300 hover:text-red-400"
-            >
-              <X className="h-3 w-3" />
-            </button>
-          )}
+            {standaloneWindow && isElectron && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const next = !alwaysOnTop;
+                  setAlwaysOnTop(next);
+                  await window.electronOverlay?.setAlwaysOnTop(next);
+                }}
+                className="cursor-pointer rounded border border-amber-400/50 bg-amber-500/10 p-0.5 text-amber-300"
+              >
+                {alwaysOnTop ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
+              </button>
+            )}
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="cursor-pointer rounded border border-pink-500/40 bg-[#1b0924] p-0.5 text-zinc-300 hover:text-red-400"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {styleOpen && (
         <PanelAppearanceBar
@@ -174,7 +165,7 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
           textShadow,
         }}
         className={`rounded-xl border overflow-hidden ${
-          hideHeader && standaloneWindow && isElectron ? 'drag-region' : ''
+          !showBar && standaloneWindow && isElectron ? 'drag-region' : ''
         }`}
       >
         <div
@@ -336,23 +327,7 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
         </div>
       </div>
 
-      <WindowContextMenu
-        menu={ctxMenu.menu}
-        title="Overview"
-        panelId="routecard"
-        styleOpen={styleOpen}
-        onToggleStyle={() => setStyleOpen((o) => !o)}
-        onRefresh={onRefresh}
-        alwaysOnTop={alwaysOnTop}
-        onToggleAlwaysOnTop={async () => {
-          const next = !alwaysOnTop;
-          setAlwaysOnTop(next);
-          await window.electronOverlay?.setAlwaysOnTop(next);
-        }}
-        onCloseWindow={onClose}
-        onDismiss={ctxMenu.dismiss}
-      />
-      <CornerResizeGrip standaloneWindow={standaloneWindow} />
+      <CornerResizeGrip standaloneWindow={standaloneWindow} visible={showBar} />
     </div>
   );
 };

@@ -1,13 +1,9 @@
 import React, { useState } from 'react';
-import { Heart, Palette, Pin, PinOff, RefreshCw, UserCheck, X } from 'lucide-react';
+import { Heart, Palette, Pin, PinOff, RefreshCw, X } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
 import { ZWIFT_POWERUPS, ZwiftPowerUpBadge } from './ZwiftPowerUps';
-import {
-  CornerResizeGrip,
-  useWindowContextMenu,
-  WindowContextMenu,
-} from './WindowContextMenu';
+import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
 import { formatMinSecSigned } from '../utils/format';
 import {
   getReadableTextShadow,
@@ -44,7 +40,7 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const isObs = isObsBroadcastMode();
-  const ctxMenu = useWindowContextMenu();
+  const { barOpen, onContextMenu } = useRightClickBar();
 
   const { theme, updateTheme, resetTheme } = usePanelTheme('nearby', {
     bgColor: '#120616',
@@ -69,11 +65,11 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
   const riders = telemetry.nearby ?? [];
   const noBg = theme.bgOpacity <= 1;
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const hideActions = isObs || !styleOpen;
+  const showActions = !isObs && (barOpen || styleOpen);
 
   return (
     <div
-      onContextMenu={ctxMenu.onContextMenu}
+      onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
         backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
@@ -84,7 +80,7 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
         standaloneWindow ? 'h-screen flex flex-col' : 'flex flex-col'
       }`}
     >
-      {/* Permanent Title Bar — always displays "ZWIFTERS NEARBY", hides buttons until hover or right-click */}
+      {/* Permanent Title Bar — always shows "ZWIFTERS NEARBY", controls stay hidden until Right-Click */}
       <div
         style={{
           backgroundColor: noBg
@@ -106,11 +102,8 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
           </span>
         </div>
 
-        <div
-          className={`items-center gap-1 no-drag shrink-0 ${
-            isObs ? 'hidden' : hideActions ? 'hidden group-hover:flex' : 'flex'
-          }`}
-        >
+        {showActions && (
+          <div className="flex items-center gap-1 no-drag shrink-0">
           {onWatchRider && (
             <>
               <button
@@ -175,7 +168,8 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
               <X className="h-3 w-3" />
             </button>
           )}
-        </div>
+          </div>
+        )}
       </div>
 
       {/* Appearance Settings Drawer */}
@@ -343,39 +337,7 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
         {telemetry.peloton?.totalNearby ?? riders.length} riders nearby
       </div>
 
-      <WindowContextMenu
-        menu={ctxMenu.menu}
-        title="Zwifters Nearby"
-        panelId="nearby"
-        styleOpen={styleOpen}
-        onToggleStyle={() => setStyleOpen((o) => !o)}
-        extraItems={
-          onWatchRider
-            ? [
-                {
-                  label: 'Auto-Follow Watched Rider',
-                  icon: <UserCheck className="h-3.5 w-3.5 text-amber-300 shrink-0" />,
-                  onClick: () => onWatchRider('auto'),
-                },
-                {
-                  label: 'Watch Myself',
-                  icon: <UserCheck className="h-3.5 w-3.5 text-pink-300 shrink-0" />,
-                  onClick: () => onWatchRider('self'),
-                },
-              ]
-            : undefined
-        }
-        onRefresh={onRefresh}
-        alwaysOnTop={alwaysOnTop}
-        onToggleAlwaysOnTop={async () => {
-          const next = !alwaysOnTop;
-          setAlwaysOnTop(next);
-          await window.electronOverlay?.setAlwaysOnTop(next);
-        }}
-        onCloseWindow={onClose}
-        onDismiss={ctxMenu.dismiss}
-      />
-      <CornerResizeGrip standaloneWindow={standaloneWindow} />
+      <CornerResizeGrip standaloneWindow={standaloneWindow} visible={showActions} />
     </div>
   );
 };
