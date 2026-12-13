@@ -1248,7 +1248,8 @@ export class ChaseEngine {
     query: { id?: number; name?: string },
     checkpoint?: number,
     totalCheckpoints?: number,
-    isManualOverride = false
+    isManualOverride = false,
+    inEvent = false
   ) {
     // Respect user's explicit Route Picker selection against stale Log.txt / auto detections
     if (!isManualOverride && this.manualRouteLocked) {
@@ -1275,9 +1276,14 @@ export class ChaseEngine {
         this.lapPhaseOffsetKm = null;
         this.routeMeta.lastCheckpointAtMs = 0;
       }
-      const effectiveLeadIn = this.status.zwiftUser?.activeEventId
+      const isInAnyEvent = Boolean(
+        inEvent ||
+          this.status.zwiftUser?.activeEventId ||
+          (this.watching.state.eventSubgroupId ?? 0) > 0
+      );
+      const effectiveLeadIn = isInAnyEvent
         ? resolved.leadInKm
-        : resolved.leadInFreeRideKm;
+        : resolved.leadInFreeRideKm || resolved.leadInKm;
       this.config.courseTotalKm = Number((resolved.totalKm + effectiveLeadIn).toFixed(2));
     } else if (query.name) {
       const sameRoute = this.routeMeta.routeName === query.name;

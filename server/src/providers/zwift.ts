@@ -1547,14 +1547,27 @@ export class ZwiftApiProvider {
 
     if (cached.routeId || cached.name) {
       this.lastAutoResolvedSubgroupId = subgroupId;
-      this.engine.applyZwiftRoute({
-        id: cached.routeId,
-        name: cached.name,
-      });
+      this.engine.applyZwiftRoute(
+        {
+          id: cached.routeId,
+          name: cached.name,
+        },
+        undefined,
+        undefined,
+        false,
+        true
+      );
       if (cached.distanceInMeters && cached.distanceInMeters > 500) {
         this.engine.updateConfig({
           courseTotalKm: Number((cached.distanceInMeters / 1000).toFixed(2)),
         });
+      } else if (cached.laps && cached.laps > 1) {
+        const meta = this.engine.getRouteLoopMeta();
+        if (meta.lapKm > 0) {
+          this.engine.updateConfig({
+            courseTotalKm: Number((meta.lapKm * cached.laps + meta.leadInKm).toFixed(2)),
+          });
+        }
       }
       if (cached.subgroupLabel && /^[A-E]$/i.test(cached.subgroupLabel.trim())) {
         this.engine.updateConfig({
@@ -2207,7 +2220,8 @@ export class ZwiftApiProvider {
         } else if (
           freshLoopMeta.lap &&
           freshLoopMeta.lapKm > 0 &&
-          !this.engine.getStatus().zwiftUser?.activeEventId
+          !this.engine.getStatus().zwiftUser?.activeEventId &&
+          !liveSubgroupId
         ) {
           const lapKm = freshLoopMeta.lapKm;
           const freeLeadIn = freshLoopMeta.leadInFreeRideKm ?? 0;
