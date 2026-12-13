@@ -15,6 +15,7 @@
   "build": {
     "appId": "com.fudgingslacker.hud",
     "productName": "Fudging Slacker Hud",
+    "compression": "store",
     "afterPack": "scripts/afterPack.cjs",
     "directories": {
       "output": "release"
@@ -58,6 +59,7 @@
     },
     "nsis": {
       "oneClick": false,
+      "differentialPackage": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,

@@ -53,10 +53,10 @@ jobs:
           if ($env:SECRET_WIN_CSC_LINK) {
             $env:CSC_LINK = $env:SECRET_WIN_CSC_LINK
             $env:CSC_KEY_PASSWORD = $env:SECRET_WIN_CSC_KEY_PASSWORD
-            npx --no-install electron-builder --win nsis --publish never -c.compression=store -c.nsis.differentialPackage=false -c.win.signAndEditExecutable=true
+            npx --no-install electron-builder --win nsis --publish never "--config.win.signAndEditExecutable=true"
           } else {
             $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
-            npx --no-install electron-builder --win nsis --publish never -c.compression=store -c.nsis.differentialPackage=false
+            npx --no-install electron-builder --win nsis --publish never
           }
 
       - name: Upload Windows Installer Artifact
