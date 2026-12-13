@@ -30,6 +30,8 @@ export interface PersistedState {
     autoStartEnabled?: boolean;
     targetStartIso?: string | null;
     chaserStartIso?: string | null;
+    wPrimeKj?: number;
+    cpWatts?: number | null;
   };
   zwiftAuth?: EncryptedAuthRecord | null;
 }

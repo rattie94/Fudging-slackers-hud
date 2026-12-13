@@ -134,6 +134,7 @@ export function createApiRouter(
       zwiftProfile: mainProfile ?? (statusUser ? { id: statusUser.id, name: statusUser.name, imageSrc: null } : null),
       lanUrl: getLanServerUrl(req.headers.host),
       customLogPath: store.getState().preferences?.customLogPath ?? null,
+      tacticalConfig: engine.getTacticalConfig(),
     });
   });
 
@@ -478,7 +479,21 @@ export function createApiRouter(
     res.json({ success: true, telemetry: engine.getTelemetry() });
   });
 
-  // Tactical W'bal / Power / Draft session reset
+  // Tactical W'bal / CP config & session reset
+  router.post('/tactical/config', (req, res) => {
+    const { wPrimeKj, cpWatts } = (req.body ?? {}) as {
+      wPrimeKj?: number;
+      cpWatts?: number | null;
+    };
+    engine.updateTacticalConfig({ wPrimeKj, cpWatts });
+    onBroadcast();
+    res.json({
+      success: true,
+      tacticalConfig: engine.getTacticalConfig(),
+      telemetry: engine.getTelemetry(),
+    });
+  });
+
   router.post('/tactical/reset', (_req, res) => {
     engine.resetTacticalSession();
     onBroadcast();

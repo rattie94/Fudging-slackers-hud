@@ -165,6 +165,8 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
     url: string;
   } | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [wPrimeKjInput, setWPrimeKjInput] = useState('20.0');
+  const [cpWattsInput, setCpWattsInput] = useState('');
   const authFormOpenRef = useRef(false);
   useEffect(() => {
     authFormOpenRef.current = authFormOpen;
@@ -266,8 +268,17 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
           imageSrc?: string | null;
         } | null;
         lanUrl?: string;
+        tacticalConfig?: { wPrimeKj?: number; cpWatts?: number | null };
       }) => {
         if (s.lanUrl) setLanUrl(s.lanUrl);
+        if (s.tacticalConfig) {
+          if (typeof s.tacticalConfig.wPrimeKj === 'number') {
+            setWPrimeKjInput(String(s.tacticalConfig.wPrimeKj));
+          }
+          if (typeof s.tacticalConfig.cpWatts === 'number') {
+            setCpWattsInput(String(s.tacticalConfig.cpWatts));
+          }
+        }
         if (s.zwiftAuth) {
           setHasSavedLogin(Boolean(s.zwiftAuth.hasSavedLogin));
           if (!authFormOpenRef.current) {
@@ -1106,7 +1117,63 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
             {/* STATS & TACTICAL RACING Section */}
             <div className="space-y-2.5">
               <div className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
-                TACTICAL RACING &amp; RACE TOOLS:
+                TACTICAL RACING &amp; W&apos;BAL SETTINGS:
+              </div>
+
+              <div className="grid grid-cols-[185px_1fr] items-center gap-2">
+                <span className="text-white/90 font-semibold">W&apos;bal Capacity (kJ):</span>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={5}
+                    max={50}
+                    step={0.5}
+                    value={wPrimeKjInput}
+                    onChange={(e) => setWPrimeKjInput(e.target.value)}
+                    className="w-24 rounded border border-pink-500/45 bg-black/50 px-2 py-1 text-xs font-mono-tabular text-white focus:border-amber-400 focus:outline-none"
+                  />
+                  <span className="text-[11px] text-pink-200/80">kJ (e.g. 15–25)</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-[185px_1fr] items-center gap-2">
+                <span className="text-white/90 font-semibold">CP / FTP Override (W):</span>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={80}
+                    max={600}
+                    step={1}
+                    value={cpWattsInput}
+                    onChange={(e) => setCpWattsInput(e.target.value)}
+                    placeholder="Auto (Zwift FTP)"
+                    className="w-32 rounded border border-pink-500/45 bg-black/50 px-2 py-1 text-xs font-mono-tabular text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const wKj = Number(wPrimeKjInput);
+                      const cpVal = cpWattsInput.trim() === '' ? null : Number(cpWattsInput);
+                      const res = await fetch(`${apiBase}/api/tactical/config`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          ...(Number.isFinite(wKj) && wKj > 0 ? { wPrimeKj: wKj } : {}),
+                          cpWatts: cpVal !== null && Number.isFinite(cpVal) ? cpVal : null,
+                        }),
+                      });
+                      if (res.ok) {
+                        flash(
+                          true,
+                          `Saved W'bal = ${wKj.toFixed(1)} kJ${cpVal ? ` & CP = ${cpVal}W` : ' (using Zwift FTP)'}.`
+                        );
+                      }
+                    }}
+                    className="cursor-pointer rounded bg-amber-400 px-3 py-1 text-[11px] font-black text-zinc-950 hover:bg-amber-300 transition"
+                  >
+                    Save W&apos;bal
+                  </button>
+                </div>
               </div>
 
               <label className="grid grid-cols-[185px_1fr] items-center gap-2 cursor-pointer">

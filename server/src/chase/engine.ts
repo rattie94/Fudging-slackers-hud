@@ -490,6 +490,7 @@ export class ChaseEngine {
   // Tactical W'bal, Draft kJ, Power Peaks, Attack/Split, TTT & Squad state
   private wPrimeMaxJ = 20000;
   private wPrimeBalJ = 20000;
+  private cpWattsOverride: number | null = null;
   private wPrimeMinPct = 100;
   private matchesBurned = 0;
   private currentMatchDrainJ = 0;
@@ -553,6 +554,13 @@ export class ChaseEngine {
     this.watching = this.buildWatchingAthlete();
     this.groups = this.buildDefaultGroups();
     this.syncPensFromMatchup();
+    if (typeof prefs?.wPrimeKj === 'number' && prefs.wPrimeKj >= 5 && prefs.wPrimeKj <= 50) {
+      this.wPrimeMaxJ = Math.round(prefs.wPrimeKj * 1000);
+      this.wPrimeBalJ = this.wPrimeMaxJ;
+    }
+    if (typeof prefs?.cpWatts === 'number' && prefs.cpWatts >= 80 && prefs.cpWatts <= 600) {
+      this.cpWattsOverride = Math.round(prefs.cpWatts);
+    }
     this.applyZwiftRoute({ name: "Watopia's Waistband" });
   }
 
@@ -1561,6 +1569,32 @@ export class ChaseEngine {
     this.tttLastFrontRiderId = null;
   }
 
+  public getTacticalConfig() {
+    return {
+      wPrimeKj: Number((this.wPrimeMaxJ / 1000).toFixed(1)),
+      cpWatts: this.cpWattsOverride,
+    };
+  }
+
+  public updateTacticalConfig(patch: { wPrimeKj?: number; cpWatts?: number | null }) {
+    if (typeof patch.wPrimeKj === 'number' && Number.isFinite(patch.wPrimeKj)) {
+      const clampedKj = Math.max(5, Math.min(50, Number(patch.wPrimeKj.toFixed(1))));
+      const prevMax = this.wPrimeMaxJ;
+      const ratio = prevMax > 0 ? this.wPrimeBalJ / prevMax : 1;
+      this.wPrimeMaxJ = Math.round(clampedKj * 1000);
+      this.wPrimeBalJ = Math.round(this.wPrimeMaxJ * Math.max(0, Math.min(1, ratio)));
+      this.store?.savePreferences({ wPrimeKj: clampedKj });
+    }
+    if (patch.cpWatts !== undefined) {
+      const cleanCp =
+        patch.cpWatts === null || patch.cpWatts === 0
+          ? null
+          : Math.max(80, Math.min(600, Math.round(patch.cpWatts)));
+      this.cpWattsOverride = cleanCp;
+      this.store?.savePreferences({ cpWatts: cleanCp });
+    }
+  }
+
   public resetTacticalSession() {
     this.wPrimeBalJ = this.wPrimeMaxJ;
     this.wPrimeMinPct = 100;
@@ -1624,7 +1658,7 @@ export class ChaseEngine {
   private tickTacticalAndTtt(dtSec: number, now: number) {
     const dt = Math.max(0.1, Math.min(5, dtSec));
     const powerW = Math.max(0, Math.round(this.watching.state.power || this.config.powerW || 0));
-    const cp = Math.max(120, Math.round(this.watching.ftp || 260));
+    const cp = Math.max(120, Math.round(this.cpWattsOverride ?? this.watching.ftp ?? 260));
 
     // 1. Skiba W'bal Model
     if (powerW > cp) {
@@ -1811,7 +1845,7 @@ export class ChaseEngine {
 
   private buildTacticalTelemetry(activeNearby: SauceNearbyRider[]): TacticalTelemetry {
     const powerW = Math.max(0, Math.round(this.watching.state.power || this.config.powerW || 0));
-    const cp = Math.max(120, Math.round(this.watching.ftp || 260));
+    const cp = Math.max(120, Math.round(this.cpWattsOverride ?? this.watching.ftp ?? 260));
     const draftPct = Math.max(0, Math.min(40, this.watching.state.draft || 0));
     const draftSavedWatts =
       powerW > 20 && draftPct > 0
