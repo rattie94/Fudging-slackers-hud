@@ -27,6 +27,9 @@ contextBridge.exposeInMainWorld('electronOverlay', {
   setHidePanels: (hidden: boolean) => ipcRenderer.invoke('overlay:setHidePanels', hidden),
   resizeSelf: (width: number | null, height: number) =>
     ipcRenderer.invoke('overlay:resizeSelf', width, height),
+  getSelfBounds: () => ipcRenderer.invoke('overlay:getSelfBounds'),
+  setSelfBounds: (bounds: { x: number; y: number; width: number; height: number }) =>
+    ipcRenderer.invoke('overlay:setSelfBounds', bounds),
   minimizeApp: () => ipcRenderer.send('overlay:minimize'),
   onClickThroughChanged: (cb: (locked: boolean) => void) => {
     const handler = (_evt: unknown, locked: boolean) => cb(locked);

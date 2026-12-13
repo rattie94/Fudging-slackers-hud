@@ -65,6 +65,8 @@ interface ElectronOverlayBridge {
   restartApp?: () => Promise<boolean>;
   setHidePanels: (hidden: boolean) => Promise<void>;
   resizeSelf: (width: number | null, height: number) => Promise<void>;
+  getSelfBounds?: () => Promise<{ x: number; y: number; width: number; height: number } | null>;
+  setSelfBounds?: (bounds: { x: number; y: number; width: number; height: number }) => Promise<void>;
   minimizeApp: () => void;
   onClickThroughChanged: (cb: (locked: boolean) => void) => () => void;
   onLockPositionsChanged?: (cb: (locked: boolean) => void) => () => void;

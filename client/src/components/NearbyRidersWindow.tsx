@@ -225,37 +225,57 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
                         : 'Double-click to watch rider'
                   }
                   style={
-                    isActive
+                    puMeta
                       ? {
-                          backgroundColor: `${theme.accentColor}38`,
-                          borderLeftColor: theme.accentColor,
+                          backgroundColor: `${puMeta.bgTo}35`,
+                          borderLeftColor: puMeta.border,
                         }
-                      : puMeta
+                      : isActive
                         ? {
-                            backgroundColor: `${puMeta.bgFrom}22`,
+                            backgroundColor: `${theme.accentColor}38`,
+                            borderLeftColor: theme.accentColor,
                           }
                         : undefined
                   }
-                  className={`no-drag relative overflow-hidden w-full text-left grid grid-cols-[62px_1fr] items-center gap-1.5 px-2.5 py-1.5 transition ${
-                    isActive ? 'border-l-[3px]' : 'hover:bg-pink-500/12'
+                  className={`no-drag relative overflow-hidden w-full text-left grid grid-cols-[68px_1fr] items-center gap-1.5 px-2.5 py-1.5 transition ${
+                    isActive || puMeta ? 'border-l-[3px]' : 'hover:bg-pink-500/12'
                   }`}
                 >
-                  {/* Left: Time Gap + Active Power-Up Countdown */}
-                  <div className="flex flex-col items-start gap-0.5">
+                  {/* FULL-BAR Power-Up Color Fill Running Down as it Finishes */}
+                  {pu && puMeta && (
                     <div
                       style={{
-                        color: isActive ? theme.accentColor : isAheadRow ? '#fbbf24' : '#e4e4e7',
-                        textShadow,
+                        width: `${puPct}%`,
+                        background: `linear-gradient(90deg, ${puMeta.bgFrom}d9 0%, ${puMeta.bgTo}cc 100%)`,
+                        borderRight: `2px solid ${puMeta.border}`,
+                        boxShadow: `inset 0 0 14px ${puMeta.border}55`,
                       }}
-                      className="text-[11px] font-mono-tabular font-bold tracking-tight whitespace-nowrap leading-none"
+                      className="pointer-events-none absolute inset-y-0 left-0 z-0 transition-[width] duration-300 ease-linear"
+                    />
+                  )}
+
+                  {/* Left: Time Gap + Active Power-Up Badge & Countdown */}
+                  <div className="relative z-10 flex flex-col items-start gap-0.5">
+                    <div
+                      style={{
+                        color: puMeta
+                          ? '#ffffff'
+                          : isActive
+                            ? theme.accentColor
+                            : isAheadRow
+                              ? '#fbbf24'
+                              : '#e4e4e7',
+                        textShadow: '0 1px 4px rgba(0,0,0,0.95)',
+                      }}
+                      className="text-[11px] font-mono-tabular font-extrabold tracking-tight whitespace-nowrap leading-none"
                     >
                       {isActive ? 'YOU' : gapText}
                     </div>
                     {pu && puMeta && (
                       <div className="inline-flex items-center gap-1">
-                        <ZwiftPowerUpBadge id={pu.id} size={16} />
+                        <ZwiftPowerUpBadge id={pu.id} size={17} />
                         <span
-                          style={{ color: puMeta.border, textShadow }}
+                          style={{ color: '#ffffff', textShadow: '0 1px 4px rgba(0,0,0,0.95)' }}
                           className="text-[10px] font-mono-tabular font-black leading-none"
                         >
                           {Math.ceil(pu.remainingSec)}s
@@ -265,48 +285,36 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
                   </div>
 
                   {/* Right: Rider Name + W/kg + km + HR */}
-                  <div className="min-w-0 text-right">
+                  <div className="relative z-10 min-w-0 text-right">
                     <div
                       style={{
-                        color: theme.textColor,
-                        textShadow,
+                        color: puMeta ? '#ffffff' : theme.textColor,
+                        textShadow: '0 1px 4px rgba(0,0,0,0.95)',
                       }}
                       className="truncate font-sans text-xs font-extrabold leading-tight flex items-center justify-end gap-1.5"
                     >
                       <span className="truncate">{r.fullName}</span>
                     </div>
                     <div
-                      style={{ textShadow }}
+                      style={{ textShadow: '0 1px 4px rgba(0,0,0,0.95)' }}
                       className="mt-0.5 flex items-center justify-end gap-2 text-[10px] font-mono-tabular leading-none"
                     >
-                      <span className={`font-bold ${getWkgColor(r.wkg)}`}>
+                      <span
+                        className={`font-bold ${puMeta ? 'text-white' : getWkgColor(r.wkg)}`}
+                      >
                         {r.wkg !== null ? `${r.wkg.toFixed(1)} w/kg` : '—'}
                       </span>
                       {r.heartrate && (
-                        <span className="inline-flex items-center gap-0.5 text-pink-300">
+                        <span className="inline-flex items-center gap-0.5 text-pink-200">
                           <Heart className="h-2.5 w-2.5 fill-pink-400 text-pink-400" />
                           {r.heartrate}
                         </span>
                       )}
-                      <span className="text-zinc-200/90 font-semibold">
+                      <span className="text-zinc-100 font-semibold">
                         {r.distanceKm.toFixed(1)} km
                       </span>
                     </div>
                   </div>
-
-                  {/* Matching Power-Up Color Bar Running Down as it Finishes */}
-                  {pu && puMeta && (
-                    <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-[3px] bg-black/55">
-                      <div
-                        style={{
-                          width: `${puPct}%`,
-                          background: `linear-gradient(90deg, ${puMeta.bgFrom}, ${puMeta.border})`,
-                          boxShadow: `0 0 8px ${puMeta.bgFrom}`,
-                        }}
-                        className="h-full transition-[width] duration-300 ease-linear"
-                      />
-                    </div>
-                  )}
                 </button>
               );
             });

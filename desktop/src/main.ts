@@ -758,6 +758,36 @@ ipcMain.handle('overlay:resizeSelf', (evt, width: number | null, height: number)
   }
 });
 
+ipcMain.handle('overlay:getSelfBounds', (evt) => {
+  const win = BrowserWindow.fromWebContents(evt.sender);
+  if (!win || win.isDestroyed()) return null;
+  return win.getBounds();
+});
+
+ipcMain.handle(
+  'overlay:setSelfBounds',
+  (evt, bounds: { x: number; y: number; width: number; height: number }) => {
+    const win = BrowserWindow.fromWebContents(evt.sender);
+    if (!win || win.isDestroyed() || positionsLocked) return;
+    const next = {
+      x: Math.round(bounds.x),
+      y: Math.round(bounds.y),
+      width: Math.max(180, Math.min(2200, Math.round(bounds.width))),
+      height: Math.max(64, Math.min(1200, Math.round(bounds.height))),
+    };
+    win.setBounds(next, false);
+    for (const [id, w] of panelWindows.entries()) {
+      if (w === win) {
+        saveWindowBounds(id, win);
+        break;
+      }
+    }
+    if (win === mainWindow) {
+      saveWindowBounds('main', win);
+    }
+  }
+);
+
 ipcMain.on('overlay:minimize', (evt) => {
   BrowserWindow.fromWebContents(evt.sender)?.minimize();
 });
