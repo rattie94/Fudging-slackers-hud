@@ -30,6 +30,10 @@
         "to": "icon.png"
       },
       {
+        "from": "build/icon.ico",
+        "to": "fs-app-icon.ico"
+      },
+      {
         "from": "../server/dist",
         "to": "server/dist"
       },
