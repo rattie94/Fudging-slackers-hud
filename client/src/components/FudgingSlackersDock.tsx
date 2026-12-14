@@ -69,6 +69,7 @@ interface FudgingSlackersDockProps {
   onMinimize: () => void;
   onQuit: () => void;
   onExportRaceCard?: () => Promise<void>;
+  availableUpdateVersion?: string | null;
   onPanelsMenuChange?: (open: boolean) => void;
   onStyleDrawerChange?: (open: boolean) => void;
 }
@@ -110,6 +111,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
   onMinimize,
   onQuit,
   onExportRaceCard,
+  availableUpdateVersion,
   onPanelsMenuChange,
   onStyleDrawerChange,
 }) => {
@@ -226,6 +228,16 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
 
       {/* Right: Panels Menu + Compact Controls (single row) */}
       <div className="flex items-center gap-1.5 no-drag shrink-0">
+        {availableUpdateVersion && (
+          <button
+            type="button"
+            onClick={onOpenSettingsHub}
+            title={`New update v${availableUpdateVersion} available — click to download & install through the HUD`}
+            className="cursor-pointer inline-flex items-center gap-1 rounded-lg border border-emerald-400 bg-emerald-500/25 px-2 py-1 text-[11px] font-black text-emerald-200 hover:bg-emerald-500/40 transition animate-pulse shrink-0"
+          >
+            <span>⬆ v{availableUpdateVersion}</span>
+          </button>
+        )}
         {onExportRaceCard && (
           <button
             type="button"

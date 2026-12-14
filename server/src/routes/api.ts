@@ -1,12 +1,16 @@
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Router } from 'express';
 import type { ChaseEngine } from '../chase/engine.js';
 import type { ZwiftApiProvider } from '../providers/zwift.js';
 import type { ZwiftLogWatcher } from '../providers/zwiftLog.js';
 import type { SauceBridgeProvider } from '../providers/sauceBridge.js';
+import type { NetSyncProvider } from '../providers/netSync.js';
 import type { LocalStore } from '../storage/store.js';
 import { listAllZwiftRoutes } from '../providers/routeCatalog.js';
-import type { ChaseConfig } from '../types.js';
+import type { ChaseConfig, NetSyncRole } from '../types.js';
 
 function getLanServerUrl(reqHost?: string): string {
   const port = reqHost?.includes(':') ? reqHost.split(':')[1] : String(process.env.PORT || 1080);
@@ -26,6 +30,7 @@ export function createApiRouter(
   zwift: ZwiftApiProvider,
   zwiftLog: ZwiftLogWatcher,
   sauceBridge: SauceBridgeProvider,
+  netSync: NetSyncProvider,
   store: LocalStore,
   onBroadcast: () => void,
   getWsClientCount: () => number
@@ -500,19 +505,77 @@ export function createApiRouter(
     res.json({ success: true, telemetry: engine.getTelemetry() });
   });
 
-  // Shared Fudging Slackers Squad Room (LAN / Teammate Live Sync)
+  // Live Net-Connect (Multi-Computer Internet Sync for Chase Race Time Tracking & Squad)
+  router.get('/net/status', (_req, res) => {
+    const prefs = store.getState().preferences ?? {};
+    res.json({
+      status: netSync.getStatus(),
+      saved: {
+        roomCode: prefs.netRoomCode ?? null,
+        role: prefs.netRole ?? 'squad',
+        brokerUrl: prefs.netBrokerUrl ?? null,
+        autoConnect: Boolean(prefs.netAutoConnect),
+      },
+    });
+  });
+
+  router.post('/net/connect', (req, res) => {
+    const { roomCode, role, brokerUrl, autoConnect } = (req.body ?? {}) as {
+      roomCode?: string;
+      role?: NetSyncRole;
+      brokerUrl?: string | null;
+      autoConnect?: boolean;
+    };
+    const validRole: NetSyncRole =
+      role === 'chaser' || role === 'target' || role === 'observer' ? role : 'squad';
+    if (!roomCode || !roomCode.trim()) {
+      netSync.disconnect();
+      store.savePreferences({ netRoomCode: null, netAutoConnect: false });
+      res.json({ success: true, status: netSync.getStatus(), telemetry: engine.getTelemetry() });
+      return;
+    }
+    const status = netSync.connect({ roomCode, role: validRole, brokerUrl });
+    store.savePreferences({
+      netRoomCode: status.roomCode,
+      netRole: status.role,
+      netBrokerUrl: brokerUrl?.trim() || null,
+      ...(autoConnect !== undefined ? { netAutoConnect: Boolean(autoConnect) } : {}),
+    });
+    res.json({ success: true, status, telemetry: engine.getTelemetry() });
+  });
+
+  router.post('/net/disconnect', (_req, res) => {
+    netSync.disconnect();
+    store.savePreferences({ netAutoConnect: false });
+    res.json({ success: true, status: netSync.getStatus(), telemetry: engine.getTelemetry() });
+  });
+
+  // Shared Fudging Slackers Squad Room (automatically syncs over internet via Live Net-Connect!)
   router.post('/squad/room', (req, res) => {
-    const { roomCode, powerUp, callout } = (req.body ?? {}) as {
+    const { roomCode, role, powerUp, callout } = (req.body ?? {}) as {
       roomCode?: string | null;
+      role?: NetSyncRole;
       powerUp?: string | null;
       callout?: string | null;
     };
-    if (roomCode !== undefined) engine.setSquadRoom(roomCode);
+    if (roomCode !== undefined) {
+      if (roomCode && roomCode.trim()) {
+        const status = netSync.connect({ roomCode, role });
+        store.savePreferences({ netRoomCode: status.roomCode, netRole: status.role });
+      } else {
+        netSync.disconnect();
+        store.savePreferences({ netRoomCode: null, netAutoConnect: false });
+      }
+    } else if (role !== undefined) {
+      const status = netSync.setRole(role);
+      store.savePreferences({ netRole: status.role });
+    }
     if (powerUp !== undefined || callout !== undefined) {
       engine.setLocalSquadStatus({ powerUp, callout });
+      netSync.publishNow();
     }
     onBroadcast();
-    res.json({ success: true, telemetry: engine.getTelemetry() });
+    res.json({ success: true, status: netSync.getStatus(), telemetry: engine.getTelemetry() });
   });
 
   router.post('/squad/sync', (req, res) => {
@@ -546,29 +609,220 @@ export function createApiRouter(
     res.json({ success: true, squad: engine.getTelemetry().squad });
   });
 
-  // Auto-Updater check against public GitHub Releases
+  // Auto-Updater: check GitHub Releases + 1-click download directly through the HUD
+  let updateDownloadState: {
+    status: 'idle' | 'downloading' | 'ready' | 'error';
+    progressPct: number;
+    downloadedBytes: number;
+    totalBytes: number;
+    filePath: string | null;
+    fileName: string | null;
+    error: string | null;
+  } = {
+    status: 'idle',
+    progressPct: 0,
+    downloadedBytes: 0,
+    totalBytes: 0,
+    filePath: null,
+    fileName: null,
+    error: null,
+  };
+
+  const getCurrentAppVersion = (): string => {
+    try {
+      const here = path.dirname(fileURLToPath(import.meta.url));
+      const pkgCandidates = [
+        path.resolve(here, '../../package.json'),
+        path.resolve(here, '../../../desktop/package.json'),
+      ];
+      for (const p of pkgCandidates) {
+        if (fs.existsSync(p)) {
+          const parsed = JSON.parse(fs.readFileSync(p, 'utf8')) as { version?: string };
+          if (parsed.version) return parsed.version.trim();
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return '1.0.0';
+  };
+
+  const compareSemver = (a: string, b: string): number => {
+    const pa = a.replace(/^v/i, '').split('.').map((n) => Number(n) || 0);
+    const pb = b.replace(/^v/i, '').split('.').map((n) => Number(n) || 0);
+    for (let i = 0; i < 3; i++) {
+      const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+      if (diff !== 0) return diff;
+    }
+    return 0;
+  };
+
+  const pickPlatformAsset = (
+    assets: Array<{ name: string; browser_download_url: string; size?: number }>
+  ) => {
+    const plat = process.platform;
+    if (plat === 'win32') {
+      return assets.find((a) => /\.exe$/i.test(a.name) && !/uninstaller/i.test(a.name)) ?? null;
+    }
+    if (plat === 'darwin') {
+      const archTag = process.arch === 'arm64' ? 'arm64' : 'x64';
+      return (
+        assets.find((a) => /\.dmg$/i.test(a.name) && a.name.toLowerCase().includes(archTag)) ||
+        assets.find((a) => /\.dmg$/i.test(a.name)) ||
+        assets.find((a) => /\.zip$/i.test(a.name)) ||
+        null
+      );
+    }
+    if (plat === 'linux') {
+      return (
+        assets.find((a) => /\.AppImage$/i.test(a.name)) ||
+        assets.find((a) => /\.deb$/i.test(a.name)) ||
+        null
+      );
+    }
+    return null;
+  };
+
   router.get('/app/update-check', async (_req, res) => {
-    const currentVersion = '1.0.0';
+    const currentVersion = getCurrentAppVersion();
+    const releasesUrl = 'https://github.com/rattie94/Fudging-slackers-hud/releases';
     try {
       const resp = await fetch(
         'https://api.github.com/repos/rattie94/Fudging-slackers-hud/releases/latest',
         { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Fudging-Slacker-Hud' } }
       );
       if (!resp.ok) {
-        res.json({ currentVersion, updateAvailable: false, latestVersion: currentVersion, url: 'https://github.com/rattie94/Fudging-slackers-hud/releases' });
+        res.json({
+          currentVersion,
+          updateAvailable: false,
+          latestVersion: currentVersion,
+          platform: process.platform,
+          downloadUrl: null,
+          assetName: null,
+          assetSizeBytes: 0,
+          releaseNotes: '',
+          url: releasesUrl,
+        });
         return;
       }
-      const data = (await resp.json()) as { tag_name?: string; html_url?: string; name?: string };
+      const data = (await resp.json()) as {
+        tag_name?: string;
+        html_url?: string;
+        name?: string;
+        body?: string;
+        assets?: Array<{ name: string; browser_download_url: string; size?: number }>;
+      };
       const latest = (data.tag_name || '').replace(/^v/i, '').trim() || currentVersion;
+      const asset = pickPlatformAsset(data.assets ?? []);
       res.json({
         currentVersion,
         latestVersion: latest,
-        updateAvailable: latest !== currentVersion,
+        updateAvailable: compareSemver(latest, currentVersion) > 0,
         releaseName: data.name || data.tag_name || latest,
-        url: data.html_url || 'https://github.com/rattie94/Fudging-slackers-hud/releases',
+        releaseNotes: (data.body || '').slice(0, 600),
+        platform: process.platform,
+        downloadUrl: asset?.browser_download_url ?? null,
+        assetName: asset?.name ?? null,
+        assetSizeBytes: asset?.size ?? 0,
+        url: data.html_url || releasesUrl,
       });
     } catch {
-      res.json({ currentVersion, updateAvailable: false, latestVersion: currentVersion, url: 'https://github.com/rattie94/Fudging-slackers-hud/releases' });
+      res.json({
+        currentVersion,
+        updateAvailable: false,
+        latestVersion: currentVersion,
+        platform: process.platform,
+        downloadUrl: null,
+        assetName: null,
+        assetSizeBytes: 0,
+        releaseNotes: '',
+        url: releasesUrl,
+      });
+    }
+  });
+
+  router.get('/app/update-progress', (_req, res) => {
+    res.json(updateDownloadState);
+  });
+
+  router.post('/app/download-update', async (req, res) => {
+    const { downloadUrl, assetName } = (req.body ?? {}) as {
+      downloadUrl?: string;
+      assetName?: string;
+    };
+    if (
+      !downloadUrl ||
+      !/^https:\/\/(github\.com|objects\.githubusercontent\.com|release-assets\.githubusercontent\.com)\//i.test(
+        downloadUrl
+      )
+    ) {
+      res.status(400).json({ error: 'Valid GitHub Release download URL is required' });
+      return;
+    }
+
+    const safeName = (
+      assetName ||
+      path.basename(new URL(downloadUrl).pathname) ||
+      'Fudging-Slacker-Hud-Update.exe'
+    ).replace(/[^a-zA-Z0-9._-]/g, '_');
+    const updateDir = path.join(os.tmpdir(), 'fudging-slacker-hud-update');
+    if (!fs.existsSync(updateDir)) fs.mkdirSync(updateDir, { recursive: true });
+    const destPath = path.join(updateDir, safeName);
+
+    updateDownloadState = {
+      status: 'downloading',
+      progressPct: 0,
+      downloadedBytes: 0,
+      totalBytes: 0,
+      filePath: destPath,
+      fileName: safeName,
+      error: null,
+    };
+
+    try {
+      const resp = await fetch(downloadUrl, {
+        headers: { 'User-Agent': 'Fudging-Slacker-Hud' },
+        redirect: 'follow',
+      });
+      if (!resp.ok || !resp.body) {
+        throw new Error(`Download failed (HTTP ${resp.status})`);
+      }
+      const totalBytes = Number(resp.headers.get('content-length') || 0);
+      updateDownloadState.totalBytes = totalBytes;
+
+      const fileStream = fs.createWriteStream(destPath);
+      const reader = resp.body.getReader();
+      let downloaded = 0;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          fileStream.write(Buffer.from(value));
+          downloaded += value.byteLength;
+          updateDownloadState.downloadedBytes = downloaded;
+          if (totalBytes > 0) {
+            updateDownloadState.progressPct = Math.min(
+              100,
+              Math.round((downloaded / totalBytes) * 100)
+            );
+          }
+        }
+      }
+
+      await new Promise<void>((resolve, reject) => {
+        fileStream.on('finish', resolve);
+        fileStream.on('error', reject);
+        fileStream.end();
+      });
+
+      updateDownloadState.status = 'ready';
+      updateDownloadState.progressPct = 100;
+      res.json({ success: true, filePath: destPath, fileName: safeName, state: updateDownloadState });
+    } catch (err) {
+      updateDownloadState.status = 'error';
+      updateDownloadState.error = err instanceof Error ? err.message : 'Download failed';
+      res.status(500).json({ error: updateDownloadState.error, state: updateDownloadState });
     }
   });
 

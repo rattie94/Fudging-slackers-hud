@@ -63,6 +63,7 @@ interface ElectronOverlayBridge {
   ) => Promise<{ ok: boolean; error?: string; store?: ProfileStoreSnapshot }>;
   broadcastThemeUpdated?: () => Promise<boolean>;
   restartApp?: () => Promise<boolean>;
+  installUpdate?: (filePath: string) => Promise<{ ok: boolean; error?: string }>;
   setHidePanels: (hidden: boolean) => Promise<void>;
   resizeSelf: (width: number | null, height: number) => Promise<void>;
   getSelfBounds?: () => Promise<{ x: number; y: number; width: number; height: number } | null>;
@@ -112,6 +113,23 @@ export function App() {
   const [panelsHidden, setPanelsHidden] = useState(false);
   const [panelsMenuOpen, setPanelsMenuOpen] = useState(false);
   const [dockStyleOpen, setDockStyleOpen] = useState(false);
+  const [availableUpdateVersion, setAvailableUpdateVersion] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (panelParam) return;
+    const t = setTimeout(() => {
+      const base = (apiBase || window.location.origin).replace(/\/$/, '');
+      void fetch(`${base}/api/app/update-check`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { updateAvailable?: boolean; latestVersion?: string } | null) => {
+          if (d?.updateAvailable && d.latestVersion) {
+            setAvailableUpdateVersion(d.latestVersion);
+          }
+        })
+        .catch(() => {});
+    }, 4000);
+    return () => clearTimeout(t);
+  }, [panelParam, apiBase]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [openPanels, setOpenPanels] = useState<Record<ModPanelId, boolean>>({
     chasecards: false,
@@ -525,6 +543,7 @@ export function App() {
           onExportRaceCard={async () => {
             await exportDiscordRaceCard(telemetry);
           }}
+          availableUpdateVersion={availableUpdateVersion}
           onPanelsMenuChange={setPanelsMenuOpen}
           onStyleDrawerChange={setDockStyleOpen}
         />

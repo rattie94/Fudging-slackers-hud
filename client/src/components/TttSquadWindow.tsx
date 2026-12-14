@@ -12,7 +12,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { ChaseTelemetry } from '../types';
+import type { ChaseTelemetry, NetSyncRole } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
 import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
 import { ZwiftPowerUpBadge, type ZwiftPowerUpId } from './ZwiftPowerUps';
@@ -43,8 +43,11 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
 }) => {
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const [styleOpen, setStyleOpen] = useState(false);
-  const [subTab, setSubTab] = useState<'ttt' | 'squad'>('ttt');
-  const [roomInput, setRoomInput] = useState(telemetry.squad?.roomCode || 'FS-SQUAD');
+  const [subTab, setSubTab] = useState<'ttt' | 'squad'>('squad');
+  const [roomInput, setRoomInput] = useState(
+    telemetry.netSync?.roomCode || telemetry.squad?.roomCode || 'FS-CHASE'
+  );
+  const [roleInput, setRoleInput] = useState<NetSyncRole>(telemetry.netSync?.role || 'squad');
   const [selectedPu, setSelectedPu] = useState<ZwiftPowerUpId | null>(null);
   const [cardSaved, setCardSaved] = useState(false);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
@@ -64,6 +67,7 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
 
   const ttt = telemetry.ttt;
   const squad = telemetry.squad;
+  const netSync = telemetry.netSync;
   const noBg = theme.bgOpacity <= 1;
   const textShadow = getReadableTextShadow(theme.bgOpacity);
   const showBar = !isObs && (barOpen || styleOpen);
@@ -200,13 +204,13 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('squad')}
-            className={`cursor-pointer flex-1 rounded-lg py-1 text-[11px] font-extrabold uppercase tracking-wider border transition ${
+            className={`cursor-pointer flex-1 rounded-lg py-1 text-[11px] font-extrabold uppercase tracking-wider border transition inline-flex items-center justify-center gap-1 ${
               subTab === 'squad'
                 ? 'border-amber-400 bg-amber-500/25 text-amber-200'
                 : 'border-pink-500/20 bg-black/25 text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            FS Squad ({squad?.members.length ?? 0})
+            <span>🌐 Net Sync ({netSync?.connected ? netSync.peerCount : squad?.members.length ?? 0})</span>
           </button>
         </div>
       )}
@@ -346,28 +350,90 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
         </div>
       )}
 
-      {/* FS Squad Room Tab */}
+      {/* Live Net-Connect & FS Squad Room Tab */}
       {subTab === 'squad' && (
-        <div className="p-2.5 space-y-2 flex-1 overflow-y-auto no-drag">
+        <div className="fs-scroll p-2.5 space-y-2 flex-1 overflow-y-auto no-drag">
+          {/* Connection Status Bar */}
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-pink-500/30 bg-black/45 px-2.5 py-1 text-[10px] font-bold">
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  netSync?.connected
+                    ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
+                    : netSync?.connecting
+                      ? 'bg-amber-400 animate-pulse'
+                      : 'bg-zinc-500'
+                }`}
+              />
+              <span className={netSync?.connected ? 'text-emerald-300' : 'text-zinc-300'}>
+                {netSync?.connected
+                  ? `ONLINE · ${netSync.peerCount} PC${netSync.peerCount === 1 ? '' : 's'}${
+                      netSync.latencyMs ? ` · ${netSync.latencyMs}ms` : ''
+                    }`
+                  : netSync?.connecting
+                    ? 'CONNECTING OVER NET...'
+                    : 'OFFLINE (Enter Room Code)'}
+              </span>
+            </span>
+            {netSync?.roomCode && (
+              <span className="font-mono-tabular text-amber-300">{netSync.roomCode}</span>
+            )}
+          </div>
+
+          {netSync?.chaseSyncActive && (
+            <div className="rounded-lg border border-emerald-400/70 bg-emerald-500/20 px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-emerald-200 text-center shadow-[0_0_12px_rgba(52,211,153,0.35)]">
+              🌐 LIVE NET CHASE SYNC ACTIVE — 1Hz TARGET ↔ CHASER TIMING
+            </div>
+          )}
+
+          {netSync?.lastError && !netSync.connected && (
+            <div className="rounded-lg border border-red-400/50 bg-red-950/50 px-2 py-1 text-[10px] text-red-200">
+              {netSync.lastError}
+            </div>
+          )}
+
+          {/* Room Code + Role + Connect Controls */}
           <div className="flex items-center gap-1.5">
             <input
               type="text"
               value={roomInput}
               onChange={(e) => setRoomInput(e.target.value.toUpperCase())}
-              placeholder="FS-RACE1"
-              className="flex-1 rounded-lg border border-pink-500/35 bg-black/50 px-2.5 py-1 text-xs font-mono-tabular font-bold uppercase text-white focus:border-amber-400 focus:outline-none"
+              placeholder="FS-CHASE"
+              className="flex-1 min-w-0 rounded-lg border border-pink-500/35 bg-black/50 px-2 py-1 text-xs font-mono-tabular font-bold uppercase text-white focus:border-amber-400 focus:outline-none"
             />
+            <select
+              value={netSync?.connected ? netSync.role : roleInput}
+              onChange={(e) => {
+                const nextRole = e.target.value as NetSyncRole;
+                setRoleInput(nextRole);
+                if (netSync?.connected || squad?.roomCode) {
+                  void postSquad({ role: nextRole });
+                }
+              }}
+              title="Your Role in this Net-Connect Room"
+              className="rounded-lg border border-pink-500/35 bg-[#1a0724] px-1.5 py-1 text-[10px] font-extrabold uppercase text-amber-200 focus:border-amber-400 focus:outline-none"
+            >
+              <option value="squad">Squad</option>
+              <option value="chaser">Chaser</option>
+              <option value="target">Target</option>
+              <option value="observer">DS</option>
+            </select>
             <button
               type="button"
-              onClick={() => void postSquad({ roomCode: squad?.roomCode ? null : roomInput })}
-              className={`cursor-pointer inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold uppercase ${
-                squad?.roomCode
+              onClick={() =>
+                void postSquad({
+                  roomCode: netSync?.connected || squad?.roomCode ? null : roomInput,
+                  role: roleInput,
+                })
+              }
+              className={`cursor-pointer inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-extrabold uppercase shrink-0 ${
+                netSync?.connected || squad?.roomCode
                   ? 'border-red-400/70 bg-red-500/20 text-red-200'
-                  : 'border-amber-400 bg-amber-500/25 text-amber-200'
+                  : 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
               }`}
             >
               <Radio className="h-3 w-3" />
-              {squad?.roomCode ? 'Leave' : 'Join'}
+              {netSync?.connected || squad?.roomCode ? 'Leave' : 'Connect'}
             </button>
           </div>
 
@@ -407,37 +473,73 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
             ))}
           </div>
 
-          {/* Synced Squad Roster */}
+          {/* Synced Multi-PC Roster */}
           <div className="space-y-1">
-            {(squad?.members ?? []).map((m) => (
-              <div
-                key={m.id}
-                className="flex items-center justify-between gap-2 rounded-lg border border-pink-500/25 bg-black/40 px-2.5 py-1.5 text-xs"
-              >
-                <div className="min-w-0">
-                  <div className="font-bold text-white truncate flex items-center gap-1.5">
-                    <span>{m.name}</span>
-                    {m.powerUp && (
-                      <ZwiftPowerUpBadge id={m.powerUp as ZwiftPowerUpId} size={15} />
+            {(squad?.members ?? []).map((m) => {
+              const roleBadge =
+                m.role === 'target'
+                  ? 'bg-emerald-500/25 border-emerald-400/70 text-emerald-200'
+                  : m.role === 'chaser'
+                    ? 'bg-pink-500/25 border-pink-400/70 text-pink-200'
+                    : m.role === 'observer'
+                      ? 'bg-sky-500/25 border-sky-400/70 text-sky-200'
+                      : 'bg-amber-500/20 border-amber-400/50 text-amber-200';
+              const gapLabel =
+                m.gapSec === 0
+                  ? '0:00'
+                  : `${m.gapSec > 0 ? '+' : '-'}${Math.floor(Math.abs(m.gapSec) / 60)}:${String(
+                      Math.abs(m.gapSec) % 60
+                    ).padStart(2, '0')}`;
+              return (
+                <div
+                  key={m.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-pink-500/25 bg-black/45 px-2.5 py-1.5 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-white truncate flex items-center gap-1.5">
+                      <span className="truncate">{m.name}</span>
+                      {m.role && (
+                        <span
+                          className={`rounded border px-1 py-0 text-[8px] font-black uppercase shrink-0 ${roleBadge}`}
+                        >
+                          {m.role === 'observer' ? 'DS' : m.role}
+                        </span>
+                      )}
+                      {m.powerUp && (
+                        <ZwiftPowerUpBadge id={m.powerUp as ZwiftPowerUpId} size={15} />
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 text-[10px] font-mono-tabular text-zinc-400">
+                      {m.distanceKm !== undefined && <span>{m.distanceKm.toFixed(2)}km</span>}
+                      {m.speedKmh !== undefined && m.speedKmh > 0 && (
+                        <span>{m.speedKmh.toFixed(1)}kph</span>
+                      )}
+                      {m.id.startsWith('net:') && (
+                        <span className={m.gapSec > 0 ? 'text-emerald-300' : 'text-pink-300'}>
+                          {gapLabel}
+                        </span>
+                      )}
+                    </div>
+                    {m.callout && (
+                      <div className="text-[10px] font-extrabold text-amber-300 uppercase">
+                        📣 {m.callout}
+                      </div>
                     )}
                   </div>
-                  {m.callout && (
-                    <div className="text-[10px] font-extrabold text-amber-300 uppercase">
-                      📣 {m.callout}
+                  <div className="text-right font-mono-tabular shrink-0">
+                    <div className="font-black text-pink-300">
+                      {m.wkg.toFixed(1)} <span className="text-[10px] text-zinc-400">w/kg</span>
                     </div>
-                  )}
-                </div>
-                <div className="text-right font-mono-tabular shrink-0">
-                  <div className="font-black text-pink-300">
-                    {m.wkg.toFixed(1)} <span className="text-[10px] text-zinc-400">w/kg</span>
+                    <div className="text-[10px] text-fuchsia-300">
+                      {m.powerW}W · W&apos; {Math.round(m.wPrimePct)}%
+                    </div>
                   </div>
-                  <div className="text-[10px] text-fuchsia-300">W&apos; {Math.round(m.wPrimePct)}%</div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
             {(squad?.members.length ?? 0) === 0 && (
               <div className="py-3 text-center text-[11px] text-zinc-400">
-                Join a room code above to sync live W&apos;bal, Power-Ups &amp; DS callouts across your squad.
+                Enter the same Room Code on 2+ computers to sync live 1Hz Chase Race timing (Target ↔ Chaser), W&apos;bal, Power-Ups &amp; callouts over the internet.
               </div>
             )}
           </div>

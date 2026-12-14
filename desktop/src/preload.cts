@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('electronOverlay', {
   importProfile: (rawJson: string) => ipcRenderer.invoke('overlay:importProfile', rawJson),
   broadcastThemeUpdated: () => ipcRenderer.invoke('overlay:broadcastThemeUpdated'),
   restartApp: () => ipcRenderer.invoke('overlay:restartApp'),
+  installUpdate: (filePath: string) => ipcRenderer.invoke('overlay:installUpdate', filePath),
   setHidePanels: (hidden: boolean) => ipcRenderer.invoke('overlay:setHidePanels', hidden),
   resizeSelf: (width: number | null, height: number) =>
     ipcRenderer.invoke('overlay:resizeSelf', width, height),

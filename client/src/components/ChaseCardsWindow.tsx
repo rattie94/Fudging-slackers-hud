@@ -324,11 +324,13 @@ export const ChaseCardsWindow: React.FC<ChaseCardsWindowProps> = ({
               className="mt-0.5 font-mono-tabular text-zinc-300/85"
               style={{ fontSize: `${statSubPx}px`, textShadow }}
             >
-              {config.courseKm > 0
-                ? `${config.courseKm.toFixed(1)}KM LEFT`
-                : derived.liveGapSource === 'road'
-                  ? 'LIVE ROAD GAP'
-                  : ''}
+              {derived.liveGapSource === 'net'
+                ? `🌐 NET LIVE · ${config.courseKm > 0 ? `${config.courseKm.toFixed(1)}KM LEFT` : '1Hz SYNC'}`
+                : config.courseKm > 0
+                  ? `${config.courseKm.toFixed(1)}KM LEFT`
+                  : derived.liveGapSource === 'road'
+                    ? 'LIVE ROAD GAP'
+                    : ''}
             </div>
           </div>
 

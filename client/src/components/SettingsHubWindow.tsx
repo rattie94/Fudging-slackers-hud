@@ -162,11 +162,28 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
     currentVersion: string;
     latestVersion: string;
     updateAvailable: boolean;
+    downloadUrl?: string | null;
+    assetName?: string | null;
+    assetSizeBytes?: number;
+    releaseNotes?: string;
     url: string;
   } | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updatingApp, setUpdatingApp] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<{
+    status: string;
+    progressPct: number;
+    downloadedBytes: number;
+    totalBytes: number;
+  } | null>(null);
   const [wPrimeKjInput, setWPrimeKjInput] = useState('20.0');
   const [cpWattsInput, setCpWattsInput] = useState('');
+  const [netRoomInput, setNetRoomInput] = useState(telemetry?.netSync?.roomCode || 'FS-CHASE');
+  const [netRoleInput, setNetRoleInput] = useState<'squad' | 'chaser' | 'target' | 'observer'>(
+    telemetry?.netSync?.role || 'chaser'
+  );
+  const [netBrokerInput, setNetBrokerInput] = useState('');
+  const [netAutoConnect, setNetAutoConnect] = useState(false);
   const authFormOpenRef = useRef(false);
   useEffect(() => {
     authFormOpenRef.current = authFormOpen;
@@ -253,6 +270,33 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
   }, []);
 
   const loadSettingsMeta = () => {
+    void fetch(`${apiBase}/api/app/update-check`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && typeof d.currentVersion === 'string') setUpdateInfo(d);
+      })
+      .catch(() => {});
+    void fetch(`${apiBase}/api/net/status`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          n: {
+            saved?: {
+              roomCode?: string | null;
+              role?: 'squad' | 'chaser' | 'target' | 'observer';
+              brokerUrl?: string | null;
+              autoConnect?: boolean;
+            };
+          } | null
+        ) => {
+          if (!n?.saved) return;
+          if (n.saved.roomCode) setNetRoomInput(n.saved.roomCode);
+          if (n.saved.role) setNetRoleInput(n.saved.role);
+          if (n.saved.brokerUrl) setNetBrokerInput(n.saved.brokerUrl);
+          setNetAutoConnect(Boolean(n.saved.autoConnect));
+        }
+      )
+      .catch(() => {});
     void fetch(`${apiBase}/api/settings`)
       .then((r) => r.json())
       .then((s: {
@@ -614,49 +658,136 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
 
             {/* Version & Zwift Account Rows */}
             <div className="space-y-2.5 text-xs">
-              <div className="grid grid-cols-[150px_1fr] items-center gap-2">
-                <span className="text-white/80 font-medium">Version &amp; Updates:</span>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono-tabular text-white font-semibold">1.0.0</span>
-                  <button
-                    type="button"
-                    disabled={checkingUpdate}
-                    onClick={async () => {
-                      setCheckingUpdate(true);
-                      try {
-                        const res = await fetch(`${apiBase}/api/app/update-check`);
-                        if (res.ok) {
-                          const d = (await res.json()) as {
-                            currentVersion: string;
-                            latestVersion: string;
-                            updateAvailable: boolean;
-                            url: string;
-                          };
-                          setUpdateInfo(d);
-                          flash(
-                            true,
-                            d.updateAvailable
-                              ? `Update v${d.latestVersion} available on GitHub Releases!`
-                              : `You are running the latest version (v${d.currentVersion}).`
-                          );
+              <div className="grid grid-cols-[150px_1fr] items-start gap-2">
+                <span className="text-white/80 font-medium pt-0.5">Version &amp; Updates:</span>
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono-tabular text-white font-semibold">
+                      v{updateInfo?.currentVersion || '1.0.0'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={checkingUpdate || updatingApp}
+                      onClick={async () => {
+                        setCheckingUpdate(true);
+                        try {
+                          const res = await fetch(`${apiBase}/api/app/update-check`);
+                          if (res.ok) {
+                            const d = (await res.json()) as {
+                              currentVersion: string;
+                              latestVersion: string;
+                              updateAvailable: boolean;
+                              downloadUrl?: string | null;
+                              assetName?: string | null;
+                              assetSizeBytes?: number;
+                              releaseNotes?: string;
+                              url: string;
+                            };
+                            setUpdateInfo(d);
+                            flash(
+                              true,
+                              d.updateAvailable
+                                ? `Update v${d.latestVersion} is ready to install right from the HUD!`
+                                : `You are running the latest release (v${d.currentVersion}).`
+                            );
+                          }
+                        } finally {
+                          setCheckingUpdate(false);
                         }
-                      } finally {
-                        setCheckingUpdate(false);
-                      }
-                    }}
-                    className="rounded border border-pink-400/50 bg-pink-500/20 px-2 py-0.5 text-[11px] font-bold text-pink-200 hover:bg-pink-500/30 transition"
-                  >
-                    {checkingUpdate ? 'Checking...' : 'Check Updates'}
-                  </button>
-                  {updateInfo?.updateAvailable && (
-                    <a
-                      href={updateInfo.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="rounded bg-amber-400 px-2 py-0.5 text-[11px] font-black text-zinc-950 hover:bg-amber-300"
+                      }}
+                      className="cursor-pointer rounded border border-pink-400/50 bg-pink-500/20 px-2 py-0.5 text-[11px] font-bold text-pink-200 hover:bg-pink-500/30 transition disabled:opacity-50"
                     >
-                      Download v{updateInfo.latestVersion}
-                    </a>
+                      {checkingUpdate ? 'Checking...' : 'Check Updates'}
+                    </button>
+                    {updateInfo?.updateAvailable && updateInfo.downloadUrl && isElectron && (
+                      <button
+                        type="button"
+                        disabled={updatingApp}
+                        onClick={async () => {
+                          setUpdatingApp(true);
+                          setUpdateProgress({ status: 'downloading', progressPct: 0, downloadedBytes: 0, totalBytes: updateInfo.assetSizeBytes || 0 });
+                          const poller = window.setInterval(async () => {
+                            try {
+                              const pr = await fetch(`${apiBase}/api/app/update-progress`);
+                              if (pr.ok) {
+                                const ps = (await pr.json()) as {
+                                  status: string;
+                                  progressPct: number;
+                                  downloadedBytes: number;
+                                  totalBytes: number;
+                                };
+                                setUpdateProgress(ps);
+                              }
+                            } catch {
+                              // ignore
+                            }
+                          }, 350);
+                          try {
+                            const dlRes = await fetch(`${apiBase}/api/app/download-update`, {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({
+                                downloadUrl: updateInfo.downloadUrl,
+                                assetName: updateInfo.assetName,
+                              }),
+                            });
+                            const dlData = (await dlRes.json()) as {
+                              success?: boolean;
+                              filePath?: string;
+                              error?: string;
+                            };
+                            if (!dlRes.ok || !dlData.success || !dlData.filePath) {
+                              throw new Error(dlData.error || 'Update download failed');
+                            }
+                            setUpdateProgress({ status: 'installing', progressPct: 100, downloadedBytes: 1, totalBytes: 1 });
+                            flash(true, `Downloaded v${updateInfo.latestVersion}! Launching installer & closing HUD...`);
+                            const inst = await window.electronOverlay?.installUpdate?.(dlData.filePath);
+                            if (inst && !inst.ok) {
+                              throw new Error(inst.error || 'Could not launch installer');
+                            }
+                          } catch (err) {
+                            flash(false, err instanceof Error ? err.message : 'Update failed');
+                            setUpdatingApp(false);
+                          } finally {
+                            window.clearInterval(poller);
+                          }
+                        }}
+                        className="cursor-pointer rounded bg-emerald-400 px-2.5 py-0.5 text-[11px] font-black text-zinc-950 hover:bg-emerald-300 shadow-[0_0_12px_rgba(52,211,153,0.55)] transition disabled:opacity-60"
+                      >
+                        {updatingApp
+                          ? `Updating ${updateProgress?.progressPct ?? 0}%...`
+                          : `⬆ Download & Install v${updateInfo.latestVersion}`}
+                      </button>
+                    )}
+                    {updateInfo?.url && (
+                      <a
+                        href={updateInfo.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25"
+                      >
+                        {updateInfo.updateAvailable ? 'Release Page' : 'GitHub Releases'}
+                      </a>
+                    )}
+                  </div>
+                  {updatingApp && updateProgress && (
+                    <div className="space-y-1">
+                      <div className="h-2 w-full rounded-full bg-black/60 overflow-hidden border border-emerald-400/40">
+                        <div
+                          className="h-full bg-gradient-to-r from-emerald-400 to-amber-300 transition-all duration-300"
+                          style={{ width: `${Math.max(4, updateProgress.progressPct)}%` }}
+                        />
+                      </div>
+                      <div className="text-[10px] font-mono-tabular text-emerald-200">
+                        {updateProgress.status === 'installing'
+                          ? 'Launching installer & closing HUD...'
+                          : `Downloading ${updateInfo?.assetName || 'installer'} — ${updateProgress.progressPct}%${
+                              updateProgress.totalBytes > 0
+                                ? ` (${(updateProgress.downloadedBytes / 1048576).toFixed(1)} / ${(updateProgress.totalBytes / 1048576).toFixed(1)} MB)`
+                                : ''
+                            }`}
+                      </div>
+                    </div>
                   )}
                 </div>
               </div>
@@ -1233,6 +1364,116 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                 >
                   Reset W&apos;bal &amp; Peaks
                 </button>
+              </div>
+
+              {/* Live Net-Connect (Multi-PC Internet Time Tracking) */}
+              <div className="rounded-lg border border-emerald-400/40 bg-emerald-950/25 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-emerald-300">
+                    🌐 Live Net-Connect (Multi-PC Time Tracking)
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase ${
+                      telemetry?.netSync?.connected
+                        ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/60'
+                        : telemetry?.netSync?.connecting
+                          ? 'bg-amber-500/25 text-amber-200 border border-amber-400/60'
+                          : 'bg-white/10 text-zinc-300'
+                    }`}
+                  >
+                    {telemetry?.netSync?.connected
+                      ? `ONLINE · ${telemetry.netSync.peerCount} PC${telemetry.netSync.peerCount === 1 ? '' : 's'}`
+                      : telemetry?.netSync?.connecting
+                        ? 'CONNECTING...'
+                        : 'OFFLINE'}
+                  </span>
+                </div>
+                <div className="text-[11px] text-zinc-300 leading-snug">
+                  Connect 2+ computers over the internet with the same Room Code for sub-second 1Hz Chase Race gaps (Target Pen ↔ Chaser Pen) and live FS Squad telemetry — no port forwarding needed.
+                </div>
+                <div className="grid grid-cols-[135px_1fr] items-center gap-2">
+                  <span className="text-white/90 text-xs font-semibold">Room Code:</span>
+                  <input
+                    type="text"
+                    value={netRoomInput}
+                    onChange={(e) => setNetRoomInput(e.target.value.toUpperCase())}
+                    placeholder="FS-CHASE"
+                    className="rounded border border-emerald-400/40 bg-black/50 px-2 py-1 text-xs font-mono-tabular font-bold uppercase text-white focus:border-emerald-300 focus:outline-none"
+                  />
+                </div>
+                <div className="grid grid-cols-[135px_1fr] items-center gap-2">
+                  <span className="text-white/90 text-xs font-semibold">This PC&apos;s Role:</span>
+                  <select
+                    value={netRoleInput}
+                    onChange={(e) =>
+                      setNetRoleInput(e.target.value as 'squad' | 'chaser' | 'target' | 'observer')
+                    }
+                    className="rounded border border-emerald-400/40 bg-[#1a0724] px-2 py-1 text-xs font-semibold text-white focus:border-emerald-300 focus:outline-none"
+                  >
+                    <option value="chaser">Chaser Pen (broadcasts live Chaser timing)</option>
+                    <option value="target">Target Pen (broadcasts live Target timing)</option>
+                    <option value="squad">Squad / TTT Rider (shares W&apos;bal, watts &amp; gaps)</option>
+                    <option value="observer">DS / Observer (watch both pens live)</option>
+                  </select>
+                </div>
+                <div className="grid grid-cols-[135px_1fr] items-center gap-2">
+                  <span className="text-zinc-400 text-xs">Custom Relay (opt):</span>
+                  <input
+                    type="text"
+                    value={netBrokerInput}
+                    onChange={(e) => setNetBrokerInput(e.target.value)}
+                    placeholder="Leave blank for built-in cloud WSS relay"
+                    className="rounded border border-white/15 bg-black/40 px-2 py-1 text-[11px] font-mono-tabular text-zinc-200 focus:border-emerald-300 focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px] text-zinc-200">
+                    <input
+                      type="checkbox"
+                      checked={netAutoConnect}
+                      onChange={(e) => setNetAutoConnect(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-emerald-400"
+                    />
+                    <span>Auto-connect on launch</span>
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    {telemetry?.netSync?.connected && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await fetch(`${apiBase}/api/net/disconnect`, { method: 'POST' });
+                          flash(true, 'Disconnected from Live Net-Connect room.');
+                          await onRefresh();
+                        }}
+                        className="cursor-pointer rounded border border-red-400/60 bg-red-500/20 px-2.5 py-1 text-[11px] font-bold text-red-200 hover:bg-red-500/30"
+                      >
+                        Disconnect
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await fetch(`${apiBase}/api/net/connect`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            roomCode: netRoomInput,
+                            role: netRoleInput,
+                            brokerUrl: netBrokerInput.trim() || null,
+                            autoConnect: netAutoConnect,
+                          }),
+                        });
+                        if (res.ok) {
+                          flash(true, `Connected to Live Net-Connect room ${netRoomInput.toUpperCase()} (${netRoleInput.toUpperCase()}).`);
+                          await onRefresh();
+                        }
+                      }}
+                      className="cursor-pointer rounded bg-emerald-400 px-3 py-1 text-[11px] font-black text-zinc-950 hover:bg-emerald-300 transition"
+                    >
+                      {telemetry?.netSync?.connected ? 'Update / Sync' : 'Connect Live'}
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <hr className="border-pink-500/20 my-2" />

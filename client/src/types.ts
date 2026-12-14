@@ -207,13 +207,32 @@ export interface TttState {
   rotationCount: number;
 }
 
+export type NetSyncRole = 'squad' | 'chaser' | 'target' | 'observer';
+
+export interface NetSyncStatus {
+  connected: boolean;
+  connecting: boolean;
+  roomCode: string | null;
+  role: NetSyncRole;
+  brokerUrl: string;
+  peerCount: number;
+  targetConnected: boolean;
+  chaserConnected: boolean;
+  chaseSyncActive: boolean;
+  latencyMs: number | null;
+  lastError: string | null;
+}
+
 export interface SquadMember {
   id: string;
   roomCode: string;
   name: string;
+  role?: NetSyncRole;
   powerW: number;
   wkg: number;
   wPrimePct: number;
+  speedKmh?: number;
+  distanceKm?: number;
   powerUp: string | null;
   gapSec: number;
   callout: string | null;
@@ -236,7 +255,7 @@ export interface ChaseTelemetry {
     gapStatus: 'CLOSING' | 'WIDENING' | 'HOLDING' | 'CAUGHT';
     gapDistanceM: number | null;
     netTimeSec: number;
-    liveGapSource: 'road' | 'delta' | 'pace';
+    liveGapSource: 'net' | 'road' | 'delta' | 'pace';
     targetSpeedKmh: number;
     timeToCatchSec: number | null;
     distanceToCatchKm: number | null;
@@ -279,6 +298,7 @@ export interface ChaseTelemetry {
     roomCode: string | null;
     members: SquadMember[];
   };
+  netSync?: NetSyncStatus;
 }
 
 export interface ZwiftEventSubgroup {

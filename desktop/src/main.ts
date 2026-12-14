@@ -1,7 +1,9 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { app, BrowserWindow, globalShortcut, ipcMain, screen } from 'electron';
+import { app, BrowserWindow, globalShortcut, ipcMain, screen, shell } from 'electron';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
@@ -729,6 +731,40 @@ ipcMain.handle('overlay:broadcastThemeUpdated', () => {
 ipcMain.handle('overlay:restartApp', () => {
   app.relaunch();
   app.exit(0);
+});
+
+ipcMain.handle('overlay:installUpdate', async (_evt, filePath: string) => {
+  try {
+    if (!filePath || typeof filePath !== 'string') {
+      return { ok: false, error: 'Missing installer file path' };
+    }
+    const allowedDir = path.resolve(os.tmpdir(), 'fudging-slacker-hud-update');
+    const resolved = path.resolve(filePath);
+    if (!resolved.startsWith(allowedDir + path.sep) || !fs.existsSync(resolved)) {
+      return { ok: false, error: 'Installer file not found in update folder' };
+    }
+
+    if (process.platform === 'win32') {
+      // Launch the NSIS installer detached and cleanly quit the running HUD so Windows never hits a file lock
+      const child = spawn(resolved, [], { detached: true, stdio: 'ignore' });
+      child.unref();
+      setTimeout(() => {
+        app.quit();
+      }, 450);
+      return { ok: true };
+    }
+
+    if (process.platform === 'linux' && /\.AppImage$/i.test(resolved)) {
+      fs.chmodSync(resolved, 0o755);
+      shell.showItemInFolder(resolved);
+      return { ok: true };
+    }
+
+    await shell.openPath(resolved);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Failed to launch installer' };
+  }
 });
 
 ipcMain.handle('overlay:setClickThrough', (_evt, locked: boolean) => {

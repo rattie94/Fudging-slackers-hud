@@ -351,47 +351,57 @@ export class ZwiftApiProvider {
       }
       const isWatchingOtherNow = Boolean(this.profile && watchedId !== this.profile.id);
       const freshLoopMeta = this.engine.getRouteLoopMeta();
-      const hasFreshLogCheckpoint =
+      const hasCheckpointOffset =
         !isWatchingOtherNow &&
-        freshLoopMeta.lastCheckpointAtMs > 0 &&
-        now - freshLoopMeta.lastCheckpointAtMs < 20_000;
+        !freshLoopMeta.manualRouteLocked &&
+        freshLoopMeta.checkpointOdometerOffsetKm !== null;
 
-      if (!hasFreshLogCheckpoint || freshLoopMeta.manualRouteLocked) {
-        let totalKm = this.engine.getConfig().courseTotalKm;
-        let effectiveRiddenKm = rawUdpKm;
-        let nextTotalKm: number | undefined;
-        if (
-          freshLoopMeta.lap &&
-          freshLoopMeta.lapKm > 0 &&
-          !this.engine.getStatus().zwiftUser?.activeEventId
-        ) {
-          const lapKm = freshLoopMeta.lapKm;
-          const freeLeadIn = freshLoopMeta.leadInFreeRideKm ?? 0;
-          if (freshLoopMeta.lapPhaseOffsetKm !== null) {
-            effectiveRiddenKm = Number(
-              ((((rawUdpKm + freshLoopMeta.lapPhaseOffsetKm) % lapKm) + lapKm) % lapKm).toFixed(3)
-            );
-            totalKm = lapKm;
-            nextTotalKm = lapKm;
-          } else if (rawUdpKm > freshLoopMeta.firstLapKm) {
-            effectiveRiddenKm = Number((((rawUdpKm - freeLeadIn) % lapKm + lapKm) % lapKm).toFixed(3));
-            totalKm = lapKm;
-            nextTotalKm = lapKm;
-          } else {
-            totalKm = freshLoopMeta.firstLapKm;
-            nextTotalKm = freshLoopMeta.firstLapKm;
-          }
+      let totalKm = this.engine.getConfig().courseTotalKm;
+      let effectiveRiddenKm = rawUdpKm;
+      let nextTotalKm: number | undefined;
+
+      if (hasCheckpointOffset) {
+        const shifted = rawUdpKm - freshLoopMeta.checkpointOdometerOffsetKm!;
+        if (freshLoopMeta.lap && freshLoopMeta.lapKm > 0 && shifted > totalKm) {
+          effectiveRiddenKm = Number(
+            (((shifted % freshLoopMeta.lapKm) + freshLoopMeta.lapKm) % freshLoopMeta.lapKm).toFixed(3)
+          );
+          totalKm = freshLoopMeta.lapKm;
+          nextTotalKm = freshLoopMeta.lapKm;
+        } else {
+          effectiveRiddenKm = Number(Math.max(0, Math.min(totalKm, shifted)).toFixed(3));
         }
-        const remainingKm =
-          totalKm > 0 ? Number(Math.max(0, totalKm - effectiveRiddenKm).toFixed(3)) : 0;
-        const cfgPatch: Partial<ReturnType<ChaseEngine['getConfig']>> = {
-          courseKm: remainingKm,
-          ...(nextTotalKm !== undefined ? { courseTotalKm: nextTotalKm } : {}),
-          ...(watchedUdp.power !== undefined ? { powerW: watchedUdp.power } : {}),
-          ...(watchedUdp.speedKmh !== undefined ? { speedKmh: watchedUdp.speedKmh } : {}),
-        };
-        this.engine.updateConfig(cfgPatch);
+      } else if (
+        freshLoopMeta.lap &&
+        freshLoopMeta.lapKm > 0 &&
+        !this.engine.getStatus().zwiftUser?.activeEventId
+      ) {
+        const lapKm = freshLoopMeta.lapKm;
+        const freeLeadIn = freshLoopMeta.leadInFreeRideKm ?? 0;
+        if (freshLoopMeta.lapPhaseOffsetKm !== null) {
+          effectiveRiddenKm = Number(
+            ((((rawUdpKm + freshLoopMeta.lapPhaseOffsetKm) % lapKm) + lapKm) % lapKm).toFixed(3)
+          );
+          totalKm = lapKm;
+          nextTotalKm = lapKm;
+        } else if (rawUdpKm > freshLoopMeta.firstLapKm) {
+          effectiveRiddenKm = Number((((rawUdpKm - freeLeadIn) % lapKm + lapKm) % lapKm).toFixed(3));
+          totalKm = lapKm;
+          nextTotalKm = lapKm;
+        } else {
+          totalKm = freshLoopMeta.firstLapKm;
+          nextTotalKm = freshLoopMeta.firstLapKm;
+        }
       }
+      const remainingKm =
+        totalKm > 0 ? Number(Math.max(0, totalKm - effectiveRiddenKm).toFixed(3)) : 0;
+      const cfgPatch: Partial<ReturnType<ChaseEngine['getConfig']>> = {
+        courseKm: remainingKm,
+        ...(nextTotalKm !== undefined ? { courseTotalKm: nextTotalKm } : {}),
+        ...(watchedUdp.power !== undefined ? { powerW: watchedUdp.power } : {}),
+        ...(watchedUdp.speedKmh !== undefined ? { speedKmh: watchedUdp.speedKmh } : {}),
+      };
+      this.engine.updateConfig(cfgPatch);
 
       if (watchedUdp.climbing !== undefined) {
         this.engine.setRouteMeta({ climbingM: watchedUdp.climbing });
@@ -2208,15 +2218,22 @@ export class ZwiftApiProvider {
         let nextTotalKm: number | undefined;
         let shouldUpdateCourseKm = true;
 
-        // If riding yourself and Zwift Log.txt reported an exact route checkpoint recently (<20s),
-        // preserve that exact checkpoint position instead of overwriting with raw odometer modulo!
-        const hasFreshLogCheckpoint =
+        const hasCheckpointOffset =
           !isWatchingOther &&
-          freshLoopMeta.lastCheckpointAtMs > 0 &&
-          now - freshLoopMeta.lastCheckpointAtMs < 20_000;
+          !freshLoopMeta.manualRouteLocked &&
+          freshLoopMeta.checkpointOdometerOffsetKm !== null;
 
-        if (hasFreshLogCheckpoint && !freshLoopMeta.manualRouteLocked) {
-          shouldUpdateCourseKm = false;
+        if (hasCheckpointOffset) {
+          const shifted = rawRiddenKm - freshLoopMeta.checkpointOdometerOffsetKm!;
+          if (freshLoopMeta.lap && freshLoopMeta.lapKm > 0 && shifted > totalKm) {
+            effectiveRiddenKm = Number(
+              (((shifted % freshLoopMeta.lapKm) + freshLoopMeta.lapKm) % freshLoopMeta.lapKm).toFixed(3)
+            );
+            totalKm = freshLoopMeta.lapKm;
+            nextTotalKm = freshLoopMeta.lapKm;
+          } else {
+            effectiveRiddenKm = Number(Math.max(0, Math.min(totalKm, shifted)).toFixed(3));
+          }
         } else if (
           freshLoopMeta.lap &&
           freshLoopMeta.lapKm > 0 &&

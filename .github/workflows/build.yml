@@ -210,4 +210,6 @@ jobs:
             release-artifacts/Fudging-Slacker-Hud-Windows/*.exe
             release-artifacts/Fudging-Slacker-Hud-macOS/*.dmg
             release-artifacts/Fudging-Slacker-Hud-macOS/*.zip
+            release-artifacts/Fudging-Slacker-Hud-Linux/*.AppImage
+            release-artifacts/Fudging-Slacker-Hud-Linux/*.deb
             release-artifacts/Fudging-Slacker-Hud-Android/*.apk

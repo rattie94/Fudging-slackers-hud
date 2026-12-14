@@ -32,6 +32,10 @@ export interface PersistedState {
     chaserStartIso?: string | null;
     wPrimeKj?: number;
     cpWatts?: number | null;
+    netRoomCode?: string | null;
+    netRole?: 'squad' | 'chaser' | 'target' | 'observer';
+    netBrokerUrl?: string | null;
+    netAutoConnect?: boolean;
   };
   zwiftAuth?: EncryptedAuthRecord | null;
 }

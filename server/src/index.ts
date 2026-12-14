@@ -7,6 +7,7 @@ import { ChaseEngine } from './chase/engine.js';
 import { ZwiftApiProvider } from './providers/zwift.js';
 import { ZwiftLogWatcher } from './providers/zwiftLog.js';
 import { SauceBridgeProvider } from './providers/sauceBridge.js';
+import { NetSyncProvider } from './providers/netSync.js';
 import { LocalStore } from './storage/store.js';
 import { SauceWsHub } from './ws/hub.js';
 import { createApiRouter } from './routes/api.js';
@@ -34,13 +35,14 @@ export function startApiServer(options?: {
   const broadcast = () => wsHub.broadcast();
   const zwiftProvider = new ZwiftApiProvider(engine, broadcast);
   const sauceBridge = new SauceBridgeProvider(engine, broadcast);
+  const netSync = new NetSyncProvider(engine, broadcast);
   const savedLogPath = store.getState().preferences?.customLogPath;
   const zwiftLogWatcher = new ZwiftLogWatcher(engine, broadcast, savedLogPath);
   zwiftLogWatcher.start();
 
   app.use(
     '/api',
-    createApiRouter(engine, zwiftProvider, zwiftLogWatcher, sauceBridge, store, broadcast, () =>
+    createApiRouter(engine, zwiftProvider, zwiftLogWatcher, sauceBridge, netSync, store, broadcast, () =>
       wsHub.getClientCount()
     )
   );
@@ -67,6 +69,7 @@ export function startApiServer(options?: {
       zwiftLogWatcher.stop();
       zwiftProvider.disconnect();
       sauceBridge.disconnect(false);
+      netSync.disconnect();
       wsHub.close();
       reject(err);
     });
@@ -87,6 +90,16 @@ export function startApiServer(options?: {
         });
       }
 
+      // Auto-connect Live Net-Connect room if saved
+      const savedPrefs = store.getState().preferences;
+      if (savedPrefs?.netAutoConnect && savedPrefs.netRoomCode) {
+        netSync.connect({
+          roomCode: savedPrefs.netRoomCode,
+          role: savedPrefs.netRole ?? 'squad',
+          brokerUrl: savedPrefs.netBrokerUrl ?? null,
+        });
+      }
+
       resolve({
         port: boundPort,
         close: () =>
@@ -95,6 +108,7 @@ export function startApiServer(options?: {
             zwiftLogWatcher.stop();
             zwiftProvider.disconnect();
             sauceBridge.disconnect(false);
+            netSync.disconnect();
             wsHub.close();
             httpServer.close(() => res());
             setTimeout(() => res(), 800);
