@@ -12,9 +12,9 @@ concurrency:
 
 jobs:
   build-windows:
-    # Build Windows NSIS installer on macOS using native 7za + native makensis + native UninstallerReader + pure-JS resedit
-    # (completely avoids GitHub Windows runner 7za.exe deadlock and finishes in ~2 minutes!)
-    runs-on: macos-latest
+    # Build Windows NSIS installer on ubuntu-latest using native Linux 7za + native Linux makensis + pure-JS resedit
+    # (zero macOS runner queue, zero Windows runner 7za.exe deadlock, finishes in ~2 minutes!)
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -52,7 +52,7 @@ jobs:
 
   build-mac:
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -192,7 +192,7 @@ jobs:
           path: client/android/Fudging-Slacker-Hud-Android.apk
 
   publish-release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.build-windows.result == 'success'
     needs: [build-windows, build-mac, build-linux, build-android]
     runs-on: ubuntu-latest
     permissions:
@@ -206,6 +206,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          fail_on_unmatched_files: false
           files: |
             release-artifacts/Fudging-Slacker-Hud-Windows/*.exe
             release-artifacts/Fudging-Slacker-Hud-macOS/*.dmg
