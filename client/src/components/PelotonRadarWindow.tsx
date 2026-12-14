@@ -203,6 +203,7 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
   const behindCount = telemetry.peloton?.behindCount ?? behindList.length;
   const aheadCount = telemetry.peloton?.aheadCount ?? aheadList.length;
   const refSpeedMps = Math.max(5, (telemetry.watching.state.speed || 32) / 3.6);
+  const relaySyncing = telemetry.sourceLabel.includes('Relay (syncing)');
   const needsMonitorHint =
     telemetry.source === 'zwift' &&
     !telemetry.sourceLabel.includes('Relay (') &&
@@ -465,6 +466,14 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
           className="pb-1 text-center text-[10px] font-semibold text-amber-200/90"
         >
           Add a free Monitor Zwift Account in Settings → About for live peloton riders
+        </div>
+      )}
+      {!needsMonitorHint && relaySyncing && behindList.length === 0 && aheadList.length === 0 && (
+        <div
+          style={{ textShadow }}
+          className="pb-1 text-center text-[10px] font-semibold text-cyan-200/90"
+        >
+          Syncing Monitor Relay for live peloton…
         </div>
       )}
 

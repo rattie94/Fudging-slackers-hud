@@ -221,7 +221,13 @@ export class ZwiftGameRelay {
   private udpSynced = false;
   private udpConnected = false;
   private udpShardOpenedAt = 0;
+  private udpLastRxAt = 0;
+  private sessionOpenedAt = 0;
+  private lastHelloRetryAt = 0;
   private udpShardOverrideIdx = -1;
+  private sessionGen = 0;
+  private isConnecting = false;
+  private consecutiveReconnects = 0;
   private watchingPos: { x?: number; z?: number; yRaw?: number; f19?: number } = {};
 
   private liveStates = new Map<number, { state: DecodedPlayerState; receivedAt: number }>();
@@ -331,6 +337,16 @@ export class ZwiftGameRelay {
       this.udpShardOverrideIdx = -1;
     }
 
+    if (worldChanged) {
+      const targetCourse = WORLD_TO_COURSE_ID[this.worldId] ?? 6;
+      const hasExactWorldUdp = this.udpServers.some((s) => s.courseId === targetCourse);
+      if (!hasExactWorldUdp) {
+        // New world's UDP pool wasn't in our current session — do a fresh login for the new world immediately
+        this.reconnectNow(`Switched to World ${this.worldId}`);
+        return;
+      }
+    }
+
     // Re-evaluate spatial UDP shard whenever world or watched rider's (x, z) changes
     if (this.udpServers.length > 0 && this.udpShardOverrideIdx < 0) {
       const best = this.pickBestUdpServer(this.worldId, this.watchingPos.x, this.watchingPos.z);
@@ -390,7 +406,22 @@ export class ZwiftGameRelay {
     }
   }
 
+  public reconnectNow(reason?: string) {
+    if (!this.status.enabled || !this.getMonitorToken) return;
+    if (reason) {
+      this.status.lastError = reason;
+    }
+    this.consecutiveReconnects = 0;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    void this.connectSession();
+  }
+
   public stop() {
+    this.sessionGen++;
+    this.isConnecting = false;
     this.status.enabled = false;
     this.status.state = 'idle';
     if (this.heartbeatTimer) {
@@ -429,8 +460,22 @@ export class ZwiftGameRelay {
 
   private async connectSession() {
     if (!this.status.enabled || !this.getMonitorToken) return;
+    if (this.isConnecting) return;
+    this.isConnecting = true;
+    const gen = ++this.sessionGen;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    // Always tear down previous sockets before requesting a new relayId so we never trigger simultaneous login
+    this.closeSockets();
+    this.status.state = 'connecting';
+    this.status.simultLogin = false;
+
     try {
       const token = await this.getMonitorToken();
+      if (gen !== this.sessionGen || !this.status.enabled) return;
+
       this.aesKey = crypto.randomBytes(16);
       const body = encodeLoginRequest(this.aesKey);
 
@@ -458,6 +503,8 @@ export class ZwiftGameRelay {
       }
 
       const buf = new Uint8Array(await res.arrayBuffer());
+      if (gen !== this.sessionGen || !this.status.enabled) return;
+
       const login = decodeLoginResponse(buf);
 
       if (!login.relayId) {
@@ -477,13 +524,24 @@ export class ZwiftGameRelay {
       this.udpServers = login.udpServers;
       this.status.relayId = login.relayId;
       this.status.lastError = null;
+      this.udpLastRxAt = 0;
+      this.sessionOpenedAt = Date.now();
+      this.lastHelloRetryAt = 0;
+      this.udpShardOverrideIdx = -1;
 
       this.selectServersForWorld(this.worldId);
       this.openSockets();
     } catch (err) {
+      if (gen !== this.sessionGen || !this.status.enabled) return;
       this.status.state = 'error';
       this.status.lastError = err instanceof Error ? err.message : String(err);
-      this.scheduleReconnect(10_000);
+      this.consecutiveReconnects++;
+      const backoffMs = Math.min(15_000, 3_000 * Math.pow(2, Math.min(3, this.consecutiveReconnects - 1)));
+      this.scheduleReconnect(backoffMs);
+    } finally {
+      if (gen === this.sessionGen) {
+        this.isConnecting = false;
+      }
     }
   }
 
@@ -570,6 +628,8 @@ export class ZwiftGameRelay {
     this.udpSynced = false;
     this.udpConnected = false;
     this.udpShardOpenedAt = Date.now();
+    this.udpLastRxAt = 0;
+    this.lastHelloRetryAt = 0;
     this.liveStates.clear();
     if (!this.activeUdpServer) return;
     this.udpConnId = (this.udpConnId + 1) & 0xffff;
@@ -619,6 +679,7 @@ export class ZwiftGameRelay {
       });
       this.tcpSocket = tcp;
       tcp.setNoDelay(true);
+      tcp.setKeepAlive(true, 15_000);
       tcp.on('connect', () => {
         this.status.state = this.status.packetsRx > 0 ? 'streaming' : 'connected';
         this.sendTcpHello();
@@ -632,13 +693,41 @@ export class ZwiftGameRelay {
       });
       tcp.on('close', () => {
         if (this.status.enabled && this.tcpSocket === tcp) {
-          this.scheduleReconnect(5000);
+          this.tcpSocket = null;
+          this.scheduleReconnect(3000);
         }
       });
     }
 
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
-    this.heartbeatTimer = setInterval(() => this.sendHeartbeat(), 1000);
+    this.heartbeatTimer = setInterval(() => this.onHeartbeatTick(), 1000);
+  }
+
+  private onHeartbeatTick() {
+    if (!this.status.enabled) return;
+    const now = Date.now();
+
+    // Dead-stream watchdog: if UDP goes silent (world switch, NAT timeout, Zwift relay drop),
+    // first re-sync UDP hello after 9s, then automatically establish a fresh session after 16s!
+    if (!this.isConnecting) {
+      const refTime = this.udpLastRxAt > 0 ? this.udpLastRxAt : this.udpShardOpenedAt || this.sessionOpenedAt;
+      const silentMs = refTime > 0 ? now - refTime : 0;
+      if (silentMs >= 16_000) {
+        this.status.state = 'connecting';
+        this.status.lastError = 'Relay stream idle — auto-reconnecting...';
+        this.consecutiveReconnects++;
+        void this.connectSession();
+        return;
+      }
+      if (silentMs >= 9_000 && now - this.lastHelloRetryAt >= 4_500) {
+        this.lastHelloRetryAt = now;
+        this.udpSynced = false;
+        this.sendUdpHello();
+        return;
+      }
+    }
+
+    this.sendHeartbeat();
   }
 
   private scheduleReconnect(delayMs: number) {
@@ -692,6 +781,9 @@ export class ZwiftGameRelay {
         this.status.tcpRx = (this.status.tcpRx ?? 0) + 1;
       } else {
         this.status.udpRx = (this.status.udpRx ?? 0) + 1;
+        this.udpLastRxAt = now;
+        this.consecutiveReconnects = 0;
+        this.status.simultLogin = false;
       }
       this.status.lastPacketTs = now;
       this.status.state = 'streaming';
@@ -702,10 +794,18 @@ export class ZwiftGameRelay {
       }
       if (msg.hasSimultLogin) {
         this.status.simultLogin = true;
+        this.status.state = 'error';
         this.status.lastError =
-          'Simultaneous login detected on Monitor Account — use a separate free Zwift account for Monitor Email!';
+          'Simultaneous login detected on Monitor Account — retrying in 25s (ensure Monitor Account is not logged into Zwift game).';
+        this.closeSockets();
+        this.scheduleReconnect(25_000);
+        return;
       } else if (msg.expungeReason && msg.expungeReason > 0) {
-        this.status.lastError = `Zwift relay expunged session (reason=${msg.expungeReason})`;
+        this.status.state = 'connecting';
+        this.status.lastError = `Zwift relay session expired (code=${msg.expungeReason}) — auto-reconnecting...`;
+        this.closeSockets();
+        this.scheduleReconnect(3_000);
+        return;
       } else {
         this.status.lastError = null;
       }

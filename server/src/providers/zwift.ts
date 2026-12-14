@@ -57,6 +57,10 @@ export class ZwiftApiProvider {
   private mainTokens: ZwiftTokens | null = null;
   private monitorTokens: ZwiftTokens | null = null;
   private monitorProfileId: number | null = null;
+  private lastCredentials: ZwiftLoginRequest | null = null;
+  private mainRefreshPromise: Promise<ZwiftTokens> | null = null;
+  private monitorRefreshPromise: Promise<ZwiftTokens> | null = null;
+  private lastMonitorHealAt = 0;
   private profile: {
     id: number;
     firstName: string;
@@ -924,31 +928,102 @@ export class ZwiftApiProvider {
     };
   }
 
-  private async getValidToken(preferMonitor = false): Promise<string> {
-    let tokens = preferMonitor && this.monitorTokens ? this.monitorTokens : this.mainTokens;
+  private async refreshOrReauth(isMonitor: boolean): Promise<ZwiftTokens> {
+    const existing = isMonitor ? this.monitorRefreshPromise : this.mainRefreshPromise;
+    if (existing) return existing;
+
+    const run = (async (): Promise<ZwiftTokens> => {
+      const current = isMonitor ? this.monitorTokens : this.mainTokens;
+      if (current?.refreshToken) {
+        try {
+          const fresh = await this.refreshAccessToken(current);
+          if (isMonitor) this.monitorTokens = fresh;
+          else this.mainTokens = fresh;
+          return fresh;
+        } catch {
+          // Fall through to silent credential re-authentication if refresh token was rotated/expired
+        }
+      }
+
+      const creds = this.lastCredentials;
+      const user = isMonitor ? creds?.monitorUsername : creds?.username;
+      const pass = isMonitor ? creds?.monitorPassword : creds?.password;
+      if (user && pass) {
+        const fresh = await this.authenticate(user, pass);
+        if (isMonitor) this.monitorTokens = fresh;
+        else this.mainTokens = fresh;
+        return fresh;
+      }
+
+      throw new Error(
+        isMonitor ? 'Monitor Zwift session expired' : 'Main Zwift session expired'
+      );
+    })();
+
+    if (isMonitor) this.monitorRefreshPromise = run;
+    else this.mainRefreshPromise = run;
+
+    try {
+      return await run;
+    } finally {
+      if (isMonitor && this.monitorRefreshPromise === run) this.monitorRefreshPromise = null;
+      if (!isMonitor && this.mainRefreshPromise === run) this.mainRefreshPromise = null;
+    }
+  }
+
+  private async getValidToken(preferMonitor = false, forceRefresh = false): Promise<string> {
+    const useMonitor = Boolean(
+      preferMonitor && (this.monitorTokens || (this.lastCredentials?.monitorUsername && this.lastCredentials?.monitorPassword))
+    );
+    let tokens = useMonitor ? this.monitorTokens : this.mainTokens;
     if (!tokens) {
+      if (useMonitor && this.lastCredentials?.monitorUsername && this.lastCredentials?.monitorPassword) {
+        tokens = await this.refreshOrReauth(true);
+        return tokens.accessToken;
+      }
       throw new Error('Not logged in to Zwift');
     }
-    if (Date.now() >= tokens.expiresAt) {
-      tokens = await this.refreshAccessToken(tokens);
-      if (preferMonitor && this.monitorTokens) {
-        this.monitorTokens = tokens;
-      } else {
-        this.mainTokens = tokens;
-      }
+    if (forceRefresh || Date.now() >= tokens.expiresAt - 30_000) {
+      tokens = await this.refreshOrReauth(useMonitor);
     }
     return tokens.accessToken;
   }
 
   private async zwiftFetch<T>(path: string, preferMonitor = false): Promise<T> {
-    const token = await this.getValidToken(preferMonitor);
-    const res = await fetch(`${ZWIFT_API_BASE}${path}`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/json',
-        'User-Agent': 'Zwift/1.0 (FudgingSlackerHud)',
-      },
-    });
+    const doFetch = async (useMon: boolean, forceRef: boolean) => {
+      const token = await this.getValidToken(useMon, forceRef);
+      return fetch(`${ZWIFT_API_BASE}${path}`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+          'User-Agent': 'Zwift/1.0 (FudgingSlackerHud)',
+        },
+      });
+    };
+
+    let res: Response;
+    try {
+      res = await doFetch(preferMonitor, false);
+    } catch (err) {
+      if (preferMonitor && this.mainTokens) {
+        res = await doFetch(false, false);
+      } else {
+        throw err;
+      }
+    }
+
+    if (res.status === 401) {
+      try {
+        res = await doFetch(preferMonitor, true);
+      } catch {
+        if (preferMonitor && this.mainTokens) {
+          res = await doFetch(false, true);
+        } else {
+          throw new Error(`Zwift API ${path} returned 401`);
+        }
+      }
+    }
+
     if (!res.ok) {
       throw new Error(`Zwift API ${path} returned ${res.status}`);
     }
@@ -972,6 +1047,12 @@ export class ZwiftApiProvider {
       radarDots: [],
       trail: [],
     });
+    this.lastCredentials = {
+      username: req.username,
+      password: req.password,
+      monitorUsername: req.monitorUsername,
+      monitorPassword: req.monitorPassword,
+    };
     this.mainTokens = await this.authenticate(req.username, req.password);
 
     if (req.monitorUsername && req.monitorPassword) {
@@ -1057,6 +1138,7 @@ export class ZwiftApiProvider {
     this.mainTokens = null;
     this.monitorTokens = null;
     this.monitorProfileId = null;
+    this.lastCredentials = null;
     this.profile = null;
     this.activeEvent = null;
     this.engine.setStatus({
@@ -1146,6 +1228,12 @@ export class ZwiftApiProvider {
     this.gameRelay.stop();
     this.monitorTokens = null;
     this.monitorProfileId = null;
+    if (this.lastCredentials) {
+      this.lastCredentials = {
+        username: this.lastCredentials.username,
+        password: this.lastCredentials.password,
+      };
+    }
     this.onBroadcast();
   }
 
@@ -1318,8 +1406,47 @@ export class ZwiftApiProvider {
     this.pollCount = 0;
     if (this.mainTokens && this.profile) {
       await this.pollOnce();
+      if (this.gameRelay.getStatus().enabled && !this.gameRelay.isStreaming()) {
+        this.gameRelay.reconnectNow('Manual refresh');
+      } else if (
+        this.lastCredentials?.monitorUsername &&
+        this.lastCredentials?.monitorPassword &&
+        !this.gameRelay.getStatus().enabled
+      ) {
+        this.lastMonitorHealAt = 0;
+        await this.ensureMonitorRelayActive(
+          this.activeWatchedId ?? this.profile.id,
+          this.profile.worldId || 1
+        );
+      }
     }
     this.onBroadcast();
+  }
+
+  private async ensureMonitorRelayActive(watchingRiderId: number, worldId: number) {
+    const creds = this.lastCredentials;
+    if (!creds?.monitorUsername || !creds?.monitorPassword) return;
+    const now = Date.now();
+    if (this.gameRelay.getStatus().enabled && this.monitorProfileId) return;
+    if (now - this.lastMonitorHealAt < 15_000) return;
+    this.lastMonitorHealAt = now;
+    try {
+      await this.getValidToken(true, !this.monitorTokens);
+      if (!this.monitorProfileId) {
+        const monProf = await this.zwiftFetch<{ id: number }>('/profiles/me', true);
+        this.monitorProfileId = monProf.id;
+      }
+      if (this.monitorProfileId) {
+        void this.gameRelay.start({
+          monitorRiderId: this.monitorProfileId,
+          watchingRiderId,
+          worldId: worldId || 1,
+          getMonitorToken: () => this.getValidToken(true),
+        });
+      }
+    } catch {
+      // Will retry automatically on next 15s heal window
+    }
   }
 
   private async getCachedProfile(riderId: number) {
@@ -2169,13 +2296,15 @@ export class ZwiftApiProvider {
           }
         }
       }
-      if (this.monitorTokens && this.monitorProfileId) {
+      if (this.monitorTokens && this.monitorProfileId && this.gameRelay.getStatus().enabled) {
         this.gameRelay.setWatchTarget(athleteMeta.id, activeWorldId, {
           x: activePlayer?.x,
           z: activePlayer?.z,
           yRaw: activePlayer?.yRaw,
           f19: activePlayer?.f19,
         });
+      } else if (this.lastCredentials?.monitorUsername && this.lastCredentials?.monitorPassword) {
+        void this.ensureMonitorRelayActive(athleteMeta.id, activeWorldId);
       }
 
       if (
@@ -2292,9 +2421,12 @@ export class ZwiftApiProvider {
         });
 
         const worldLabel = WORLD_NAMES[activeWorldId] || `World ${activeWorldId}`;
+        const relaySt = this.gameRelay.getStatus();
         const relayTag = this.gameRelay.isStreaming()
-          ? ` · Relay (${this.gameRelay.getStatus().nearbyTracked})`
-          : '';
+          ? ` · Relay (${relaySt.nearbyTracked})`
+          : relaySt.enabled || Boolean(this.lastCredentials?.monitorUsername)
+            ? ' · Relay (syncing)'
+            : '';
         this.engine.setStatus({
           lastUpdateTs: now,
           message: isWatchingOther

@@ -328,6 +328,14 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
             Add a free Monitor Account in Settings for full live peloton
           </div>
         )}
+        {riders.length <= 1 && telemetry.sourceLabel.includes('Relay (syncing)') && (
+          <div
+            style={{ textShadow }}
+            className="px-2.5 py-2 text-center text-[10px] text-cyan-200/85 font-mono-tabular"
+          >
+            Syncing Monitor Relay for live peloton…
+          </div>
+        )}
       </div>
 
       {/* FS Branded Live Peloton Count Footer */}
