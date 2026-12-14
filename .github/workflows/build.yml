@@ -12,9 +12,11 @@ concurrency:
 
 jobs:
   build-windows:
-    # Build Windows NSIS installer on ubuntu-latest using native Linux 7za + native Linux makensis + pure-JS resedit
-    # (zero macOS runner queue, zero Windows runner 7za.exe deadlock, finishes in ~2 minutes!)
+    # Build Windows NSIS installer on ubuntu-latest inside the official electron-builder Wine container
+    # (zero macOS runner queue, zero Windows runner 7za.exe deadlock, Wine32/64 pre-installed!)
     runs-on: ubuntu-latest
+    container:
+      image: electronuserland/builder:wine
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
