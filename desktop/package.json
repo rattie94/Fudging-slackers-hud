@@ -10,7 +10,8 @@
     "build": "tsc -p tsconfig.json",
     "start": "electron .",
     "dist:win": "electron-builder --win nsis",
-    "dist:mac": "electron-builder --mac dmg zip"
+    "dist:mac": "electron-builder --mac dmg zip",
+    "dist:linux": "electron-builder --linux AppImage deb"
   },
   "build": {
     "appId": "com.fudgingslacker.hud",
@@ -90,6 +91,27 @@
           "target": "zip",
           "arch": [
             "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Fudging-Slacker-Hud-${version}-${arch}.${ext}"
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "category": "Sports",
+      "executableName": "fudging-slacker-hud",
+      "maintainer": "Fudging Slackers <fudgingslacker@users.noreply.github.com>",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
             "x64"
           ]
         }

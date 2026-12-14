@@ -9,6 +9,7 @@
     "desktop": "npm run build && npm --prefix desktop start",
     "package": "npm run build && npm --prefix desktop run dist:win",
     "package:mac": "npm run build && npm --prefix desktop run dist:mac",
+    "package:linux": "npm run build && npm --prefix desktop run dist:linux",
     "start": "npm --prefix server run start",
     "install:all": "npm install && npm --prefix server install && npm --prefix client install && npm --prefix desktop install"
   },

@@ -6,6 +6,14 @@ import { app, BrowserWindow, globalShortcut, ipcMain, screen } from 'electron';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
 
+if (process.platform === 'linux') {
+  app.commandLine.appendSwitch('enable-transparent-visuals');
+  // Prefer X11 / XWayland by default so transparent always-on-top & click-through overlays work cleanly
+  if (!process.env.ELECTRON_OZONE_PLATFORM_HINT) {
+    app.commandLine.appendSwitch('ozone-platform-hint', 'x11');
+  }
+}
+
 interface SavedBounds {
   x?: number;
   y?: number;
@@ -799,6 +807,9 @@ ipcMain.on('overlay:close', (evt) => {
 app
   .whenReady()
   .then(async () => {
+    if (process.platform === 'linux') {
+      await new Promise((r) => setTimeout(r, 150));
+    }
     const port = await startEmbeddedApi();
     await createOverlayWindow(port);
 

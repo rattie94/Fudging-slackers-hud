@@ -1,4 +1,4 @@
-name: Build & Package Fudging Slacker Hud (Windows, macOS & Android)
+name: Build & Package Fudging Slacker Hud (Windows, macOS, Linux & Android)
 
 on:
   push:
@@ -93,6 +93,42 @@ jobs:
             desktop/release/*.dmg
             desktop/release/*.zip
 
+  build-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm run install:all
+
+      - name: Build Server, Client & Desktop
+        timeout-minutes: 5
+        run: |
+          npm run build
+          npm --prefix server prune --omit=dev
+
+      - name: Package Linux AppImage & DEB
+        working-directory: desktop
+        timeout-minutes: 10
+        env:
+          CI: "true"
+          NODE_OPTIONS: "--max-old-space-size=4096"
+        run: |
+          npx --no-install electron-builder --linux AppImage deb --x64 --publish never
+
+      - name: Upload Linux AppImage & DEB Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fudging-Slacker-Hud-Linux
+          path: |
+            desktop/release/*.AppImage
+            desktop/release/*.deb
+
   build-android:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -157,7 +193,7 @@ jobs:
 
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-windows, build-mac, build-android]
+    needs: [build-windows, build-mac, build-linux, build-android]
     runs-on: ubuntu-latest
     permissions:
       contents: write

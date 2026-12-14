@@ -31,6 +31,70 @@ const WORLD_NAMES: Record<number, string> = {
   14: 'World 14',
 };
 
+function collectLinuxZwiftLogCandidates(): string[] {
+  const home = os.homedir();
+  const user = path.basename(home);
+  const candidates: string[] = [
+    path.join(home, 'Documents', 'Zwift', 'Logs', 'Log.txt'),
+  ];
+
+  // Common Wine & Lutris prefixes
+  const winePrefixes = [
+    path.join(home, '.wine'),
+    path.join(home, 'Games', 'zwift'),
+    path.join(home, 'Games', 'Zwift'),
+    path.join(home, '.local', 'share', 'wineprefixes', 'zwift'),
+  ];
+
+  // Scan Steam Proton compatdata prefixes (e.g. ~/.steam/steam/steamapps/compatdata/*/pfx)
+  const compatRoots = [
+    path.join(home, '.steam', 'steam', 'steamapps', 'compatdata'),
+    path.join(home, '.local', 'share', 'Steam', 'steamapps', 'compatdata'),
+    path.join(home, '.var', 'app', 'com.valvesoftware.Steam', '.local', 'share', 'Steam', 'steamapps', 'compatdata'),
+  ];
+  for (const root of compatRoots) {
+    try {
+      if (fs.existsSync(root)) {
+        for (const entry of fs.readdirSync(root)) {
+          winePrefixes.push(path.join(root, entry, 'pfx'));
+        }
+      }
+    } catch {
+      // ignore unreadable dirs
+    }
+  }
+
+  // Scan Bottles prefixes
+  const bottlesRoots = [
+    path.join(home, '.local', 'share', 'bottles', 'bottles'),
+    path.join(home, '.var', 'app', 'com.usebottles.bottles', 'data', 'bottles', 'bottles'),
+  ];
+  for (const root of bottlesRoots) {
+    try {
+      if (fs.existsSync(root)) {
+        for (const entry of fs.readdirSync(root)) {
+          winePrefixes.push(path.join(root, entry));
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const winUsers = Array.from(new Set([user, 'steamuser', 'Public', 'user']));
+  for (const prefix of winePrefixes) {
+    for (const u of winUsers) {
+      candidates.push(
+        path.join(prefix, 'drive_c', 'users', u, 'AppData', 'Local', 'Zwift', 'logs', 'Log.txt'),
+        path.join(prefix, 'drive_c', 'users', u, 'Documents', 'Zwift', 'Logs', 'Log.txt'),
+        path.join(prefix, 'drive_c', 'users', u, 'My Documents', 'Zwift', 'Logs', 'Log.txt')
+      );
+    }
+  }
+
+  return candidates;
+}
+
 function resolveDefaultLogPath(): string {
   if (process.platform === 'darwin') {
     const macCandidates = [
@@ -41,6 +105,21 @@ function resolveDefaultLogPath(): string {
       if (fs.existsSync(c)) return c;
     }
     return macCandidates[0];
+  }
+
+  if (process.platform === 'linux') {
+    const existing = collectLinuxZwiftLogCandidates()
+      .filter((c) => fs.existsSync(c))
+      .map((c) => {
+        try {
+          return { path: c, mtimeMs: fs.statSync(c).mtimeMs };
+        } catch {
+          return { path: c, mtimeMs: 0 };
+        }
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+    if (existing.length > 0) return existing[0].path;
+    return path.join(os.homedir(), '.wine', 'drive_c', 'users', path.basename(os.homedir()), 'Documents', 'Zwift', 'Logs', 'Log.txt');
   }
 
   const localAppData =
