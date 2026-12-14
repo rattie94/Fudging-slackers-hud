@@ -41,7 +41,9 @@ jobs:
           CI: "true"
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
           NODE_OPTIONS: "--max-old-space-size=4096"
+          WINEPREFIX: "/tmp/wine"
         run: |
+          mkdir -p /tmp/wine
           npx --no-install electron-builder --win nsis --x64 --publish never
 
       - name: Upload Windows Installer Artifact
