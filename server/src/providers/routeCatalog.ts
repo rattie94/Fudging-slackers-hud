@@ -118,6 +118,249 @@ const EXTRA_ZWIFT_ROUTES: ExtraRouteDef[] = [
       },
     ],
   },
+  // 2026 Watopia Wild Isles / Power Islands — Lightning Lap Power Segment Series
+  {
+    id: 900101,
+    name: '1 x 3 Min Lightning Lap',
+    slug: '1x3-min-lightning-lap',
+    world: 'watopia',
+    distance: 5.0,
+    leadInDistance: 5.05,
+    leadInDistanceFreeRide: 5.05,
+    elevation: 11,
+    lap: false,
+    segments: [
+      {
+        name: '3 Min Lightning Power Segment',
+        slug: 'lightning-lap-3min',
+        type: 'sprint',
+        fromKm: 5.05,
+        toKm: 10.05,
+        lengthM: 5000,
+        avgIncline: 0.0,
+      },
+    ],
+  },
+  {
+    id: 900102,
+    name: '3 x 3 Min Lightning Laps',
+    slug: '3x3-min-lightning-laps',
+    world: 'watopia',
+    distance: 15.0,
+    leadInDistance: 5.05,
+    leadInDistanceFreeRide: 5.05,
+    elevation: 11,
+    lap: false,
+    segments: [
+      {
+        name: 'Lightning Lap 1',
+        slug: 'lightning-lap-3min-1',
+        type: 'sprint',
+        fromKm: 5.05,
+        toKm: 10.05,
+        lengthM: 5000,
+        avgIncline: 0.0,
+      },
+      {
+        name: 'Lightning Lap 2',
+        slug: 'lightning-lap-3min-2',
+        type: 'sprint',
+        fromKm: 10.05,
+        toKm: 15.05,
+        lengthM: 5000,
+        avgIncline: 0.0,
+      },
+      {
+        name: 'Lightning Lap 3',
+        slug: 'lightning-lap-3min-3',
+        type: 'sprint',
+        fromKm: 15.05,
+        toKm: 20.05,
+        lengthM: 5000,
+        avgIncline: 0.0,
+      },
+    ],
+  },
+  {
+    id: 900103,
+    name: '1 x 4 Min Lightning Lap',
+    slug: '1x4-min-lightning-lap',
+    world: 'watopia',
+    distance: 5.0,
+    leadInDistance: 4.9,
+    leadInDistanceFreeRide: 4.9,
+    elevation: 11,
+    lap: false,
+    segments: [
+      {
+        name: '4 Min Lightning Power Segment',
+        slug: 'lightning-lap-4min',
+        type: 'sprint',
+        fromKm: 4.9,
+        toKm: 9.9,
+        lengthM: 5000,
+        avgIncline: 0.0,
+      },
+    ],
+  },
+  {
+    id: 900104,
+    name: '4 x 4 Min Lightning Laps',
+    slug: '4x4-min-lightning-laps',
+    world: 'watopia',
+    distance: 20.0,
+    leadInDistance: 4.9,
+    leadInDistanceFreeRide: 4.9,
+    elevation: 11,
+    lap: false,
+    segments: [],
+  },
+  {
+    id: 900105,
+    name: '6 x 4 Min Lightning Laps',
+    slug: '6x4-min-lightning-laps',
+    world: 'watopia',
+    distance: 30.0,
+    leadInDistance: 4.9,
+    leadInDistanceFreeRide: 4.9,
+    elevation: 11,
+    lap: false,
+    segments: [],
+  },
+  // 2026 Watopia Wild Isles Expansion Routes
+  {
+    id: 900110,
+    name: 'Caldera Coaster',
+    slug: 'caldera-coaster',
+    world: 'watopia',
+    distance: 5.9,
+    leadInDistance: 0.5,
+    leadInDistanceFreeRide: 0.5,
+    elevation: 12,
+    lap: true,
+    segments: [],
+  },
+  {
+    id: 900111,
+    name: 'Seafoam Circuit',
+    slug: 'seafoam-circuit',
+    world: 'watopia',
+    distance: 5.2,
+    leadInDistance: 0.5,
+    leadInDistanceFreeRide: 0.5,
+    elevation: 8,
+    lap: true,
+    segments: [],
+  },
+  {
+    id: 900112,
+    name: 'Loopipelago',
+    slug: 'loopipelago',
+    world: 'watopia',
+    distance: 18.5,
+    leadInDistance: 0.6,
+    leadInDistanceFreeRide: 0.6,
+    elevation: 35,
+    lap: true,
+    segments: [],
+  },
+  {
+    id: 900113,
+    name: "California Dreamin'",
+    slug: 'california-dreamin',
+    world: 'watopia',
+    distance: 21.2,
+    leadInDistance: 2.2,
+    leadInDistanceFreeRide: 2.2,
+    elevation: 106,
+    lap: true,
+    segments: [],
+  },
+  {
+    id: 900114,
+    name: 'Laps, Camera, Traction',
+    slug: 'laps-camera-traction',
+    world: 'watopia',
+    distance: 26.4,
+    leadInDistance: 0.6,
+    leadInDistanceFreeRide: 0.6,
+    elevation: 217,
+    lap: true,
+    segments: [],
+  },
+  {
+    id: 900115,
+    name: 'Miles of Isles',
+    slug: 'miles-of-isles',
+    world: 'watopia',
+    distance: 27.2,
+    leadInDistance: 1.8,
+    leadInDistanceFreeRide: 1.8,
+    elevation: 161,
+    lap: true,
+    segments: [],
+  },
+  {
+    id: 900116,
+    name: 'California Roll',
+    slug: 'california-roll',
+    world: 'watopia',
+    distance: 33.9,
+    leadInDistance: 0.7,
+    leadInDistanceFreeRide: 0.7,
+    elevation: 139,
+    lap: true,
+    segments: [],
+  },
+  {
+    id: 900117,
+    name: 'Pacific Pursuit',
+    slug: 'pacific-pursuit',
+    world: 'watopia',
+    distance: 54.2,
+    leadInDistance: 0.6,
+    leadInDistanceFreeRide: 0.6,
+    elevation: 381,
+    lap: true,
+    segments: [],
+  },
+  {
+    id: 900118,
+    name: 'Watt Goes Up Must Come Down',
+    slug: 'watt-goes-up-must-come-down',
+    world: 'watopia',
+    distance: 60.5,
+    leadInDistance: 2.0,
+    leadInDistanceFreeRide: 2.0,
+    elevation: 776,
+    lap: true,
+    segments: [],
+  },
+  {
+    id: 900119,
+    name: 'The Watopia 150!',
+    slug: 'the-watopia-150',
+    world: 'watopia',
+    distance: 150.1,
+    leadInDistance: 1.8,
+    leadInDistanceFreeRide: 0.1,
+    elevation: 25,
+    lap: false,
+    segments: [],
+  },
+  // 2025/2026 New York Expansion Route
+  {
+    id: 900120,
+    name: 'Fuhgeddaboutit',
+    slug: 'fuhgeddaboutit',
+    world: 'new-york',
+    distance: 79.0,
+    leadInDistance: 0.8,
+    leadInDistanceFreeRide: 0.8,
+    elevation: 838,
+    lap: true,
+    segments: [],
+  },
 ];
 const routeStreamMap = routeStreams as Record<
   string,
@@ -129,7 +372,11 @@ const segStreamMap = segmentStreams as Record<
 >;
 
 function normalizeName(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
 }
 
 const WORLD_DISPLAY: Record<string, string> = {
@@ -322,26 +569,43 @@ export function listAllZwiftRoutes(): ZwiftRouteCatalogItem[] {
 }
 
 export function findZwiftRoute(query: { id?: number; name?: string }): ResolvedZwiftRoute | null {
+  const norm = query.name ? normalizeName(query.name) : '';
   let match = query.id ? routes.find((r) => r.id === query.id) : undefined;
-  if (!match && query.name) {
-    const norm = normalizeName(query.name);
-    match =
-      routes.find((r) => normalizeName(r.name) === norm) ||
-      routes.find((r) => normalizeName(r.name).includes(norm) || norm.includes(normalizeName(r.name)));
+  // Exact name match first (across both zwift-data and EXTRA_ZWIFT_ROUTES before fuzzy matching)
+  if (!match && norm) {
+    match = routes.find((r) => normalizeName(r.name) === norm);
+  }
+  const exactExtra =
+    !match
+      ? (query.id ? EXTRA_ZWIFT_ROUTES.find((r) => r.id === query.id) : undefined) ||
+        (norm ? EXTRA_ZWIFT_ROUTES.find((r) => normalizeName(r.name) === norm) : undefined)
+      : undefined;
+
+  if (!match && !exactExtra && norm) {
+    match = routes.find(
+      (r) => normalizeName(r.name).includes(norm) || norm.includes(normalizeName(r.name))
+    );
   }
 
   // Fallback to recent/event-only EXTRA_ZWIFT_ROUTES if not yet in zwift-data
   if (!match) {
     const extraMatch =
-      (query.id ? EXTRA_ZWIFT_ROUTES.find((r) => r.id === query.id) : undefined) ||
-      (query.name
+      exactExtra ||
+      (norm
         ? EXTRA_ZWIFT_ROUTES.find((r) => {
-            const norm = normalizeName(query.name!);
             const eNorm = normalizeName(r.name);
-            return eNorm === norm || eNorm.includes(norm) || norm.includes(eNorm);
+            return eNorm.includes(norm) || norm.includes(eNorm);
           })
         : undefined);
     if (extraMatch) {
+      const profileSpanKm = extraMatch.lap
+        ? extraMatch.distance
+        : Number(
+            (
+              extraMatch.distance +
+              Math.max(extraMatch.leadInDistance, extraMatch.leadInDistanceFreeRide)
+            ).toFixed(2)
+          );
       return {
         id: extraMatch.id,
         name: extraMatch.name,
@@ -353,7 +617,7 @@ export function findZwiftRoute(query: { id?: number; name?: string }): ResolvedZ
         lap: extraMatch.lap,
         segments: extraMatch.segments,
         baselineProfile: buildBaselineProfile(
-          extraMatch.distance,
+          profileSpanKm,
           extraMatch.elevation,
           extraMatch.segments
         ),

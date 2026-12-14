@@ -1284,14 +1284,23 @@ export class ChaseEngine {
       const effectiveLeadIn = isInAnyEvent
         ? resolved.leadInKm
         : resolved.leadInFreeRideKm || resolved.leadInKm;
-      this.config.courseTotalKm = Number((resolved.totalKm + effectiveLeadIn).toFixed(2));
+      const newTotalKm = Number((resolved.totalKm + effectiveLeadIn).toFixed(2));
+      this.config.courseTotalKm = newTotalKm;
+      if (!sameRoute || isManualOverride) {
+        const liveRiddenKm = Math.max(0, this.watching.state.distanceKm || 0);
+        this.config.courseKm = Number(Math.max(0, newTotalKm - liveRiddenKm).toFixed(2));
+      }
     } else if (query.name) {
       const sameRoute = this.routeMeta.routeName === query.name;
       this.routeMeta.routeName = query.name;
       if (!sameRoute) {
-        // Clear stale segments & elevation profile from the previous route so old arches (e.g. Fuego Flats) never stick!
+        // Clear stale segments & elevation profile from the previous route so old arches never stick!
         this.routeMeta.segments = [];
         this.routeMeta.elevationProfile = [];
+        this.routeMeta.lap = false;
+        this.routeMeta.lapKm = 0;
+        this.routeMeta.leadInKm = 0;
+        this.routeMeta.leadInFreeRideKm = 0;
         this.lastAltSample = null;
         this.altTrackHistory = [];
         this.lapPhaseOffsetKm = null;
@@ -1305,6 +1314,17 @@ export class ChaseEngine {
       totalCheckpoints > 0
     ) {
       const frac = Math.max(0, Math.min(1, checkpoint / totalCheckpoints));
+      // For brand-new uncatalogued Zwift routes, auto-calibrate true total distance directly
+      // from live odometer / Zwift checkpoint fraction (e.g. 2.2 km at 22% -> 10.0 km total!)
+      if (!resolved && checkpoint >= 2 && frac >= 0.04 && frac <= 0.98) {
+        const liveRiddenKm = Math.max(0, this.watching.state.distanceKm || 0);
+        if (liveRiddenKm >= 0.3) {
+          const inferredTotalKm = Number((liveRiddenKm / frac).toFixed(2));
+          if (inferredTotalKm >= 1 && inferredTotalKm <= 250) {
+            this.config.courseTotalKm = inferredTotalKm;
+          }
+        }
+      }
       const remaining = Math.max(0, this.config.courseTotalKm * (1 - frac));
       this.config.courseKm = Number(remaining.toFixed(2));
       this.routeMeta.lastCheckpointAtMs = Date.now();
