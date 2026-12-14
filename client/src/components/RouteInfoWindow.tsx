@@ -812,9 +812,16 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const fmtElevM = (m: number) =>
     isImp ? `${Math.round(m * 3.28084)}ft` : `${Math.round(m)}m`;
 
+  const leadInKm = Math.max(0, route.leadInKm ?? 0);
+  const hasLeadIn = leadInKm >= 0.05 && leadInKm < rawTotalKm - 0.1;
+
   // Top-left text matching Photo 4: "Fuego Flats: 12.84 / 13.34km"
   let leftFieldText = `${route.routeName}: ${fmtKm(Math.max(0, rawTotalKm - riddenKm))}${unitDist}`;
-  if (settings.nextSegmentData && activeTarget) {
+  const leadInRemKm = hasLeadIn && riddenKm < leadInKm ? leadInKm - riddenKm : 0;
+  const targetAheadKm =
+    activeTarget && !activeTarget.inSegment ? activeTarget.distanceToStartM / 1000 : Infinity;
+
+  if (settings.nextSegmentData && activeTarget && (activeTarget.inSegment || leadInRemKm <= 0 || targetAheadKm <= leadInRemKm + 0.05)) {
     if (activeTarget.inSegment) {
       const remKm = (activeTarget.distanceRemainingM ?? 0) / 1000;
       leftFieldText = `${activeTarget.name}: ${fmtKm(remKm)}${unitDist} left`;
@@ -826,6 +833,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       const startKm = activeTarget.distanceToStartM / 1000;
       leftFieldText = `${activeTarget.name}: ${fmtKm(startKm)}${unitDist}`;
     }
+  } else if (leadInRemKm > 0.01) {
+    leftFieldText = `Lead-In → Lap Banner: ${fmtKm(leadInRemKm)}${unitDist}`;
   }
 
   const labelFontPx = Math.max(8, Math.round(11 * (0.65 + settings.fontScale * 0.7)));
@@ -1267,7 +1276,33 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
               );
             })}
 
-          {/* Lap Marker Badge */}
+          {/* Start Pen Banner (0.00 km) & Lap Start Banner (leadInKm) Labels */}
+          {hasLeadIn && 0 >= viewStartKm && 0 <= viewEndKm && (
+            <div
+              style={{
+                left: `${toFrac(0) * 100}%`,
+                fontSize: `${Math.max(8, labelFontPx - 1)}px`,
+                textShadow: '0 1px 4px rgba(0,0,0,0.98)',
+              }}
+              className="absolute top-0.5 pl-1 inline-flex items-center gap-1 font-mono-tabular font-black uppercase tracking-wider text-cyan-300"
+            >
+              <span>🏁 PEN</span>
+            </div>
+          )}
+          {hasLeadIn && leadInKm >= viewStartKm && leadInKm <= viewEndKm && (
+            <div
+              style={{
+                left: `${toFrac(leadInKm) * 100}%`,
+                fontSize: `${Math.max(8, labelFontPx - 1)}px`,
+                textShadow: '0 1px 4px rgba(0,0,0,0.98)',
+              }}
+              className="absolute top-0.5 -translate-x-1/2 rounded bg-black/70 border border-amber-400/60 px-1.5 py-0.5 font-mono-tabular font-black uppercase tracking-wider text-amber-300 whitespace-nowrap"
+            >
+              START BANNER · {fmtKm(leadInKm)}{unitDist}
+            </div>
+          )}
+
+          {/* Lap / Finish Marker Badge */}
           {settings.showLapMarkers && rawTotalKm <= viewEndKm && (
             <div
               style={{
@@ -1278,7 +1313,11 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
               className="absolute top-0.5 -translate-x-full pr-1 inline-flex items-center gap-1 font-mono-tabular font-bold opacity-90"
             >
               {settings.showEventPowerups && <ZwiftPowerUpBadge id="draft" size={15} />}
-              {settings.showCompletedLaps ? 'LAP' : ''}
+              {settings.showCompletedLaps
+                ? (route.currentLap ?? 1) > 1
+                  ? `LAP ${route.currentLap}`
+                  : 'FINISH'
+                : ''}
             </div>
           )}
 
@@ -1459,6 +1498,57 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 );
               }
             )}
+
+          {/* Lead-In Shaded Zone (Start Pen Banner -> Lap Start Banner) */}
+          {hasLeadIn && leadInKm > viewStartKm && (
+            <g>
+              <defs>
+                <pattern
+                  id="fs-leadin-hatch"
+                  width="8"
+                  height="8"
+                  patternTransform="rotate(45 0 0)"
+                  patternUnits="userSpaceOnUse"
+                >
+                  <line x1="0" y1="0" x2="0" y2="8" stroke="#38bdf8" strokeOpacity="0.22" strokeWidth="2" />
+                </pattern>
+              </defs>
+              <rect
+                x={Math.min(toX(Math.max(viewStartKm, 0)), toX(Math.min(viewEndKm, leadInKm)))}
+                y={0}
+                width={Math.abs(
+                  toX(Math.min(viewEndKm, leadInKm)) - toX(Math.max(viewStartKm, 0))
+                )}
+                height={H}
+                fill="url(#fs-leadin-hatch)"
+              />
+              {/* Start Pen Banner Line at 0.00 km */}
+              {0 >= viewStartKm && 0 <= viewEndKm && (
+                <line
+                  x1={toX(0)}
+                  y1={0}
+                  x2={toX(0)}
+                  y2={H}
+                  stroke="#38bdf8"
+                  strokeOpacity="0.85"
+                  strokeWidth={Math.max(1.5, settings.lineSize)}
+                />
+              )}
+              {/* Lap Start Banner Line at leadInKm */}
+              {leadInKm >= viewStartKm && leadInKm <= viewEndKm && (
+                <line
+                  x1={toX(leadInKm)}
+                  y1={0}
+                  x2={toX(leadInKm)}
+                  y2={H}
+                  stroke="#f5b700"
+                  strokeOpacity="0.92"
+                  strokeWidth={Math.max(1.5, settings.lineSize + 0.5)}
+                  strokeDasharray="5 3"
+                />
+              )}
+            </g>
+          )}
 
           {/* Lap Marker Vertical Line */}
           {settings.showLapMarkers && (

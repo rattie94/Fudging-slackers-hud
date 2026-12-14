@@ -142,6 +142,10 @@ export interface RouteTelemetry {
   totalKm: number;
   riddenKm: number;
   remainingKm: number;
+  leadInKm?: number;
+  lapKm?: number;
+  isInLeadIn?: boolean;
+  currentLap?: number;
   climbingM: number;
   gradePct: number;
   currentAltM?: number;

@@ -9,9 +9,12 @@ export interface ResolvedZwiftRoute {
   totalKm: number;
   leadInKm: number;
   leadInFreeRideKm: number;
+  leadInElevationM: number;
+  leadInElevationFreeRideM: number;
   elevationM: number;
   lap: boolean;
   segments: RouteSegmentInfo[];
+  leadInEndSegments?: RouteSegmentInfo[];
   baselineProfile: RouteElevationPoint[];
 }
 
@@ -440,6 +443,95 @@ function buildRealProfileFromStream(
   return pts;
 }
 
+// Curated sprint/KOM segments for routes where zwift-data@2.1.2 left segmentsOnRoute empty
+// (e.g. 2025/2026 France Normandy expansion routes like Croissant & Bon Voyage).
+// Coordinates are LAP-relative (0..lapKm); buildRouteWithLeadIn automatically shifts them by +leadInKm on Lap 1!
+const CURATED_MISSING_ROUTE_SEGMENTS: Record<
+  string,
+  { lapSegments: RouteSegmentInfo[]; finishArchInLeadIn?: RouteSegmentInfo }
+> = {
+  croissant: {
+    finishArchInLeadIn: {
+      name: "Dos d'Âne Sprint Rev.",
+      slug: 'dos-dane-sprint-rev-leadin',
+      type: 'sprint',
+      fromKm: -0.75, // relative to Lap Start Banner (ends right at leadInKm!)
+      toKm: 0,
+      lengthM: 750,
+      avgIncline: 1.7,
+    },
+    lapSegments: [
+      {
+        name: 'Sprint du Cratère',
+        slug: 'sprint-du-cratere',
+        type: 'sprint',
+        fromKm: 1.95,
+        toKm: 2.25,
+        lengthM: 300,
+        avgIncline: 0.1,
+      },
+      {
+        name: 'Sprinteur Sprint Rev.',
+        slug: 'sprinteur-sprint-rev',
+        type: 'sprint',
+        fromKm: 3.65,
+        toKm: 3.9,
+        lengthM: 250,
+        avgIncline: 0.0,
+      },
+      {
+        name: "Dos d'Âne Sprint Rev.",
+        slug: 'dos-dane-sprint-rev',
+        type: 'sprint',
+        fromKm: 8.52,
+        toKm: 9.27,
+        lengthM: 750,
+        avgIncline: 1.7,
+      },
+    ],
+  },
+  'bon-voyage': {
+    finishArchInLeadIn: {
+      name: "Dos d'Âne Sprint Rev.",
+      slug: 'dos-dane-sprint-rev-leadin',
+      type: 'sprint',
+      fromKm: -0.75,
+      toKm: 0,
+      lengthM: 750,
+      avgIncline: 1.7,
+    },
+    lapSegments: [
+      {
+        name: 'Sprint du Cratère',
+        slug: 'sprint-du-cratere',
+        type: 'sprint',
+        fromKm: 1.95,
+        toKm: 2.25,
+        lengthM: 300,
+        avgIncline: 0.1,
+      },
+      {
+        name: 'Sprinteur Sprint Rev.',
+        slug: 'sprinteur-sprint-rev',
+        type: 'sprint',
+        fromKm: 3.65,
+        toKm: 3.9,
+        lengthM: 250,
+        avgIncline: 0.0,
+      },
+      {
+        name: "Dos d'Âne Sprint Rev.",
+        slug: 'dos-dane-sprint-rev',
+        type: 'sprint',
+        fromKm: 27.46,
+        toKm: 28.21,
+        lengthM: 750,
+        avgIncline: 1.7,
+      },
+    ],
+  },
+};
+
 function detectArchSegmentsFromStream(
   slug: string,
   world: string,
@@ -459,37 +551,160 @@ function detectArchSegmentsFromStream(
     if (!ss?.latlng?.length) continue;
     const [sLat, sLng] = ss.latlng[0];
     const [eLat, eLng] = ss.latlng[ss.latlng.length - 1];
+    const cosLat = Math.cos((sLat * Math.PI) / 180);
 
-    let bestDistM = Infinity;
-    let bestKm = 0;
-    for (let i = 0; i < rs.latlng.length; i += 2) {
+    const isLoopArch =
+      Math.hypot((eLat - sLat) * 111000, (eLng - sLng) * 111000 * cosLat) < 25;
+
+    let bestStartM = Infinity;
+    let bestStartIdx = -1;
+    for (let i = 0; i < rs.latlng.length; i++) {
       const [la, ln] = rs.latlng[i];
-      const dm = Math.hypot((la - sLat) * 111000, (ln - sLng) * 109000);
-      if (dm < bestDistM) {
-        bestDistM = dm;
-        bestKm = (rs.distance[i] * scaleToRoute) / 1000;
+      const dm = Math.hypot((la - sLat) * 111000, (ln - sLng) * 111000 * cosLat);
+      if (dm < bestStartM) {
+        bestStartM = dm;
+        bestStartIdx = i;
       }
     }
 
-    // Match arch checkpoints (like Hilly Loop Reverse arch at 13.84km on Big Flat 8)
-    const isLoopArch = Math.hypot((eLat - sLat) * 111000, (eLng - sLng) * 109000) < 25;
-    if (bestDistM <= 12 && isLoopArch && bestKm > 0.5 && bestKm < totalKm - 0.5) {
-      // Avoid adding both forward and reverse loop arches at the exact same coordinate
-      const alreadyNear = found.some((f) => Math.abs(f.fromKm - bestKm) < 0.25);
-      if (!alreadyNear) {
-        found.push({
-          name: seg.name,
-          slug: seg.slug,
-          type: 'segment',
-          fromKm: Number(bestKm.toFixed(3)),
-          toKm: Number(Math.min(totalKm, bestKm + 0.05).toFixed(3)),
-          lengthM: 50,
-          avgIncline: seg.avgIncline ?? 0,
-        });
+    if (bestStartIdx < 0 || bestStartM > 22) continue;
+    const startKm = (rs.distance[bestStartIdx] * scaleToRoute) / 1000;
+
+    if (isLoopArch) {
+      // Loop arch checkpoint (e.g. Hilly Loop Reverse arch on Big Flat 8)
+      if (bestStartM <= 14 && startKm > 0.5 && startKm < totalKm - 0.5) {
+        const alreadyNear = found.some((f) => Math.abs(f.fromKm - startKm) < 0.25);
+        if (!alreadyNear) {
+          found.push({
+            name: seg.name,
+            slug: seg.slug,
+            type: 'segment',
+            fromKm: Number(startKm.toFixed(3)),
+            toKm: Number(Math.min(totalKm, startKm + 0.05).toFixed(3)),
+            lengthM: 50,
+            avgIncline: seg.avgIncline ?? 0,
+          });
+        }
+      }
+      continue;
+    }
+
+    // Point-to-point Sprint / KOM segment: verify finish banner also lies ahead on the route stream
+    const expectM = Math.max(80, (seg.distance || 0.3) * 1000);
+    let bestEndM = Infinity;
+    let bestEndIdx = -1;
+    const startDistRaw = rs.distance[bestStartIdx];
+    for (let i = bestStartIdx + 1; i < rs.latlng.length; i++) {
+      const spanM = rs.distance[i] - startDistRaw;
+      if (spanM > expectM * 1.45 + 140) break;
+      const [la, ln] = rs.latlng[i];
+      const dm = Math.hypot((la - eLat) * 111000, (ln - eLng) * 111000 * cosLat);
+      if (dm < bestEndM) {
+        bestEndM = dm;
+        bestEndIdx = i;
+      }
+    }
+
+    if (bestEndIdx > bestStartIdx && bestEndM <= 22) {
+      const matchedSpanM = rs.distance[bestEndIdx] - startDistRaw;
+      if (Math.abs(matchedSpanM - expectM) <= Math.max(85, expectM * 0.28)) {
+        const endKm = Math.min(totalKm, (rs.distance[bestEndIdx] * scaleToRoute) / 1000);
+        const alreadyNear = found.some(
+          (f) => Math.abs(f.fromKm - startKm) < 0.18 && Math.abs(f.toKm - endKm) < 0.18
+        );
+        if (!alreadyNear && endKm > startKm + 0.04) {
+          const rawType = seg.type ?? 'segment';
+          const type: RouteSegmentInfo['type'] =
+            rawType === 'sprint' ? 'sprint' : rawType === 'climb' ? 'climb' : 'segment';
+          found.push({
+            name: seg.name,
+            slug: seg.slug,
+            type,
+            fromKm: Number(startKm.toFixed(3)),
+            toKm: Number(endKm.toFixed(3)),
+            lengthM: Math.max(50, Math.round((endKm - startKm) * 1000)),
+            avgIncline: seg.avgIncline ?? (type === 'climb' ? 5.0 : 0.2),
+          });
+        }
       }
     }
   }
   return found;
+}
+
+/**
+ * Builds the exact combined Start-Pen-Banner -> Lead-In -> Lap elevation profile and
+ * shifted sprint/KOM segments so the map spans 0.00 km -> (leadInKm + lapKm) with
+ * every sprint banner, KOM banner, and hill positioned to the exact meter!
+ */
+export function buildRouteWithLeadIn(
+  lapProfile: RouteElevationPoint[],
+  lapSegments: RouteSegmentInfo[],
+  leadInKm: number,
+  leadInElevationM: number,
+  leadInEndSegments?: RouteSegmentInfo[]
+): { elevationProfile: RouteElevationPoint[]; segments: RouteSegmentInfo[] } {
+  const cleanLeadIn = Math.max(0, Number(leadInKm.toFixed(3)));
+  if (cleanLeadIn < 0.05) {
+    return {
+      elevationProfile: lapProfile.map((p) => ({ ...p })),
+      segments: lapSegments.map((s) => ({ ...s })),
+    };
+  }
+
+  const lapStartAlt = lapProfile.length > 0 ? lapProfile[0].alt : 12;
+  const leadSteps = Math.max(8, Math.min(60, Math.round(cleanLeadIn * 14)));
+  const leadPts: RouteElevationPoint[] = [];
+
+  // Smoothly connect Start Pen Banner (0.00 km) across leadInElevationM into the Lap Start Banner's exact altitude
+  const climbSpan = Math.max(0, Math.min(leadInElevationM || 0, cleanLeadIn * 65));
+  const startAlt = Math.max(2, Number((lapStartAlt - climbSpan * 0.55).toFixed(1)));
+  for (let i = 0; i < leadSteps; i++) {
+    const frac = i / leadSteps;
+    const km = Number((frac * cleanLeadIn).toFixed(3));
+    const wave =
+      climbSpan > 2
+        ? Math.sin(frac * Math.PI) * (climbSpan * 0.35) +
+          Math.sin(frac * Math.PI * 2.5) * Math.min(4, climbSpan * 0.12)
+        : 0;
+    const alt = Number((startAlt + (lapStartAlt - startAlt) * frac + wave).toFixed(1));
+    leadPts.push({ km, alt, grade: 0 });
+  }
+  for (let i = 0; i < leadPts.length; i++) {
+    const prev = leadPts[Math.max(0, i - 1)];
+    const next = i + 1 < leadPts.length ? leadPts[i + 1] : { km: cleanLeadIn, alt: lapStartAlt, grade: 0 };
+    const dkM = (next.km - prev.km) * 1000;
+    const rawGrade = dkM > 5 ? ((next.alt - prev.alt) / dkM) * 100 : 0;
+    leadPts[i].grade = Number(Math.max(-15, Math.min(18, rawGrade)).toFixed(1));
+  }
+
+  const shiftedLapPts: RouteElevationPoint[] = lapProfile.map((p) => ({
+    km: Number((p.km + cleanLeadIn).toFixed(3)),
+    alt: p.alt,
+    grade: p.grade,
+  }));
+
+  const combinedSegments: RouteSegmentInfo[] = [];
+  for (const lSeg of leadInEndSegments ?? []) {
+    const fromKm = Number(Math.max(0, cleanLeadIn + lSeg.fromKm).toFixed(3));
+    const toKm = Number(Math.max(fromKm + 0.05, cleanLeadIn + lSeg.toKm).toFixed(3));
+    if (toKm <= cleanLeadIn + 0.05) {
+      combinedSegments.push({ ...lSeg, fromKm, toKm });
+    }
+  }
+  for (const s of lapSegments) {
+    combinedSegments.push({
+      ...s,
+      fromKm: Number((s.fromKm + cleanLeadIn).toFixed(3)),
+      toKm: Number((s.toKm + cleanLeadIn).toFixed(3)),
+    });
+  }
+  combinedSegments.sort((a, b) => a.fromKm - b.fromKm);
+
+  return {
+    elevationProfile: [...leadPts, ...shiftedLapPts],
+    segments: combinedSegments,
+  };
 }
 
 function buildBaselineProfile(
@@ -598,14 +813,6 @@ export function findZwiftRoute(query: { id?: number; name?: string }): ResolvedZ
           })
         : undefined);
     if (extraMatch) {
-      const profileSpanKm = extraMatch.lap
-        ? extraMatch.distance
-        : Number(
-            (
-              extraMatch.distance +
-              Math.max(extraMatch.leadInDistance, extraMatch.leadInDistanceFreeRide)
-            ).toFixed(2)
-          );
       return {
         id: extraMatch.id,
         name: extraMatch.name,
@@ -613,11 +820,13 @@ export function findZwiftRoute(query: { id?: number; name?: string }): ResolvedZ
         totalKm: extraMatch.distance,
         leadInKm: extraMatch.leadInDistance,
         leadInFreeRideKm: extraMatch.leadInDistanceFreeRide,
+        leadInElevationM: Math.round(extraMatch.elevation * 0.35),
+        leadInElevationFreeRideM: Math.round(extraMatch.elevation * 0.35),
         elevationM: extraMatch.elevation,
         lap: extraMatch.lap,
         segments: extraMatch.segments,
         baselineProfile: buildBaselineProfile(
-          profileSpanKm,
+          extraMatch.distance,
           extraMatch.elevation,
           extraMatch.segments
         ),
@@ -651,7 +860,14 @@ export function findZwiftRoute(query: { id?: number; name?: string }): ResolvedZ
   const extraArches = match.slug
     ? detectArchSegmentsFromStream(match.slug, match.world, existingSlugs, totalKm)
     : [];
-  const allSegments = [...routeSegs, ...extraArches].sort((a, b) => a.fromKm - b.fromKm);
+  const curated = match.slug ? CURATED_MISSING_ROUTE_SEGMENTS[match.slug] : undefined;
+  const curatedLap =
+    curated && routeSegs.length === 0
+      ? curated.lapSegments.filter((c) => !existingSlugs.has(c.slug))
+      : [];
+  const allSegments = [...routeSegs, ...extraArches, ...curatedLap].sort(
+    (a, b) => a.fromKm - b.fromKm
+  );
 
   const elevationM = match.elevation ?? 50;
   const realProfile = match.slug ? buildRealProfileFromStream(match.slug, totalKm) : null;
@@ -663,9 +879,15 @@ export function findZwiftRoute(query: { id?: number; name?: string }): ResolvedZ
     totalKm,
     leadInKm: match.leadInDistance ?? 0,
     leadInFreeRideKm: match.leadInDistanceFreeRide ?? 0,
+    leadInElevationM: (match as { leadInElevation?: number }).leadInElevation ?? 0,
+    leadInElevationFreeRideM:
+      (match as { leadInElevationFreeRide?: number }).leadInElevationFreeRide ??
+      (match as { leadInElevation?: number }).leadInElevation ??
+      0,
     elevationM,
     lap: Boolean(match.lap),
     segments: allSegments,
+    leadInEndSegments: curated?.finishArchInLeadIn ? [curated.finishArchInLeadIn] : undefined,
     baselineProfile: realProfile ?? buildBaselineProfile(totalKm, elevationM, allSegments),
   };
 }

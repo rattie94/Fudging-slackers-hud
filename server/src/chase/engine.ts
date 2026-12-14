@@ -1,4 +1,4 @@
-import { findZwiftRoute } from '../providers/routeCatalog.js';
+import { buildRouteWithLeadIn, findZwiftRoute } from '../providers/routeCatalog.js';
 import type { LocalStore } from '../storage/store.js';
 import type {
   ChaseConfig,
@@ -431,10 +431,18 @@ export class ChaseEngine {
     lapKm: number;
     leadInKm: number;
     leadInFreeRideKm: number;
+    leadInElevationM: number;
+    leadInElevationFreeRideM: number;
+    activeLeadInKm: number;
+    activeLeadInElevM: number;
+    currentLap: number;
     lastCheckpointAtMs: number;
     climbingM: number;
     gradePct: number;
     currentAltM?: number;
+    lapSegments: RouteSegmentInfo[];
+    leadInEndSegments: RouteSegmentInfo[];
+    lapProfile: RouteElevationPoint[];
     segments: RouteSegmentInfo[];
     elevationProfile: RouteElevationPoint[];
   } = {
@@ -444,9 +452,17 @@ export class ChaseEngine {
     lapKm: 25.46,
     leadInKm: 2.28,
     leadInFreeRideKm: 0,
+    leadInElevationM: 0,
+    leadInElevationFreeRideM: 0,
+    activeLeadInKm: 0,
+    activeLeadInElevM: 0,
+    currentLap: 1,
     lastCheckpointAtMs: 0,
     climbingM: 12,
     gradePct: 0.0,
+    lapSegments: [],
+    leadInEndSegments: [],
+    lapProfile: [],
     segments: [],
     elevationProfile: [],
   };
@@ -1345,17 +1361,55 @@ export class ChaseEngine {
   }
 
   public getRouteLoopMeta() {
+    const activeLeadIn = this.routeMeta.activeLeadInKm || this.routeMeta.leadInFreeRideKm || 0;
     return {
       lap: this.routeMeta.lap,
       lapKm: this.routeMeta.lapKm,
       leadInKm: this.routeMeta.leadInKm,
       leadInFreeRideKm: this.routeMeta.leadInFreeRideKm,
+      activeLeadInKm: this.routeMeta.activeLeadInKm,
+      currentLap: this.routeMeta.currentLap,
       lastCheckpointAtMs: this.routeMeta.lastCheckpointAtMs,
       lapPhaseOffsetKm: this.lapPhaseOffsetKm,
       checkpointOdometerOffsetKm: this.checkpointOdometerOffsetKm,
       manualRouteLocked: this.manualRouteLocked,
-      firstLapKm: Number((this.routeMeta.lapKm + this.routeMeta.leadInFreeRideKm).toFixed(2)),
+      firstLapKm: Number((this.routeMeta.lapKm + activeLeadIn).toFixed(2)),
     };
+  }
+
+  /**
+   * Switches active elevation profile & segments cleanly between:
+   * - Lap 1 (includeLeadIn=true): 0.00 km (Start Pen Banner) -> leadInKm (Lap Start Banner) -> leadInKm + lapKm (Finish)
+   * - Lap 2+ (includeLeadIn=false): 0.00 km (Lap Start Banner) -> lapKm (Finish)
+   */
+  public setActiveLapMode(lapNumber: number, includeLeadIn: boolean) {
+    const cleanLap = Math.max(1, Math.round(lapNumber));
+    const desiredLeadIn = includeLeadIn
+      ? this.routeMeta.activeLeadInKm || this.routeMeta.leadInFreeRideKm || this.routeMeta.leadInKm
+      : 0;
+    const currentlyHasLeadIn =
+      this.routeMeta.elevationProfile.length > 0 &&
+      this.routeMeta.lapKm > 0 &&
+      this.routeMeta.elevationProfile[this.routeMeta.elevationProfile.length - 1].km >
+        this.routeMeta.lapKm + 0.08;
+    const wantLeadIn = desiredLeadIn >= 0.05;
+
+    if (cleanLap === this.routeMeta.currentLap && wantLeadIn === currentlyHasLeadIn) {
+      return;
+    }
+
+    this.routeMeta.currentLap = cleanLap;
+    if (this.routeMeta.lapProfile.length > 0) {
+      const built = buildRouteWithLeadIn(
+        this.routeMeta.lapProfile,
+        this.routeMeta.lapSegments,
+        wantLeadIn ? desiredLeadIn : 0,
+        wantLeadIn ? this.routeMeta.activeLeadInElevM : 0,
+        wantLeadIn ? this.routeMeta.leadInEndSegments : []
+      );
+      this.routeMeta.elevationProfile = built.elevationProfile;
+      this.routeMeta.segments = built.segments;
+    }
   }
 
   public setManualRouteLock(locked: boolean) {
@@ -1397,21 +1451,6 @@ export class ChaseEngine {
     const resolved = findZwiftRoute(query);
     if (resolved) {
       const sameRoute = this.routeMeta.routeName === resolved.name;
-      this.routeMeta.worldName = resolved.world;
-      this.routeMeta.routeName = resolved.name;
-      this.routeMeta.lap = resolved.lap;
-      this.routeMeta.lapKm = resolved.totalKm;
-      this.routeMeta.leadInKm = resolved.leadInKm;
-      this.routeMeta.leadInFreeRideKm = resolved.leadInFreeRideKm;
-      this.routeMeta.segments = resolved.segments;
-      if (!sameRoute || isManualOverride || this.routeMeta.elevationProfile.length === 0) {
-        this.routeMeta.elevationProfile = resolved.baselineProfile;
-        this.lastAltSample = null;
-        this.altTrackHistory = [];
-        this.lapPhaseOffsetKm = null;
-        this.checkpointOdometerOffsetKm = null;
-        this.routeMeta.lastCheckpointAtMs = 0;
-      }
       const isInAnyEvent = Boolean(
         inEvent ||
           this.status.zwiftUser?.activeEventId ||
@@ -1420,6 +1459,51 @@ export class ChaseEngine {
       const effectiveLeadIn = isInAnyEvent
         ? resolved.leadInKm
         : resolved.leadInFreeRideKm || resolved.leadInKm;
+      const effectiveLeadInElev = isInAnyEvent
+        ? resolved.leadInElevationM
+        : resolved.leadInElevationFreeRideM || resolved.leadInElevationM;
+
+      const leadInChanged =
+        Math.abs((this.routeMeta.activeLeadInKm ?? 0) - effectiveLeadIn) > 0.05;
+
+      this.routeMeta.worldName = resolved.world;
+      this.routeMeta.routeName = resolved.name;
+      this.routeMeta.lap = resolved.lap;
+      this.routeMeta.lapKm = resolved.totalKm;
+      this.routeMeta.leadInKm = resolved.leadInKm;
+      this.routeMeta.leadInFreeRideKm = resolved.leadInFreeRideKm;
+      this.routeMeta.leadInElevationM = resolved.leadInElevationM;
+      this.routeMeta.leadInElevationFreeRideM = resolved.leadInElevationFreeRideM;
+      this.routeMeta.activeLeadInKm = effectiveLeadIn;
+      this.routeMeta.activeLeadInElevM = effectiveLeadInElev;
+      this.routeMeta.lapSegments = resolved.segments;
+      this.routeMeta.leadInEndSegments = resolved.leadInEndSegments ?? [];
+      this.routeMeta.lapProfile = resolved.baselineProfile;
+
+      if (
+        !sameRoute ||
+        isManualOverride ||
+        leadInChanged ||
+        this.routeMeta.elevationProfile.length === 0
+      ) {
+        this.routeMeta.currentLap = 1;
+        const built = buildRouteWithLeadIn(
+          resolved.baselineProfile,
+          resolved.segments,
+          effectiveLeadIn,
+          effectiveLeadInElev,
+          resolved.leadInEndSegments
+        );
+        this.routeMeta.elevationProfile = built.elevationProfile;
+        this.routeMeta.segments = built.segments;
+        if (!sameRoute || isManualOverride) {
+          this.lastAltSample = null;
+          this.altTrackHistory = [];
+          this.lapPhaseOffsetKm = null;
+          this.checkpointOdometerOffsetKm = null;
+          this.routeMeta.lastCheckpointAtMs = 0;
+        }
+      }
       const newTotalKm = Number((resolved.totalKm + effectiveLeadIn).toFixed(2));
       this.config.courseTotalKm = newTotalKm;
       if (!sameRoute || isManualOverride) {
@@ -1432,11 +1516,17 @@ export class ChaseEngine {
       if (!sameRoute) {
         // Clear stale segments & elevation profile from the previous route so old arches never stick!
         this.routeMeta.segments = [];
+        this.routeMeta.lapSegments = [];
+        this.routeMeta.leadInEndSegments = [];
         this.routeMeta.elevationProfile = [];
+        this.routeMeta.lapProfile = [];
         this.routeMeta.lap = false;
         this.routeMeta.lapKm = 0;
         this.routeMeta.leadInKm = 0;
         this.routeMeta.leadInFreeRideKm = 0;
+        this.routeMeta.activeLeadInKm = 0;
+        this.routeMeta.activeLeadInElevM = 0;
+        this.routeMeta.currentLap = 1;
         this.lastAltSample = null;
         this.altTrackHistory = [];
         this.lapPhaseOffsetKm = null;
@@ -1462,21 +1552,34 @@ export class ChaseEngine {
           }
         }
       }
-      const remaining = Math.max(0, this.config.courseTotalKm * (1 - frac));
-      this.config.courseKm = Number(remaining.toFixed(2));
       this.routeMeta.lastCheckpointAtMs = Date.now();
-      // Lock smooth odometer offset so live UDP advances meter-by-meter from Zwift's exact checkpoint
-      // even if the rider rode prior distance or multiple laps before this checkpoint!
       const liveOdoKm = this.watching.state.distanceKm || 0;
-      if (liveOdoKm > 0) {
-        const cpRiddenKm = this.config.courseTotalKm * frac;
-        this.checkpointOdometerOffsetKm = Number((liveOdoKm - cpRiddenKm).toFixed(3));
+      const cpRiddenKm = this.config.courseTotalKm * frac;
+      // Zwift checkpoints sit at uneven road intersections (NOT linear in distance!).
+      // For catalogued routes started from 0 km, exact Zwift odometer is far more accurate than checkpoint/total!
+      // Only lock a checkpoint offset when uncatalogued OR when rider joined mid-ride with prior warm-up distance.
+      const needsOffset =
+        !resolved ||
+        (liveOdoKm > 0 &&
+          (liveOdoKm > this.config.courseTotalKm + 1.2 ||
+            Math.abs(liveOdoKm - cpRiddenKm) > 2.2));
+
+      if (needsOffset) {
+        const remaining = Math.max(0, this.config.courseTotalKm * (1 - frac));
+        this.config.courseKm = Number(remaining.toFixed(2));
+        if (liveOdoKm > 0) {
+          this.checkpointOdometerOffsetKm = Number((liveOdoKm - cpRiddenKm).toFixed(3));
+        }
+      } else {
+        this.checkpointOdometerOffsetKm = null;
       }
     }
   }
 
   private sampleProfileAlt(km: number): number {
-    const pts = this.routeMeta.elevationProfile;
+    const pts = this.routeMeta.lapProfile.length > 0
+      ? this.routeMeta.lapProfile
+      : this.routeMeta.elevationProfile;
     if (pts.length === 0) return 0;
     const total = this.routeMeta.lapKm || pts[pts.length - 1].km || 1;
     const wrapped = ((km % total) + total) % total;
@@ -1543,13 +1646,14 @@ export class ChaseEngine {
       }
 
       const lapKm = this.routeMeta.lapKm;
+      const firstLapFullKm = lapKm + (this.routeMeta.activeLeadInKm || this.routeMeta.leadInFreeRideKm || 0);
       const isSpectatingOther = Boolean(
         this.status.zwiftUser && riderId !== undefined && riderId !== this.status.zwiftUser.id
       );
       if (
         this.routeMeta.lap &&
         lapKm > 2 &&
-        (distanceKm > lapKm || isSpectatingOther || this.manualRouteLocked) &&
+        (distanceKm > firstLapFullKm || isSpectatingOther || this.manualRouteLocked) &&
         this.routeMeta.elevationProfile.length >= 40 &&
         this.altTrackHistory.length >= 4
       ) {
@@ -2349,12 +2453,23 @@ export class ChaseEngine {
         ? this.watching.state.grade
         : this.routeMeta.gradePct;
 
+    const showingLeadIn =
+      this.routeMeta.currentLap <= 1 && (this.routeMeta.activeLeadInKm ?? 0) >= 0.05;
+    const displayedLeadInKm = showingLeadIn
+      ? Number(this.routeMeta.activeLeadInKm.toFixed(2))
+      : 0;
+    const isInLeadIn = displayedLeadInKm > 0 && riddenKm < displayedLeadInKm;
+
     return {
       worldName: this.routeMeta.worldName,
       routeName: this.routeMeta.routeName,
       totalKm: Number(totalKm.toFixed(2)),
       riddenKm,
       remainingKm: Number(remainingKm.toFixed(2)),
+      leadInKm: displayedLeadInKm,
+      lapKm: Number((this.routeMeta.lapKm || totalKm).toFixed(2)),
+      isInLeadIn,
+      currentLap: isInLeadIn ? 0 : Math.max(1, this.routeMeta.currentLap),
       climbingM: simClimbing,
       gradePct,
       currentAltM: this.routeMeta.currentAltM,
