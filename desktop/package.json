@@ -10,13 +10,14 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "electron .",
-    "dist:win": "electron-builder --win nsis -c.compression=normal",
+    "dist:win": "electron-builder --win nsis",
     "dist:mac": "electron-builder --mac dmg zip",
     "dist:linux": "electron-builder --linux AppImage deb"
   },
   "build": {
     "appId": "com.fudgingslacker.hud",
     "productName": "Fudging Slacker Hud",
+    "compression": "normal",
     "afterPack": "scripts/afterPack.cjs",
     "directories": {
       "output": "release"

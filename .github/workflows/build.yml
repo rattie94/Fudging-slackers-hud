@@ -42,7 +42,7 @@ jobs:
           NODE_OPTIONS: "--max-old-space-size=4096"
         run: |
           try { Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE -ErrorAction SilentlyContinue } catch {}
-          npx --no-install electron-builder --win nsis --x64 --publish never -c.compression=normal
+          npx --no-install electron-builder --win nsis --x64 --publish never
 
       - name: Upload Windows Installer Artifact
         uses: actions/upload-artifact@v4
