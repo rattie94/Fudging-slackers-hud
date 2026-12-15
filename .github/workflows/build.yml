@@ -33,26 +33,22 @@ jobs:
 
       - name: Package Windows Installer
         working-directory: desktop
-        timeout-minutes: 20
+        timeout-minutes: 15
         shell: pwsh
         env:
           CI: "true"
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
           NODE_OPTIONS: "--max-old-space-size=4096"
-          USE_SYSTEM_7ZA: "true"
-          ELECTRON_BUILDER_COMPRESSION_LEVEL: "3"
-          DEBUG: "electron-builder"
         run: |
           try { Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE -ErrorAction SilentlyContinue } catch {}
-          try { Add-MpPreference -ExclusionPath "$env:LOCALAPPDATA\electron-builder" -ErrorAction SilentlyContinue } catch {}
-          if (!(Test-Path "C:\Program Files\7-Zip\7z.exe")) { choco install 7zip -y --no-progress }
-          $toolDir = Join-Path $env:RUNNER_TEMP "sza"
-          New-Item -ItemType Directory -Force -Path $toolDir | Out-Null
-          Copy-Item "C:\Program Files\7-Zip\7z.exe" (Join-Path $toolDir "7za.exe") -Force
-          Copy-Item "C:\Program Files\7-Zip\7z.dll" (Join-Path $toolDir "7z.dll") -Force
-          $env:PATH = "$toolDir;$env:PATH"
-          7za i | Select-Object -First 3
-          npx --no-install electron-builder --win nsis --x64 --publish never
+          npx --no-install electron-builder --win --x64 --dir --publish never
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $ver = $pkg.version
+          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          if (!(Test-Path $makensis)) { choco install nsis -y --no-progress }
+          & $makensis "/DAPP_VERSION=$ver" "build\build-installer.nsi"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item "release\Fudging-Slacker-Hud-Setup-$ver.exe" | Select-Object Name, Length
 
       - name: Upload Windows Installer Artifact
         uses: actions/upload-artifact@v4
