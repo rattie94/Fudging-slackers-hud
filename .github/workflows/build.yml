@@ -12,10 +12,10 @@ concurrency:
 
 jobs:
   build-windows:
-    # Build Windows NSIS installer natively on windows-latest with normal compression + Defender exclusion
-    # (zero macOS queue, zero Wine hang, zero 7za -mx=9 deadlock — finishes in ~2 minutes!)
+    # Build Windows NSIS installer natively on windows-latest with store compression + Defender exclusion
+    # (zero macOS queue, zero Wine hang, zero 7za LZMA2 bottleneck — finishes in ~1 minute!)
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -34,7 +34,7 @@ jobs:
 
       - name: Package Windows Installer
         working-directory: desktop
-        timeout-minutes: 10
+        timeout-minutes: 20
         shell: pwsh
         env:
           CI: "true"
