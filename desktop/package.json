@@ -40,7 +40,12 @@
       },
       {
         "from": "../server/node_modules",
-        "to": "server/node_modules"
+        "to": "server/node_modules",
+        "filter": [
+          "**/*",
+          "!zwift-chase-api",
+          "!zwift-chase-api/**"
+        ]
       },
       {
         "from": "../server/package.json",

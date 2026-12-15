@@ -27,9 +27,11 @@ jobs:
 
       - name: Build Server, Client & Desktop
         timeout-minutes: 5
+        shell: pwsh
         run: |
           npm run build
           npm --prefix server prune --omit=dev
+          if (Test-Path "server\node_modules\zwift-chase-api") { Remove-Item "server\node_modules\zwift-chase-api" -Recurse -Force }
 
       - name: Package Windows Installer
         working-directory: desktop
@@ -119,6 +121,7 @@ jobs:
         run: |
           npm run build
           npm --prefix server prune --omit=dev
+          rm -rf server/node_modules/zwift-chase-api
 
       - name: Package Linux AppImage & DEB
         working-directory: desktop
