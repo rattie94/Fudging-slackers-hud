@@ -323,7 +323,8 @@ export class ZwiftApiProvider {
       this.engine.recomputeLiveGap(now);
     }
 
-    if (now - this.lastRelayBroadcastTs < 1000) return;
+    // 4 Hz (250ms) live UDP broadcast so rider pin & sprint progress bar update smoothly in real time
+    if (now - this.lastRelayBroadcastTs < 250) return;
     this.lastRelayBroadcastTs = now;
 
     const allLive = this.gameRelay.getLiveStates();

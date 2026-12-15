@@ -1,6 +1,6 @@
 {
   "name": "fudging-slacker-hud",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Fudging Slacker Hud — Standalone Zwift Chase Telemetry & Floating Always-on-Top HUD",
   "homepage": "https://github.com/rattie94/Fudging-slackers-hud",
   "author": "Fudging Slacker Hud <fudgingslacker@users.noreply.github.com>",
@@ -10,7 +10,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "electron .",
-    "dist:win": "electron-builder --win nsis",
+    "dist:win": "electron-builder --win nsis -c.compression=normal",
     "dist:mac": "electron-builder --mac dmg zip",
     "dist:linux": "electron-builder --linux AppImage deb"
   },

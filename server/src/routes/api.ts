@@ -826,5 +826,44 @@ export function createApiRouter(
     }
   });
 
+  // Live Sprint / KOM Segment Editor (1-click Mark Start / Mark End / Snap / Shift / Reset)
+  router.post('/route/segments', (req, res) => {
+    const { segments, reset } = (req.body ?? {}) as {
+      segments?: Array<{
+        name: string;
+        slug?: string;
+        type: 'sprint' | 'climb' | 'segment';
+        fromKm: number;
+        toKm: number;
+        lengthM?: number;
+        avgIncline?: number;
+      }>;
+      reset?: boolean;
+    };
+    if (reset) {
+      const restored = engine.resetCustomRouteSegments();
+      onBroadcast();
+      res.json({ success: true, segments: restored, telemetry: engine.getTelemetry() });
+      return;
+    }
+    if (!Array.isArray(segments)) {
+      res.status(400).json({ error: 'segments array or reset=true is required' });
+      return;
+    }
+    const saved = engine.setCustomRouteSegments(
+      segments.map((s, idx) => ({
+        name: s.name,
+        slug: s.slug || `custom-${idx}`,
+        type: s.type,
+        fromKm: Number(s.fromKm),
+        toKm: Number(s.toKm),
+        lengthM: s.lengthM ?? Math.max(20, Math.round((Number(s.toKm) - Number(s.fromKm)) * 1000)),
+        avgIncline: s.avgIncline ?? 0,
+      }))
+    );
+    onBroadcast();
+    res.json({ success: true, segments: saved, telemetry: engine.getTelemetry() });
+  });
+
   return router;
 }

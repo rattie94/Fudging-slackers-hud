@@ -12,11 +12,9 @@ concurrency:
 
 jobs:
   build-windows:
-    # Build Windows NSIS installer on ubuntu-latest inside the official electron-builder Wine container
-    # (zero macOS runner queue, zero Windows runner 7za.exe deadlock, Wine32/64 pre-installed!)
-    runs-on: ubuntu-latest
-    container:
-      image: electronuserland/builder:wine
+    # Build Windows NSIS installer natively on windows-latest with normal compression + Defender exclusion
+    # (zero macOS queue, zero Wine hang, zero 7za -mx=9 deadlock — finishes in ~2 minutes!)
+    runs-on: windows-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -37,16 +35,14 @@ jobs:
       - name: Package Windows Installer
         working-directory: desktop
         timeout-minutes: 10
+        shell: pwsh
         env:
           CI: "true"
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
           NODE_OPTIONS: "--max-old-space-size=4096"
-          HOME: "/root"
-          WINEPREFIX: "/root/.wine"
-          WINEDLLOVERRIDES: "mscoree,mshtml="
-          WINEDEBUG: "-all"
         run: |
-          npx --no-install electron-builder --win nsis --x64 --publish never
+          try { Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE -ErrorAction SilentlyContinue } catch {}
+          npx --no-install electron-builder --win nsis --x64 --publish never -c.compression=normal
 
       - name: Upload Windows Installer Artifact
         uses: actions/upload-artifact@v4

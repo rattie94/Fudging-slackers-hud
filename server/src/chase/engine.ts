@@ -1408,8 +1408,66 @@ export class ChaseEngine {
         wantLeadIn ? this.routeMeta.leadInEndSegments : []
       );
       this.routeMeta.elevationProfile = built.elevationProfile;
-      this.routeMeta.segments = built.segments;
+      const customSegs = this.store?.getCustomRouteSegments(this.routeMeta.routeName);
+      this.routeMeta.segments = customSegs ?? built.segments;
     }
+  }
+
+  public setCustomRouteSegments(segments: RouteSegmentInfo[]): RouteSegmentInfo[] {
+    const cleaned: RouteSegmentInfo[] = segments
+      .filter(
+        (s) =>
+          s &&
+          typeof s.name === 'string' &&
+          Number.isFinite(s.fromKm) &&
+          Number.isFinite(s.toKm) &&
+          s.toKm > s.fromKm
+      )
+      .map((s, idx) => {
+        const fromKm = Number(Math.max(0, s.fromKm).toFixed(3));
+        const toKm = Number(Math.max(fromKm + 0.02, s.toKm).toFixed(3));
+        const segType: RouteSegmentInfo['type'] =
+          s.type === 'climb' ? 'climb' : s.type === 'segment' ? 'segment' : 'sprint';
+        return {
+          name: s.name.trim() || `Segment ${idx + 1}`,
+          slug:
+            (s.slug && s.slug.trim()) ||
+            `custom-${s.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${idx}`,
+          type: segType,
+          fromKm,
+          toKm,
+          lengthM: Math.max(20, Math.round((toKm - fromKm) * 1000)),
+          avgIncline: Number.isFinite(s.avgIncline) ? Number(s.avgIncline) : 0,
+        };
+      })
+      .sort((a, b) => a.fromKm - b.fromKm);
+
+    this.routeMeta.segments = cleaned;
+    if (this.routeMeta.routeName) {
+      this.store?.saveCustomRouteSegments(this.routeMeta.routeName, cleaned);
+    }
+    return cleaned;
+  }
+
+  public resetCustomRouteSegments(): RouteSegmentInfo[] {
+    if (this.routeMeta.routeName) {
+      this.store?.clearCustomRouteSegments(this.routeMeta.routeName);
+    }
+    const wantLeadIn =
+      this.routeMeta.currentLap <= 1 && (this.routeMeta.activeLeadInKm ?? 0) >= 0.05;
+    if (this.routeMeta.lapProfile.length > 0) {
+      const built = buildRouteWithLeadIn(
+        this.routeMeta.lapProfile,
+        this.routeMeta.lapSegments,
+        wantLeadIn ? this.routeMeta.activeLeadInKm : 0,
+        wantLeadIn ? this.routeMeta.activeLeadInElevM : 0,
+        wantLeadIn ? this.routeMeta.leadInEndSegments : []
+      );
+      this.routeMeta.segments = built.segments;
+    } else {
+      this.routeMeta.segments = [];
+    }
+    return this.routeMeta.segments;
   }
 
   public setManualRouteLock(locked: boolean) {
@@ -1495,7 +1553,8 @@ export class ChaseEngine {
           resolved.leadInEndSegments
         );
         this.routeMeta.elevationProfile = built.elevationProfile;
-        this.routeMeta.segments = built.segments;
+        const customSegs = this.store?.getCustomRouteSegments(resolved.name);
+        this.routeMeta.segments = customSegs ?? built.segments;
         if (!sameRoute || isManualOverride) {
           this.lastAltSample = null;
           this.altTrackHistory = [];
@@ -1515,7 +1574,8 @@ export class ChaseEngine {
       this.routeMeta.routeName = query.name;
       if (!sameRoute) {
         // Clear stale segments & elevation profile from the previous route so old arches never stick!
-        this.routeMeta.segments = [];
+        const customSegs = this.store?.getCustomRouteSegments(query.name);
+        this.routeMeta.segments = customSegs ?? [];
         this.routeMeta.lapSegments = [];
         this.routeMeta.leadInEndSegments = [];
         this.routeMeta.elevationProfile = [];

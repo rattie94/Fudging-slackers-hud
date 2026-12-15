@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { MatchupState, RosterRider } from '../types.js';
+import type { MatchupState, RosterRider, RouteSegmentInfo } from '../types.js';
 
 export interface SavedZwiftCredentials {
   username: string;
@@ -38,6 +38,7 @@ export interface PersistedState {
     netAutoConnect?: boolean;
   };
   zwiftAuth?: EncryptedAuthRecord | null;
+  customRouteSegments?: Record<string, RouteSegmentInfo[]>;
 }
 
 function getDataDir(): string {
@@ -148,6 +149,34 @@ export class LocalStore {
 
   public savePreferences(patch: NonNullable<PersistedState['preferences']>) {
     this.state.preferences = { ...this.state.preferences, ...patch };
+    this.save();
+  }
+
+  private normalizeRouteKey(routeName: string): string {
+    return routeName.trim().toLowerCase().replace(/\s+/g, ' ');
+  }
+
+  public getCustomRouteSegments(routeName: string): RouteSegmentInfo[] | null {
+    const key = this.normalizeRouteKey(routeName);
+    if (!key) return null;
+    const found = this.state.customRouteSegments?.[key];
+    return Array.isArray(found) ? found.map((s) => ({ ...s })) : null;
+  }
+
+  public saveCustomRouteSegments(routeName: string, segments: RouteSegmentInfo[]) {
+    const key = this.normalizeRouteKey(routeName);
+    if (!key) return;
+    if (!this.state.customRouteSegments) {
+      this.state.customRouteSegments = {};
+    }
+    this.state.customRouteSegments[key] = segments.map((s) => ({ ...s }));
+    this.save();
+  }
+
+  public clearCustomRouteSegments(routeName: string) {
+    const key = this.normalizeRouteKey(routeName);
+    if (!key || !this.state.customRouteSegments) return;
+    delete this.state.customRouteSegments[key];
     this.save();
   }
 

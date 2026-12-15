@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, MapPin, Navigation, Palette, Pin, PinOff, RefreshCw, Search, Settings, Users, X } from 'lucide-react';
-import type { ChaseTelemetry, RouteElevationPoint } from '../types';
+import { ChevronDown, Flag, MapPin, Navigation, Palette, Pencil, Pin, PinOff, RefreshCw, RotateCcw, Search, Settings, Trash2, Users, X } from 'lucide-react';
+import type { ChaseTelemetry, RouteElevationPoint, RouteSegmentInfo } from '../types';
 import { ColorPaletteInput, PanelAppearanceBar } from './PanelAppearanceBar';
 import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
 import { hexToRgba, isObsBroadcastMode, useGlobalHudPrefs, usePanelTheme } from '../utils/panelTheme';
@@ -32,8 +32,11 @@ export interface ElevationSettings {
   segmentBarOpacity: number;
   minSegmentLength: number;
   nextSegmentData: boolean;
+  nextSegmentAutoHideM: number;
+  showRouteBannerWhenIdle: boolean;
   includeDistanceToEnd: boolean;
   showEventPowerups: boolean;
+  showStartPenBanner: boolean;
   showAllArches: boolean;
   includeLoops: boolean;
   showLapMarkers: boolean;
@@ -89,8 +92,11 @@ export const DEFAULT_ELEVATION_SETTINGS: ElevationSettings = {
   segmentBarOpacity: 0.28,
   minSegmentLength: 500,
   nextSegmentData: true,
+  nextSegmentAutoHideM: 1500,
+  showRouteBannerWhenIdle: false,
   includeDistanceToEnd: true,
   showEventPowerups: true,
+  showStartPenBanner: false,
   showAllArches: true,
   includeLoops: true,
   showLapMarkers: true,
@@ -224,6 +230,11 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const [pinsOpen, setPinsOpen] = useState(false);
   const [styleOpen, setStyleOpen] = useState(false);
   const [routePickerOpen, setRoutePickerOpen] = useState(false);
+  const [sprintEditorOpen, setSprintEditorOpen] = useState(false);
+  const [markedStartKm, setMarkedStartKm] = useState<number | null>(null);
+  const [newSegName, setNewSegName] = useState('');
+  const [newSegType, setNewSegType] = useState<'sprint' | 'climb'>('sprint');
+  const [sprintBusy, setSprintBusy] = useState(false);
   const [routeCatalog, setRouteCatalog] = useState<ZwiftRouteOption[]>([]);
   const [routeSearch, setRouteSearch] = useState('');
   const [routeWorldFilter, setRouteWorldFilter] = useState<string>('ALL');
@@ -285,11 +296,11 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
     const ro = new ResizeObserver(() => syncH());
     ro.observe(el);
     return () => ro.disconnect();
-  }, [standaloneWindow, settingsOpen, pinsOpen, styleOpen, routePickerOpen, settings.profileHeightPx]);
+  }, [standaloneWindow, settingsOpen, pinsOpen, styleOpen, routePickerOpen, sprintEditorOpen, settings.profileHeightPx]);
 
   useEffect(() => {
     if (!standaloneWindow || !isElectron) return;
-    const anyDrawerOpen = settingsOpen || pinsOpen || styleOpen || routePickerOpen;
+    const anyDrawerOpen = settingsOpen || pinsOpen || styleOpen || routePickerOpen || sprintEditorOpen;
     if (!didInitResizeRef.current) {
       didInitResizeRef.current = true;
       if (!anyDrawerOpen) return;
@@ -298,7 +309,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
     const h =
       settingsOpen || pinsOpen
         ? Math.max(640, baseProfileH + 460)
-        : routePickerOpen
+        : routePickerOpen || sprintEditorOpen
           ? Math.max(460, baseProfileH + 300)
           : styleOpen
             ? Math.max(290, baseProfileH + 140)
@@ -309,6 +320,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
     pinsOpen,
     styleOpen,
     routePickerOpen,
+    sprintEditorOpen,
     settings.profileHeightPx,
     standaloneWindow,
     isElectron,
@@ -373,6 +385,19 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       }
     } finally {
       setRouteBusy(false);
+    }
+  };
+
+  const saveEditedSegments = async (nextSegments: RouteSegmentInfo[] | null, reset = false) => {
+    setSprintBusy(true);
+    try {
+      await fetch(`${resolvedApiBase}/api/route/segments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(reset ? { reset: true } : { segments: nextSegments }),
+      });
+    } finally {
+      setSprintBusy(false);
     }
   };
 
@@ -813,15 +838,25 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
     isImp ? `${Math.round(m * 3.28084)}ft` : `${Math.round(m)}m`;
 
   const leadInKm = Math.max(0, route.leadInKm ?? 0);
-  const hasLeadIn = leadInKm >= 0.05 && leadInKm < rawTotalKm - 0.1;
+  const hasLeadIn = settings.showStartPenBanner && leadInKm >= 0.05 && leadInKm < rawTotalKm - 0.1;
 
-  // Top-left text matching Photo 4: "Fuego Flats: 12.84 / 13.34km"
-  let leftFieldText = `${route.routeName}: ${fmtKm(Math.max(0, rawTotalKm - riddenKm))}${unitDist}`;
+  // Top-left text: cleanly auto-hide Next Sprint banner when far away (configurable in Settings!)
   const leadInRemKm = hasLeadIn && riddenKm < leadInKm ? leadInKm - riddenKm : 0;
-  const targetAheadKm =
-    activeTarget && !activeTarget.inSegment ? activeTarget.distanceToStartM / 1000 : Infinity;
+  const targetAheadM =
+    activeTarget && !activeTarget.inSegment ? activeTarget.distanceToStartM : Infinity;
+  const withinAutoHide =
+    Boolean(activeTarget) &&
+    (activeTarget!.inSegment ||
+      settings.nextSegmentAutoHideM <= 0 ||
+      targetAheadM <= settings.nextSegmentAutoHideM);
 
-  if (settings.nextSegmentData && activeTarget && (activeTarget.inSegment || leadInRemKm <= 0 || targetAheadKm <= leadInRemKm + 0.05)) {
+  let leftFieldText: string | null = null;
+  if (
+    settings.nextSegmentData &&
+    activeTarget &&
+    withinAutoHide &&
+    (activeTarget.inSegment || leadInRemKm <= 0 || targetAheadM / 1000 <= leadInRemKm + 0.05)
+  ) {
     if (activeTarget.inSegment) {
       const remKm = (activeTarget.distanceRemainingM ?? 0) / 1000;
       leftFieldText = `${activeTarget.name}: ${fmtKm(remKm)}${unitDist} left`;
@@ -834,14 +869,17 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       leftFieldText = `${activeTarget.name}: ${fmtKm(startKm)}${unitDist}`;
     }
   } else if (leadInRemKm > 0.01) {
-    leftFieldText = `Lead-In → Lap Banner: ${fmtKm(leadInRemKm)}${unitDist}`;
+    leftFieldText = `Lead-In → Start Banner: ${fmtKm(leadInRemKm)}${unitDist}`;
+  } else if (settings.showRouteBannerWhenIdle) {
+    leftFieldText = `${route.routeName}: ${fmtKm(Math.max(0, rawTotalKm - riddenKm))}${unitDist}`;
   }
 
   const labelFontPx = Math.max(8, Math.round(11 * (0.65 + settings.fontScale * 0.7)));
   const dataFontPx = Math.max(12, Math.round(14 + settings.fontScale * 6));
   const isObs = isObsBroadcastMode();
   const showBar =
-    !isObs && (barOpen || settingsOpen || pinsOpen || styleOpen || routePickerOpen);
+    !isObs &&
+    (barOpen || settingsOpen || pinsOpen || styleOpen || routePickerOpen || sprintEditorOpen);
   const controlsVisibility = showBar ? 'flex' : 'hidden';
 
   // Predicted Chase Race Catch-Point pin along the elevation profile
@@ -972,7 +1010,27 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
           <button
             type="button"
             onClick={() => {
+              setSprintEditorOpen((o) => !o);
+              setRoutePickerOpen(false);
+              setSettingsOpen(false);
+              setPinsOpen(false);
+              setStyleOpen(false);
+            }}
+            title="Live Sprint & KOM Editor — 1-click Mark Start / Mark End while riding"
+            className={`no-drag cursor-pointer inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-bold transition border ${
+              sprintEditorOpen || markedStartKm !== null
+                ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200 shadow-[0_0_8px_rgba(52,211,153,0.45)]'
+                : 'bg-amber-500/15 border-amber-400/50 text-amber-200 hover:bg-amber-500/25'
+            }`}
+          >
+            <Pencil className="h-3 w-3 shrink-0" />
+            <span>{markedStartKm !== null ? 'Marking…' : 'Sprints'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               setRoutePickerOpen((o) => !o);
+              setSprintEditorOpen(false);
               setSettingsOpen(false);
               setPinsOpen(false);
               setStyleOpen(false);
@@ -1076,12 +1134,22 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       <div
         ref={stripContainerRef}
         style={
-          standaloneWindow && !settingsOpen && !pinsOpen && !styleOpen && !routePickerOpen
+          standaloneWindow &&
+          !settingsOpen &&
+          !pinsOpen &&
+          !styleOpen &&
+          !routePickerOpen &&
+          !sprintEditorOpen
             ? undefined
             : { height: `${Math.max(100, Math.min(420, settings.profileHeightPx || 185))}px` }
         }
         className={`relative w-full ${
-          standaloneWindow && !settingsOpen && !pinsOpen && !styleOpen && !routePickerOpen
+          standaloneWindow &&
+          !settingsOpen &&
+          !pinsOpen &&
+          !styleOpen &&
+          !routePickerOpen &&
+          !sprintEditorOpen
             ? 'h-screen'
             : 'shrink-0'
         } flex flex-col justify-end overflow-hidden`}
@@ -1089,7 +1157,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
         {/* Top Overlay Row: Left Next-Segment Box + Right Grade Box (NO drag-region here so hover titlebar buttons never get blocked!) */}
         <div className="pointer-events-none absolute top-0 left-0 right-0 z-20 flex items-start justify-between px-1.5 pt-1">
           {/* Top-Left Semi-Transparent Data Box + Power-Ups Available Strip */}
-          {settings.dataFields > 0 ? (
+          {settings.dataFields > 0 && leftFieldText ? (
             <div className="flex items-center gap-1.5 max-w-[70%]">
               <div
                 style={{
@@ -1209,11 +1277,11 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
           style={{ height: `${H}px` }}
           className="pointer-events-none absolute inset-x-0 bottom-0 z-10 overflow-visible"
         >
-          {/* Max Elevation Label on Right (Photo 4: "28m") */}
+          {/* Max Elevation Label on Right — safely below top-right Grade % box so they never collide */}
           {settings.showMaxElevation && (
             <div
               style={{
-                top: `${Math.max(2, (maxLineY / H) * 100 - 11)}%`,
+                top: `${Math.max(30, Math.min(H - 22, maxLineY - 12))}px`,
                 color: settings.lineTextColor,
                 fontSize: `${Math.max(8, labelFontPx - 1)}px`,
                 textShadow: '0 1px 3px rgba(0,0,0,0.95)',
@@ -1224,59 +1292,72 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             </div>
           )}
 
-          {/* Crisp Unstretched Segment Labels ("Fuego Flats", "HILLY LOOP Reverse") */}
-          {visibleSegments.map((seg) => {
-            if (seg.toKm < viewStartKm || seg.fromKm > viewEndKm) return null;
-            const leftPct = toFrac(seg.fromKm) * 100;
-            const isVertical =
-              settings.segmentTextDirection === 'Up' || settings.segmentTextDirection === 'Down';
-            return (
-              <div
-                key={`lbl-${seg.slug}-${seg.fromKm}`}
-                style={{
-                  left: `${leftPct}%`,
-                  color: settings.lineTextColor,
-                  fontSize: `${labelFontPx}px`,
-                  textShadow: '0 1px 4px rgba(0,0,0,0.98)',
-                  ...(isVertical
-                    ? {
-                        top: '4px',
-                        writingMode: 'vertical-rl',
-                        transform:
-                          settings.segmentTextDirection === 'Up'
-                            ? 'translateX(-115%) rotate(180deg)'
-                            : 'translateX(20%)',
-                      }
-                    : {
-                        top: '4px',
-                        transform: 'translateX(4px)',
-                      }),
-                }}
-                className="absolute whitespace-nowrap font-sans font-bold tracking-tight leading-none"
-              >
-                {seg.name}
-              </div>
-            );
-          })}
-
-          {/* Arch Power-Up Icons at Segment Finish & Lap Arches */}
-          {settings.showEventPowerups &&
-            visibleSegments.map((seg) => {
-              if (seg.toKm < viewStartKm || seg.toKm > viewEndKm) return null;
-              const leftPct = toFrac(seg.toKm) * 100;
-              const isClimb = seg.type === 'climb';
+          {/* Crisp Unstretched Segment Labels with Horizontal Collision Avoidance */}
+          {(() => {
+            const placedPcts: number[] = [];
+            return visibleSegments.map((seg) => {
+              if (seg.toKm < viewStartKm || seg.fromKm > viewEndKm) return null;
+              const leftPct = toFrac(seg.fromKm) * 100;
+              // Skip overcrowded labels within 5.5% width of an already-placed label
+              if (placedPcts.some((p) => Math.abs(p - leftPct) < 5.5)) return null;
+              placedPcts.push(leftPct);
+              const isVertical =
+                settings.segmentTextDirection === 'Up' || settings.segmentTextDirection === 'Down';
               return (
                 <div
-                  key={`pu-${seg.slug}-${seg.toKm}`}
-                  style={{ left: `${leftPct}%` }}
-                  className="absolute top-0.5 -translate-x-1/2 flex items-center justify-center"
+                  key={`lbl-${seg.slug}-${seg.fromKm}`}
+                  style={{
+                    left: `${leftPct}%`,
+                    color: settings.lineTextColor,
+                    fontSize: `${labelFontPx}px`,
+                    textShadow: '0 1px 4px rgba(0,0,0,0.98)',
+                    ...(isVertical
+                      ? {
+                          top: '28px',
+                          writingMode: 'vertical-rl',
+                          transform:
+                            settings.segmentTextDirection === 'Up'
+                              ? 'translateX(-115%) rotate(180deg)'
+                              : 'translateX(20%)',
+                        }
+                      : {
+                          top: '28px',
+                          transform: 'translateX(4px)',
+                        }),
+                  }}
+                  className="absolute whitespace-nowrap font-sans font-bold tracking-tight leading-none"
                 >
-                  <ZwiftPowerUpBadge id={isClimb ? 'feather' : 'aero'} size={18} />
+                  {seg.name}
                 </div>
               );
-            })}
+            });
+          })()}
 
-          {/* Start Pen Banner (0.00 km) & Lap Start Banner (leadInKm) Labels */}
+          {/* Arch Power-Up Icons at Segment Finish & Lap Arches (safely offset below top banner) */}
+          {settings.showEventPowerups &&
+            (() => {
+              const placedPuPcts: number[] = [];
+              return visibleSegments.map((seg) => {
+                if (seg.toKm < viewStartKm || seg.toKm > viewEndKm) return null;
+                const leftPct = toFrac(seg.toKm) * 100;
+                if (leftPct > 91 || placedPuPcts.some((p) => Math.abs(p - leftPct) < 4.5)) {
+                  return null;
+                }
+                placedPuPcts.push(leftPct);
+                const isClimb = seg.type === 'climb';
+                return (
+                  <div
+                    key={`pu-${seg.slug}-${seg.toKm}`}
+                    style={{ left: `${leftPct}%` }}
+                    className="absolute top-7 -translate-x-1/2 flex items-center justify-center"
+                  >
+                    <ZwiftPowerUpBadge id={isClimb ? 'feather' : 'aero'} size={16} />
+                  </div>
+                );
+              });
+            })()}
+
+          {/* Optional Start Pen Banner (0.00 km) & Route Start Banner (leadInKm) — non-overlapping lower lane */}
           {hasLeadIn && 0 >= viewStartKm && 0 <= viewEndKm && (
             <div
               style={{
@@ -1284,7 +1365,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 fontSize: `${Math.max(8, labelFontPx - 1)}px`,
                 textShadow: '0 1px 4px rgba(0,0,0,0.98)',
               }}
-              className="absolute top-0.5 pl-1 inline-flex items-center gap-1 font-mono-tabular font-black uppercase tracking-wider text-cyan-300"
+              className="absolute bottom-1 pl-1 inline-flex items-center gap-1 font-mono-tabular font-black uppercase tracking-wider text-cyan-300"
             >
               <span>🏁 PEN</span>
             </div>
@@ -1292,27 +1373,27 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
           {hasLeadIn && leadInKm >= viewStartKm && leadInKm <= viewEndKm && (
             <div
               style={{
-                left: `${toFrac(leadInKm) * 100}%`,
+                left: `${Math.min(84, Math.max(12, toFrac(leadInKm) * 100))}%`,
                 fontSize: `${Math.max(8, labelFontPx - 1)}px`,
                 textShadow: '0 1px 4px rgba(0,0,0,0.98)',
               }}
-              className="absolute top-0.5 -translate-x-1/2 rounded bg-black/70 border border-amber-400/60 px-1.5 py-0.5 font-mono-tabular font-black uppercase tracking-wider text-amber-300 whitespace-nowrap"
+              className="absolute top-8 -translate-x-1/2 rounded bg-black/75 border border-amber-400/60 px-1.5 py-0.5 font-mono-tabular font-black uppercase tracking-wider text-amber-300 whitespace-nowrap"
             >
-              START BANNER · {fmtKm(leadInKm)}{unitDist}
+              START · {fmtKm(leadInKm)}{unitDist}
             </div>
           )}
 
-          {/* Lap / Finish Marker Badge */}
+          {/* Lap / Finish Marker Badge — bottom-right so it never collides with Grade % or Max Elevation */}
           {settings.showLapMarkers && rawTotalKm <= viewEndKm && (
             <div
               style={{
                 left: `${toFrac(rawTotalKm) * 100}%`,
                 color: settings.lineTextColor,
                 fontSize: `${Math.max(8, labelFontPx - 1)}px`,
+                textShadow: '0 1px 3px rgba(0,0,0,0.98)',
               }}
-              className="absolute top-0.5 -translate-x-full pr-1 inline-flex items-center gap-1 font-mono-tabular font-bold opacity-90"
+              className="absolute bottom-1 -translate-x-full pr-1.5 inline-flex items-center gap-1 font-mono-tabular font-bold opacity-90"
             >
-              {settings.showEventPowerups && <ZwiftPowerUpBadge id="draft" size={15} />}
               {settings.showCompletedLaps
                 ? (route.currentLap ?? 1) > 1
                   ? `LAP ${route.currentLap}`
@@ -1338,8 +1419,20 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             </div>
           )}
 
-          {/* Next-Gen 3D Neon Rider Pins, Attack Auras, Power-Up Halos & Broadcast Group Pods */}
-          {renderedPins.map((p) => {
+          {/* Next-Gen 3D Neon Rider Pins, Attack Auras, Power-Up Halos & Broadcast Group Pods (with anti-crowd label spacing) */}
+          {(() => {
+            const placedTagPcts: number[] = [];
+            const pinsSorted = [...renderedPins].sort((a, b) => b.zIndex - a.zIndex);
+            const allowedTagIds = new Set<string>();
+            for (const pin of pinsSorted) {
+              if (!pin.gapText) continue;
+              const pct = toFrac(pin.km) * 100;
+              if (pin.isMe || !placedTagPcts.some((p) => Math.abs(p - pct) < 6.5)) {
+                placedTagPcts.push(pct);
+                allowedTagIds.add(pin.id);
+              }
+            }
+            return renderedPins.map((p) => {
             const leftPct = toFrac(p.km) * 100;
             const py = toY(p.alt);
             // Position pin tip directly ON TOP of the elevation contour line (H - py)
@@ -1353,6 +1446,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 : pins.otherPinStyle === 'same'
                   ? pins.pinStyle
                   : pins.otherPinStyle;
+            const showTag = Boolean(p.gapText && allowedTagIds.has(p.id));
             return (
               <div
                 key={p.id}
@@ -1384,7 +1478,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                         <ZwiftPowerUpBadge id={p.activePowerUpId} size={14} />
                       </div>
                     )}
-                    {p.gapText && (
+                    {showTag && p.gapText && (
                       <span
                         style={{
                           backgroundColor: p.isMe
@@ -1420,7 +1514,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 )}
               </div>
             );
-          })}
+          });
+          })()}
         </div>
 
         {/* Full-Width SVG Elevation Graph + Crisp Vertical Start/Finish Lines */}
@@ -1893,6 +1988,242 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
         </div>
       )}
 
+      {/* Live 1-Click Sprint & KOM Editor Drawer (Mark Start / Mark End while riding, Snap / Nudge / Reset) */}
+      {sprintEditorOpen && (
+        <div className="border-t border-amber-400/45 bg-[#120616]/98 text-zinc-100 text-xs flex flex-col max-h-[340px]">
+          <div className="flex items-center justify-between bg-gradient-to-r from-[#240a30] via-[#1b0824] to-[#240a30] px-3 py-2 border-b border-amber-400/35 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <Flag className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+              <span className="font-bold text-amber-300 truncate">
+                Live Sprint &amp; KOM Editor — {route.routeName}
+              </span>
+              <span className="font-mono-tabular text-[10px] text-cyan-300 shrink-0">
+                Live: {fmtKm(riddenKm)}{unitDist}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={sprintBusy}
+                onClick={() => {
+                  setMarkedStartKm(null);
+                  void saveEditedSegments(null, true);
+                }}
+                title="Reset this route's segments back to built-in catalog defaults"
+                className="cursor-pointer inline-flex items-center gap-1 rounded border border-white/20 bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-zinc-200 hover:bg-white/20"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Reset
+              </button>
+              <button
+                type="button"
+                onClick={() => setSprintEditorOpen(false)}
+                className="cursor-pointer rounded p-1 text-zinc-300 hover:bg-white/15 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* 1-Click Live Mark Start / Mark End Bar */}
+          <div className="px-3 py-2 border-b border-white/10 bg-black/35 flex flex-wrap items-center gap-2 shrink-0">
+            <input
+              type="text"
+              value={newSegName}
+              onChange={(e) => setNewSegName(e.target.value)}
+              placeholder={newSegType === 'climb' ? 'KOM / Climb name...' : 'Sprint name...'}
+              className="w-36 rounded border border-white/20 bg-black/60 px-2 py-1 text-[11px] text-white placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
+            />
+            <select
+              value={newSegType}
+              onChange={(e) => setNewSegType(e.target.value as 'sprint' | 'climb')}
+              className="rounded border border-white/20 bg-black/70 px-2 py-1 text-[11px] text-white"
+            >
+              <option value="sprint">Sprint</option>
+              <option value="climb">KOM / Climb</option>
+            </select>
+            <button
+              type="button"
+              disabled={sprintBusy}
+              onClick={() => setMarkedStartKm(Number(riddenKm.toFixed(3)))}
+              className={`cursor-pointer rounded px-2.5 py-1 text-[11px] font-black transition ${
+                markedStartKm !== null
+                  ? 'bg-emerald-500 text-zinc-950 shadow-[0_0_10px_rgba(52,211,153,0.6)]'
+                  : 'bg-emerald-500/25 border border-emerald-400/70 text-emerald-200 hover:bg-emerald-500/35'
+              }`}
+            >
+              📍 {markedStartKm !== null ? `Start: ${fmtKm(markedStartKm)}${unitDist}` : 'Mark Start Here'}
+            </button>
+            <button
+              type="button"
+              disabled={sprintBusy || markedStartKm === null}
+              onClick={() => {
+                if (markedStartKm === null) return;
+                const endKm = Math.max(markedStartKm + 0.05, Number(riddenKm.toFixed(3)));
+                const label =
+                  newSegName.trim() ||
+                  (newSegType === 'climb' ? `KOM #${route.segments.length + 1}` : `Sprint #${route.segments.length + 1}`);
+                const nextSeg: RouteSegmentInfo = {
+                  name: label,
+                  slug: `custom-${Date.now()}`,
+                  type: newSegType,
+                  fromKm: markedStartKm,
+                  toKm: endKm,
+                  lengthM: Math.max(50, Math.round((endKm - markedStartKm) * 1000)),
+                  avgIncline: Number(route.gradePct.toFixed(1)),
+                };
+                setMarkedStartKm(null);
+                setNewSegName('');
+                void saveEditedSegments([...route.segments, nextSeg]);
+              }}
+              className="cursor-pointer rounded bg-amber-400 px-2.5 py-1 text-[11px] font-black text-zinc-950 hover:bg-amber-300 disabled:opacity-40 transition"
+            >
+              🏁 Mark End &amp; Save
+            </button>
+            {markedStartKm !== null && (
+              <button
+                type="button"
+                onClick={() => setMarkedStartKm(null)}
+                className="cursor-pointer text-[10px] text-zinc-400 hover:text-white underline"
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+
+          {/* Existing Route Segments — 1-Click Snap Start, Snap End, Nudge ±50m, Delete */}
+          <div className="overflow-y-auto divide-y divide-white/10 px-3 py-1">
+            {route.segments.length === 0 ? (
+              <div className="py-4 text-center text-zinc-400 text-[11px]">
+                No sprints on this route yet — ride up to the start banner and click{' '}
+                <strong className="text-emerald-300">📍 Mark Start Here</strong>, then{' '}
+                <strong className="text-amber-300">🏁 Mark End &amp; Save</strong> at the finish!
+              </div>
+            ) : (
+              route.segments.map((seg, idx) => (
+                <div
+                  key={`${seg.slug}-${idx}`}
+                  className="py-1.5 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[9px] font-black uppercase ${
+                        seg.type === 'climb'
+                          ? 'bg-orange-500/25 text-orange-300'
+                          : 'bg-emerald-500/25 text-emerald-300'
+                      }`}
+                    >
+                      {seg.type === 'climb' ? 'KOM' : 'SPR'}
+                    </span>
+                    <span className="font-semibold text-white truncate max-w-[140px]">
+                      {seg.name}
+                    </span>
+                    <span className="font-mono-tabular text-[10px] text-zinc-400">
+                      {fmtKm(seg.fromKm)}–{fmtKm(seg.toKm)}{unitDist} ({seg.lengthM}m)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      disabled={sprintBusy}
+                      title="Shift this segment so its START banner is at your exact current position"
+                      onClick={() => {
+                        const lenKm = Math.max(0.05, seg.toKm - seg.fromKm);
+                        const nextFrom = Number(riddenKm.toFixed(3));
+                        const nextTo = Number((nextFrom + lenKm).toFixed(3));
+                        const updated = route.segments.map((s, i) =>
+                          i === idx ? { ...s, fromKm: nextFrom, toKm: nextTo } : s
+                        );
+                        void saveEditedSegments(updated);
+                      }}
+                      className="cursor-pointer rounded bg-emerald-500/20 border border-emerald-400/50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/35"
+                    >
+                      📍 Start Here
+                    </button>
+                    <button
+                      type="button"
+                      disabled={sprintBusy}
+                      title="Snap this segment's FINISH banner to your exact current position"
+                      onClick={() => {
+                        const nextTo = Number(riddenKm.toFixed(3));
+                        const nextFrom =
+                          nextTo > seg.fromKm + 0.03
+                            ? seg.fromKm
+                            : Number(Math.max(0, nextTo - Math.max(0.05, seg.toKm - seg.fromKm)).toFixed(3));
+                        const updated = route.segments.map((s, i) =>
+                          i === idx
+                            ? {
+                                ...s,
+                                fromKm: nextFrom,
+                                toKm: Math.max(nextFrom + 0.05, nextTo),
+                                lengthM: Math.max(50, Math.round((Math.max(nextFrom + 0.05, nextTo) - nextFrom) * 1000)),
+                              }
+                            : s
+                        );
+                        void saveEditedSegments(updated);
+                      }}
+                      className="cursor-pointer rounded bg-amber-500/20 border border-amber-400/50 px-1.5 py-0.5 text-[10px] font-bold text-amber-200 hover:bg-amber-500/35"
+                    >
+                      🏁 End Here
+                    </button>
+                    <button
+                      type="button"
+                      disabled={sprintBusy}
+                      onClick={() => {
+                        const updated = route.segments.map((s, i) =>
+                          i === idx
+                            ? {
+                                ...s,
+                                fromKm: Number(Math.max(0, s.fromKm - 0.05).toFixed(3)),
+                                toKm: Number(Math.max(0.05, s.toKm - 0.05).toFixed(3)),
+                              }
+                            : s
+                        );
+                        void saveEditedSegments(updated);
+                      }}
+                      className="cursor-pointer rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-mono-tabular text-zinc-200 hover:bg-white/20"
+                    >
+                      -50m
+                    </button>
+                    <button
+                      type="button"
+                      disabled={sprintBusy}
+                      onClick={() => {
+                        const updated = route.segments.map((s, i) =>
+                          i === idx
+                            ? {
+                                ...s,
+                                fromKm: Number((s.fromKm + 0.05).toFixed(3)),
+                                toKm: Number((s.toKm + 0.05).toFixed(3)),
+                              }
+                            : s
+                        );
+                        void saveEditedSegments(updated);
+                      }}
+                      className="cursor-pointer rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-mono-tabular text-zinc-200 hover:bg-white/20"
+                    >
+                      +50m
+                    </button>
+                    <button
+                      type="button"
+                      disabled={sprintBusy}
+                      title="Delete segment"
+                      onClick={() => {
+                        const updated = route.segments.filter((_, i) => i !== idx);
+                        void saveEditedSegments(updated);
+                      }}
+                      className="cursor-pointer rounded p-1 text-zinc-400 hover:bg-rose-500/25 hover:text-rose-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Pins - Settings Panel (Photo 1 exact layout, 15 SVG pin styles) */}
       {pinsOpen && (
         <PinsSettingsPanel
@@ -2086,6 +2417,31 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
               />
             </label>
 
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2 pl-3 text-zinc-300">
+              <span>- Show sprint banner within:</span>
+              <select
+                value={settings.nextSegmentAutoHideM}
+                onChange={(e) => update('nextSegmentAutoHideM', Number(e.target.value))}
+                className="w-40 rounded bg-white px-2 py-0.5 text-xs font-semibold text-zinc-900"
+              >
+                <option value={500}>500 m</option>
+                <option value={1000}>1.0 km</option>
+                <option value={1500}>1.5 km (Auto-hide)</option>
+                <option value={2500}>2.5 km</option>
+                <option value={0}>Always show</option>
+              </select>
+            </div>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer pl-3 text-zinc-300">
+              <span>- Show route remaining when idle</span>
+              <input
+                type="checkbox"
+                checked={settings.showRouteBannerWhenIdle}
+                onChange={(e) => update('showRouteBannerWhenIdle', e.target.checked)}
+                className="h-4 w-4 accent-pink-500"
+              />
+            </label>
+
             <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer pl-3 text-zinc-300">
               <span>- Include distance to end</span>
               <input
@@ -2102,6 +2458,16 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 type="checkbox"
                 checked={settings.showEventPowerups}
                 onChange={(e) => update('showEventPowerups', e.target.checked)}
+                className="h-4 w-4 accent-pink-500"
+              />
+            </label>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
+              <span className="font-semibold">Show route start / pen banner:</span>
+              <input
+                type="checkbox"
+                checked={settings.showStartPenBanner}
+                onChange={(e) => update('showStartPenBanner', e.target.checked)}
                 className="h-4 w-4 accent-pink-500"
               />
             </label>
