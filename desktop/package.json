@@ -17,7 +17,7 @@
   "build": {
     "appId": "com.fudgingslacker.hud",
     "productName": "Fudging Slacker Hud",
-    "compression": "store",
+    "compression": "normal",
     "afterPack": "scripts/afterPack.cjs",
     "directories": {
       "output": "release"

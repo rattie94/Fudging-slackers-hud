@@ -12,9 +12,8 @@ concurrency:
 
 jobs:
   build-windows:
-    # Build Windows NSIS installer natively on windows-latest with store compression + Defender exclusion
-    # (zero macOS queue, zero Wine hang, zero 7za LZMA2 bottleneck — finishes in ~1 minute!)
-    runs-on: windows-latest
+    # Native windows-2022 + system 7-Zip (USE_SYSTEM_7ZA) to avoid the bundled 7za.exe deadlock.
+    runs-on: windows-2022
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -40,8 +39,17 @@ jobs:
           CI: "true"
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
           NODE_OPTIONS: "--max-old-space-size=4096"
+          USE_SYSTEM_7ZA: "true"
         run: |
           try { Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE -ErrorAction SilentlyContinue } catch {}
+          try { Add-MpPreference -ExclusionPath "$env:LOCALAPPDATA\electron-builder" -ErrorAction SilentlyContinue } catch {}
+          if (!(Test-Path "C:\Program Files\7-Zip\7z.exe")) { choco install 7zip -y --no-progress }
+          $toolDir = Join-Path $env:RUNNER_TEMP "sza"
+          New-Item -ItemType Directory -Force -Path $toolDir | Out-Null
+          Copy-Item "C:\Program Files\7-Zip\7z.exe" (Join-Path $toolDir "7za.exe") -Force
+          Copy-Item "C:\Program Files\7-Zip\7z.dll" (Join-Path $toolDir "7z.dll") -Force
+          $env:PATH = "$toolDir;$env:PATH"
+          7za i | Select-Object -First 3
           npx --no-install electron-builder --win nsis --x64 --publish never
 
       - name: Upload Windows Installer Artifact
