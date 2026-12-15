@@ -66,6 +66,7 @@
     "nsis": {
       "oneClick": false,
       "differentialPackage": false,
+      "useZip": true,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,

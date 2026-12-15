@@ -40,6 +40,8 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
           NODE_OPTIONS: "--max-old-space-size=4096"
           USE_SYSTEM_7ZA: "true"
+          ELECTRON_BUILDER_COMPRESSION_LEVEL: "3"
+          DEBUG: "electron-builder"
         run: |
           try { Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE -ErrorAction SilentlyContinue } catch {}
           try { Add-MpPreference -ExclusionPath "$env:LOCALAPPDATA\electron-builder" -ErrorAction SilentlyContinue } catch {}
