@@ -157,6 +157,8 @@ export interface LiveRiderSample {
   timeSec: number;
   worldTime?: number;
   eventSubgroupId?: number;
+  x?: number;
+  z?: number;
   updatedAtMs: number;
 }
 
@@ -525,11 +527,21 @@ export class ChaseEngine {
   private peak1mW = 0;
   private peak5mW = 0;
   private prevClosestAheadM: number | null = null;
+  private prevClosestAheadId: number | null = null;
+  private hasMonitorConfigured = false;
   private tacticalAlerts: TacticalAlert[] = [];
   private tttActive = false;
   private tttPullTargetSec = 45;
   private tttPullElapsedSec = 0;
   private tttLastFrontRiderId: number | null = null;
+  private tttLastFrontRiderName: string | null = null;
+  private tttFrontCandidateId: number | null = null;
+  private tttFrontCandidateTicks = 0;
+  private tttCurrentPullWkgSum = 0;
+  private tttCurrentPullSamples = 0;
+  private tttLastPullName: string | null = null;
+  private tttLastPullSec = 0;
+  private tttLastPullAvgWkg: number | null = null;
   private tttRotationCount = 0;
   private squadRoomCode: string | null = null;
   private squadLocalPowerUp: string | null = null;
@@ -758,6 +770,48 @@ export class ChaseEngine {
     this.status = { ...this.status, ...patch };
   }
 
+  public setMonitorConfigured(configured: boolean) {
+    this.hasMonitorConfigured = configured;
+  }
+
+  /**
+   * Zeros out live rider power/speed/HR/cadence/draft/nearby so fake simulator numbers
+   * NEVER appear on screen when Zwift isn't running or the rider isn't riding.
+   */
+  public setIdleState(message?: string) {
+    this.config.powerW = 0;
+    this.config.speedKmh = 0;
+    this.watching = {
+      ...this.watching,
+      state: {
+        ...this.watching.state,
+        power: 0,
+        speed: 0,
+        heartrate: 0,
+        cadence: 0,
+        draft: 0,
+        grade: 0,
+      },
+      stats: {
+        powerAvg: 0,
+        powerMax: 0,
+        speedAvg: 0,
+      },
+    };
+    this.nearby = [];
+    this.peloton = null;
+    this.tacticalAlerts = [];
+    this.prevClosestAheadM = null;
+    this.prevClosestAheadId = null;
+    if (message !== undefined) {
+      this.status = {
+        ...this.status,
+        message,
+        lastUpdateTs: Date.now(),
+      };
+    }
+  }
+
   public updateConfig(
     patch: Partial<ChaseConfig>,
     options?: { manualGap?: boolean }
@@ -964,6 +1018,8 @@ export class ChaseEngine {
       timeSec: lead.timeSec,
       worldTime: lead.worldTime,
       eventSubgroupId: lead.eventSubgroupId,
+      x: lead.x,
+      z: lead.z,
       updatedAtMs: lead.updatedAtMs,
       riderCount: active.length,
     };
@@ -1224,7 +1280,35 @@ export class ChaseEngine {
           : targetAvgMps ?? 9.5;
     const roadRefSpeedMps = targetAvgMps ?? liveRefSpeedMps;
 
-    if (useRoadGap) {
+    // Physical 3D proximity check: if Target and Chaser are literally riding side-by-side / within 150m
+    // in the same world, use true physical separation so warm-up odometer offsets NEVER say you're minutes behind!
+    const hasBothCoords =
+      target.x !== undefined &&
+      target.z !== undefined &&
+      chaser.x !== undefined &&
+      chaser.z !== undefined &&
+      !(target.x === 0 && target.z === 0) &&
+      !(chaser.x === 0 && chaser.z === 0);
+    const physicalSepM = hasBothCoords
+      ? Math.hypot((target.x! - chaser.x!) / 100, (target.z! - chaser.z!) / 100)
+      : Infinity;
+
+    if (!this.manualGapOverride && physicalSepM <= 150) {
+      const nearbyTarget = this.nearby.find((r) => r.athleteId === target.riderId);
+      let signedDistM = physicalSepM;
+      if (nearbyTarget) {
+        signedDistM =
+          nearbyTarget.gapMeters !== undefined
+            ? nearbyTarget.gapMeters
+            : -nearbyTarget.gapSec * liveRefSpeedMps;
+      } else if (physicalSepM <= 6) {
+        signedDistM = 0;
+      }
+      const proxGapSec = Math.abs(signedDistM) <= 5 ? 0 : signedDistM / liveRefSpeedMps;
+      this.config.gapSec = Number(Math.max(-600, proxGapSec).toFixed(1));
+      this.liveGapDistanceM = Math.round(signedDistM);
+      this.liveGapSource = 'road';
+    } else if (useRoadGap) {
       const distGapM = target.distanceM - chaser.distanceM;
       let computedGapSec: number;
       let usedBreadcrumb = false;
@@ -1912,6 +1996,14 @@ export class ChaseEngine {
     this.tttPullElapsedSec = 0;
     this.tttRotationCount = 0;
     this.tttLastFrontRiderId = null;
+    this.tttLastFrontRiderName = null;
+    this.tttFrontCandidateId = null;
+    this.tttFrontCandidateTicks = 0;
+    this.tttCurrentPullWkgSum = 0;
+    this.tttCurrentPullSamples = 0;
+    this.tttLastPullName = null;
+    this.tttLastPullSec = 0;
+    this.tttLastPullAvgWkg = null;
   }
 
   public getTacticalConfig() {
@@ -2027,8 +2119,13 @@ export class ChaseEngine {
     const wPct = Number(((this.wPrimeBalJ / this.wPrimeMaxJ) * 100).toFixed(1));
     if (wPct < this.wPrimeMinPct) this.wPrimeMinPct = wPct;
 
-    // 2. Power Peaks (5s / 1m / 5m) & Normalized Power
-    if (powerW > 0) {
+    // 2. Power Peaks (5s / 1m / 5m) & Session Average Power (only while actively riding/simulating!)
+    const isActivelyRiding =
+      this.status.source === 'simulator'
+        ? !this.config.paused && powerW > 0
+        : powerW > 0 || (this.watching.state.speed || 0) > 1.0;
+
+    if (isActivelyRiding && powerW > 0) {
       this.powerHistory1s.push(powerW);
       if (this.powerHistory1s.length > 300) this.powerHistory1s.shift();
       this.powerSumTotal += powerW;
@@ -2104,15 +2201,21 @@ export class ChaseEngine {
       );
     }
 
-    // Detect split opening right in front of you (previously < 3m, now 3.5..18m)
-    const aheadRiders = others.filter((r) => r.offsetM > 0.5).sort((a, b) => a.offsetM - b.offsetM);
+    // Detect split opening right in front of you — ONLY when the SAME rider physically ahead pulls away
+    // (never triggers on riders behind you or when you overtake a rider!)
+    const mySpeedKmh = this.watching.state.speed || this.config.speedKmh || 0;
+    const aheadRiders = others
+      .filter((r) => r.offsetM > 0.8 && r.gapSec <= 0)
+      .sort((a, b) => a.offsetM - b.offsetM);
     const closestAhead = aheadRiders[0];
-    if (closestAhead) {
+    if (closestAhead && mySpeedKmh >= 15 && powerW >= 40) {
       if (
+        this.prevClosestAheadId === closestAhead.athleteId &&
         this.prevClosestAheadM !== null &&
         this.prevClosestAheadM <= 3.0 &&
-        closestAhead.offsetM >= 3.5 &&
-        closestAhead.offsetM <= 18
+        closestAhead.offsetM >= 4.2 &&
+        closestAhead.offsetM <= 18 &&
+        closestAhead.speedKmh >= mySpeedKmh - 1.5
       ) {
         this.pushTacticalAlert(
           'split',
@@ -2122,8 +2225,10 @@ export class ChaseEngine {
         );
       }
       this.prevClosestAheadM = closestAhead.offsetM;
+      this.prevClosestAheadId = closestAhead.athleteId;
     } else {
       this.prevClosestAheadM = null;
+      this.prevClosestAheadId = null;
     }
 
     // TTT front rider pull timer & tail drop tracking
@@ -2244,44 +2349,88 @@ export class ChaseEngine {
   }
 
   private buildTttState(activeNearby: SauceNearbyRider[]): TttState {
-    const speedMps = Math.max(5, (this.watching.state.speed || 35) / 3.6);
-    const blob = activeNearby
+    const speedKmh = this.watching.state.speed || 35;
+    const speedMps = Math.max(5, speedKmh / 3.6);
+    const squadNames = new Set(Array.from(this.squadMembers.values()).map((m) => m.name.trim().toLowerCase()));
+    const rosterIds = new Set(this.roster.map((r) => r.id));
+    const allBlob = activeNearby
       .filter((r) => !r.isWatching)
       .map((r) => ({
         ...r,
         offsetM: r.gapMeters !== undefined ? r.gapMeters : -r.gapSec * speedMps,
+        isSquad: squadNames.has(r.fullName.trim().toLowerCase()) || rosterIds.has(r.athleteId),
       }))
       .filter((r) => Math.abs(r.offsetM) <= 60);
-
-    const offsets = [0, ...blob.map((r) => r.offsetM)];
-    const spread = Math.round(Math.max(...offsets) - Math.min(...offsets));
-    const front = blob.reduce<(typeof blob)[number] | null>(
-      (best, r) => (!best || r.offsetM > best.offsetM ? r : best),
-      null
-    );
-    const isMeFront = !front || front.offsetM <= 0.5;
+    const squadBlob = allBlob.filter((r) => r.isSquad);
+    const blob = squadBlob.length > 0 ? squadBlob : allBlob;
     const myWkg =
       this.watching.weightKg && this.watching.weightKg > 0
         ? Number(((this.watching.state.power || 0) / this.watching.weightKg).toFixed(2))
         : null;
-
-    const droppedRiders = blob
-      .filter((r) => r.offsetM < -10)
-      .sort((a, b) => a.offsetM - b.offsetM)
-      .slice(0, 4)
-      .map((r) => ({
-        name: r.fullName,
-        gapM: Math.abs(Math.round(r.offsetM)),
-        gapSec: Math.abs(Math.round(r.gapSec)),
-      }));
-
+    const combined = [
+      { id: this.watching.id, name: this.watching.fullName, wkg: myWkg, powerW: Math.round(this.watching.state.power || 0), speedKmh: Number(speedKmh.toFixed(1)), offsetM: 0, isWatching: true, isSquad: true },
+      ...blob.map((r) => ({ id: r.athleteId, name: r.fullName, wkg: r.wkg, powerW: Math.round(r.powerW || 0), speedKmh: Number((r.speedKmh || speedKmh).toFixed(1)), offsetM: r.offsetM, isWatching: false, isSquad: r.isSquad })),
+    ].sort((a, b) => b.offsetM - a.offsetM);
+    const frontOffsetM = combined[0]?.offsetM ?? 0;
+    const paceline = combined.slice(0, 8).map((r) => {
+      const gapFromFrontM = Math.max(0, Math.round(frontOffsetM - r.offsetM));
+      return { id: r.id, name: r.name, wkg: r.wkg, powerW: r.powerW, speedKmh: r.speedKmh, gapFromFrontM, gapFromFrontSec: Number((gapFromFrontM / speedMps).toFixed(1)), isWatching: r.isWatching, isSquad: r.isSquad };
+    });
+    const leader = paceline[0];
+    const frontRiderId = leader?.id ?? this.watching.id;
+    const frontRiderName = leader?.name ?? this.watching.fullName;
+    const frontRiderWkg = leader?.wkg ?? myWkg;
+    if (this.tttActive && frontRiderId) {
+      if (this.tttLastFrontRiderId === null) {
+        this.tttLastFrontRiderId = frontRiderId;
+        this.tttLastFrontRiderName = frontRiderName;
+      } else if (frontRiderId !== this.tttLastFrontRiderId) {
+        this.tttFrontCandidateTicks = this.tttFrontCandidateId === frontRiderId ? this.tttFrontCandidateTicks + 1 : 1;
+        this.tttFrontCandidateId = frontRiderId;
+        if (this.tttFrontCandidateTicks >= 3 && this.tttPullElapsedSec >= 8) {
+          this.tttLastPullName = this.tttLastFrontRiderName;
+          this.tttLastPullSec = Math.round(this.tttPullElapsedSec);
+          this.tttLastPullAvgWkg = this.tttCurrentPullSamples > 0 ? Number((this.tttCurrentPullWkgSum / this.tttCurrentPullSamples).toFixed(2)) : null;
+          this.tttPullElapsedSec = 0;
+          this.tttRotationCount += 1;
+          this.tttLastFrontRiderId = frontRiderId;
+          this.tttLastFrontRiderName = frontRiderName;
+          this.tttFrontCandidateId = null;
+          this.tttFrontCandidateTicks = 0;
+          this.tttCurrentPullWkgSum = 0;
+          this.tttCurrentPullSamples = 0;
+        }
+      } else {
+        this.tttFrontCandidateId = null;
+        this.tttFrontCandidateTicks = 0;
+      }
+      if (frontRiderWkg !== null && frontRiderWkg > 0) {
+        this.tttCurrentPullWkgSum += frontRiderWkg;
+        this.tttCurrentPullSamples += 1;
+      }
+    }
+    const drafters = paceline.slice(1).filter((r) => r.wkg !== null && r.wkg > 0);
+    const draftAvgWkg = drafters.length > 0 ? Number((drafters.reduce((s, r) => s + (r.wkg ?? 0), 0) / drafters.length).toFixed(2)) : null;
+    const offsets = combined.map((r) => r.offsetM);
+    const spread = offsets.length > 1 ? Math.round(Math.max(...offsets) - Math.min(...offsets)) : 0;
+    const fourth = paceline[3];
+    const droppedRiders = paceline.slice(1).filter((r) => r.gapFromFrontM > 10).sort((a, b) => b.gapFromFrontM - a.gapFromFrontM).slice(0, 4).map((r) => ({ name: r.name, gapM: r.gapFromFrontM, gapSec: Math.round(r.gapFromFrontSec) }));
     return {
       active: this.tttActive,
       pullTargetSec: this.tttPullTargetSec,
       pullElapsedSec: Math.round(this.tttPullElapsedSec),
-      frontRiderName: isMeFront ? this.watching.fullName : front!.fullName,
-      frontRiderWkg: isMeFront ? myWkg : front!.wkg,
+      frontRiderId,
+      frontRiderName,
+      frontRiderWkg,
+      draftAvgWkg,
+      blobSpeedKmh: Number(speedKmh.toFixed(1)),
       blobSpreadM: spread,
+      fourthWheelGapM: fourth ? fourth.gapFromFrontM : null,
+      fourthWheelGapSec: fourth ? fourth.gapFromFrontSec : null,
+      lastPullName: this.tttLastPullName,
+      lastPullSec: this.tttLastPullSec,
+      lastPullAvgWkg: this.tttLastPullAvgWkg,
+      paceline,
       droppedRiders,
       rotateNow: this.tttActive && this.tttPullElapsedSec >= this.tttPullTargetSec,
       rotationCount: this.tttRotationCount,
@@ -2290,7 +2439,8 @@ export class ChaseEngine {
 
   private buildWatchingAthlete(): SauceAthlete {
     const prev = this.watching?.state;
-    const isSim = this.status.source === 'simulator' && !this.config.paused;
+    const isSimSource = this.status.source === 'simulator';
+    const isSim = isSimSource && !this.config.paused;
     const phase = this.config.elapsedSec * 0.25;
     const simHr = isSim ? Math.round(156 + Math.sin(phase * 0.6) * 4) : (prev?.heartrate ?? 158);
     const simCadence = isSim ? Math.round(90 + Math.cos(phase * 0.9) * 3) : (prev?.cadence ?? 91);
@@ -2310,14 +2460,14 @@ export class ChaseEngine {
       state: {
         power: Math.round(this.config.powerW),
         speed: Number(this.config.speedKmh.toFixed(1)),
-        heartrate: this.status.source === 'zwift' ? (prev?.heartrate ?? 0) : simHr,
-        cadence: this.status.source === 'zwift' ? (prev?.cadence ?? 0) : simCadence,
-        draft: this.status.source === 'zwift' ? (prev?.draft ?? 0) : Math.max(0, simDraft),
+        heartrate: isSimSource ? simHr : (prev?.heartrate ?? 0),
+        cadence: isSimSource ? simCadence : (prev?.cadence ?? 0),
+        draft: isSimSource ? Math.max(0, simDraft) : (prev?.draft ?? 0),
         distanceKm: Number(
           Math.max(0, this.config.courseTotalKm - this.config.courseKm).toFixed(2)
         ),
         elapsedSec: Math.round(this.config.elapsedSec),
-        grade: this.status.source === 'zwift' ? (prev?.grade ?? 0) : simGrade,
+        grade: isSimSource ? simGrade : (prev?.grade ?? 0),
       },
       stats: {
         powerAvg: Math.round(this.config.powerW * 0.96),
@@ -2625,6 +2775,8 @@ export class ChaseEngine {
         members: Array.from(this.squadMembers.values()).sort((a, b) => a.gapSec - b.gapSec),
       },
       netSync: this.netSyncStatus ?? undefined,
+      hasMonitorAccount:
+        this.hasMonitorConfigured || Boolean(this.store?.getPublicAuthInfo().monitorUsername),
     };
   }
 }

@@ -90,7 +90,7 @@ export const DEFAULT_ELEVATION_SETTINGS: ElevationSettings = {
   sprintBarColor: '#22c55e',
   climbBarColor: '#f97316',
   segmentBarOpacity: 0.28,
-  minSegmentLength: 500,
+  minSegmentLength: 50,
   nextSegmentData: true,
   nextSegmentAutoHideM: 1500,
   showRouteBannerWhenIdle: false,
@@ -432,7 +432,16 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const riddenKm = Math.min(rawTotalKm, Math.max(0, route.riddenKm));
   const sprint = route.nextSprint;
   const climb = route.nextClimb;
-  const activeTarget = sprint || climb;
+  const activeTarget =
+    sprint?.inSegment
+      ? sprint
+      : climb?.inSegment
+      ? climb
+      : sprint && climb
+      ? sprint.distanceToStartM <= climb.distanceToStartM
+        ? sprint
+        : climb
+      : sprint || climb;
 
   // Determine active X-axis window [viewStartKm, viewEndKm]
   let viewStartKm = 0;
@@ -857,16 +866,22 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
     withinAutoHide &&
     (activeTarget.inSegment || leadInRemKm <= 0 || targetAheadM / 1000 <= leadInRemKm + 0.05)
   ) {
+    const etaStr =
+      activeTarget.countdownSec !== null && activeTarget.countdownSec > 0
+        ? activeTarget.countdownSec >= 60
+          ? ` (${Math.floor(activeTarget.countdownSec / 60)}m ${String(activeTarget.countdownSec % 60).padStart(2, '0')}s)`
+          : ` (${activeTarget.countdownSec}s)`
+        : '';
     if (activeTarget.inSegment) {
       const remKm = (activeTarget.distanceRemainingM ?? 0) / 1000;
-      leftFieldText = `${activeTarget.name}: ${fmtKm(remKm)}${unitDist} left`;
+      leftFieldText = `ACTIVE · ${activeTarget.name}: ${fmtKm(remKm)}${unitDist} left${etaStr}`;
     } else if (settings.includeDistanceToEnd) {
       const startKm = activeTarget.distanceToStartM / 1000;
       const endKm = (activeTarget.distanceToStartM + activeTarget.lengthM) / 1000;
-      leftFieldText = `${activeTarget.name}: ${fmtKm(startKm)} / ${fmtKm(endKm)}${unitDist}`;
+      leftFieldText = `${activeTarget.name}: ${fmtKm(startKm)} / ${fmtKm(endKm)}${unitDist}${etaStr}`;
     } else {
       const startKm = activeTarget.distanceToStartM / 1000;
-      leftFieldText = `${activeTarget.name}: ${fmtKm(startKm)}${unitDist}`;
+      leftFieldText = `${activeTarget.name}: ${fmtKm(startKm)}${unitDist}${etaStr}`;
     }
   } else if (leadInRemKm > 0.01) {
     leftFieldText = `Lead-In → Start Banner: ${fmtKm(leadInRemKm)}${unitDist}`;

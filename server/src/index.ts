@@ -30,6 +30,16 @@ export function startApiServer(options?: {
   const httpServer = http.createServer(app);
   const store = new LocalStore();
   const engine = new ChaseEngine(undefined, store);
+  // Start in clean idle state (0 W / 0.0 km/h / — BPM) until Zwift streams live ride data
+  // or the user explicitly launches the Demo Simulator in Settings.
+  engine.setStatus({
+    source: 'manual',
+    connected: false,
+    message: 'Waiting for Zwift — start a ride to stream live data',
+    lastUpdateTs: Date.now(),
+  });
+  engine.setIdleState();
+  engine.resetTacticalSession();
   const wsHub = new SauceWsHub(httpServer, engine);
 
   const broadcast = () => wsHub.broadcast();

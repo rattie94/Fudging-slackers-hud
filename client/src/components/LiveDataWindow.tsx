@@ -37,6 +37,8 @@ export interface LiveDataSettings {
   showSpeed: boolean;
   showPower: boolean;
   showPowerWkg: boolean;
+  showAvgWkg: boolean;
+  showAvgPower: boolean;
   powerSmooth5s: boolean;
   showDraft: boolean;
   showDraftWkg: boolean;
@@ -58,6 +60,8 @@ export const DEFAULT_LIVEDATA_SETTINGS: LiveDataSettings = {
   showSpeed: true,
   showPower: true,
   showPowerWkg: true,
+  showAvgWkg: true,
+  showAvgPower: false,
   powerSmooth5s: true,
   showDraft: true,
   showDraftWkg: false,
@@ -154,21 +158,29 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
   }, []);
 
   const rawPower = telemetry.watching.state.power;
+  const rawSpeed = telemetry.watching.state.speed;
   useEffect(() => {
+    if (rawPower === 0 && rawSpeed === 0) {
+      powerHistoryRef.current = [];
+      return;
+    }
     const buf = [...powerHistoryRef.current, rawPower].slice(-5);
     powerHistoryRef.current = buf;
-  }, [rawPower, telemetry.timestamp]);
+  }, [rawPower, rawSpeed, telemetry.timestamp]);
 
   const smoothedPower = useMemo(() => {
+    if (rawPower === 0 && rawSpeed === 0) return 0;
     if (!settings.powerSmooth5s || powerHistoryRef.current.length === 0) {
       return Math.round(rawPower);
     }
     const sum = powerHistoryRef.current.reduce((a, b) => a + b, 0);
     return Math.round(sum / powerHistoryRef.current.length);
-  }, [rawPower, settings.powerSmooth5s, telemetry.timestamp]);
+  }, [rawPower, rawSpeed, settings.powerSmooth5s, telemetry.timestamp]);
 
   const weightKg = telemetry.watching.weightKg || telemetry.config.riderWeightKg || 75;
   const wkg = Number((smoothedPower / weightKg).toFixed(2));
+  const avgPowerW = Math.max(0, Math.round(telemetry.tactical?.avgPowerW ?? 0));
+  const avgWkg = weightKg > 0 && avgPowerW > 0 ? Number((avgPowerW / weightKg).toFixed(2)) : 0;
   const draftPct = Math.min(45, Math.max(0, Math.round(telemetry.watching.state.draft)));
   const draftWatts = Math.round((smoothedPower * draftPct) / Math.max(1, 100 - draftPct));
   const draftWkg = Number((draftWatts / weightKg).toFixed(2));
@@ -213,6 +225,24 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
       unit: 'W/KG',
       color: 'text-pink-400',
       border: 'border-pink-500/45',
+      icon: Flame,
+    },
+    settings.showAvgWkg && {
+      key: 'avgWkg',
+      label: 'AVG W/KG',
+      value: avgWkg.toFixed(2),
+      unit: 'W/KG',
+      color: 'text-cyan-300',
+      border: 'border-cyan-400/45',
+      icon: Flame,
+    },
+    settings.showAvgPower && {
+      key: 'avgPower',
+      label: 'AVG POWER',
+      value: `${avgPowerW}`,
+      unit: 'W',
+      color: 'text-amber-300',
+      border: 'border-amber-400/45',
       icon: Flame,
     },
     settings.showWPrime && {
@@ -635,6 +665,8 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
               { key: 'showSpeed', label: 'Show speed' },
               { key: 'showPower', label: 'Show power' },
               { key: 'showPowerWkg', label: 'Show power W/kg' },
+              { key: 'showAvgWkg', label: 'Show average W/kg' },
+              { key: 'showAvgPower', label: 'Show average power' },
               { key: 'showWPrime', label: "Show W'bal tank" },
               { key: 'powerSmooth5s', label: 'Power smooth 5s' },
               { key: 'showDraft', label: 'Show draft' },

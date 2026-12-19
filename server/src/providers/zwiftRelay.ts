@@ -56,6 +56,7 @@ export interface ZwiftRelayStatus {
   udpRx?: number;
   udpPoolSize?: number;
   rawBytesRx: number;
+  zwifters?: number;
   decryptErrors: number;
   nearbyTracked: number;
   lastPacketTs: number | null;
@@ -707,19 +708,22 @@ export class ZwiftGameRelay {
     if (!this.status.enabled) return;
     const now = Date.now();
 
-    // Dead-stream watchdog: if UDP goes silent (world switch, NAT timeout, Zwift relay drop),
-    // first re-sync UDP hello after 9s, then automatically establish a fresh session after 16s!
+    // Dead-stream watchdog: gently re-sync UDP hello after 15s of UDP silence, and only perform a
+    // full /api/users/login reconnect if ALL traffic (TCP + UDP) has stalled for >= 45s
+    // (prevents aggressive re-logins from triggering Zwift simultaneous-login / rate-limit drops!).
     if (!this.isConnecting) {
-      const refTime = this.udpLastRxAt > 0 ? this.udpLastRxAt : this.udpShardOpenedAt || this.sessionOpenedAt;
-      const silentMs = refTime > 0 ? now - refTime : 0;
-      if (silentMs >= 16_000) {
+      const udpRef = this.udpLastRxAt > 0 ? this.udpLastRxAt : this.udpShardOpenedAt || this.sessionOpenedAt;
+      const anyRef = Math.max(udpRef, this.status.lastPacketTs ?? 0);
+      const udpSilentMs = udpRef > 0 ? now - udpRef : 0;
+      const allSilentMs = anyRef > 0 ? now - anyRef : 0;
+      if (allSilentMs >= 45_000 || udpSilentMs >= 55_000) {
         this.status.state = 'connecting';
         this.status.lastError = 'Relay stream idle — auto-reconnecting...';
         this.consecutiveReconnects++;
         void this.connectSession();
         return;
       }
-      if (silentMs >= 9_000 && now - this.lastHelloRetryAt >= 4_500) {
+      if (udpSilentMs >= 15_000 && now - this.lastHelloRetryAt >= 8_000) {
         this.lastHelloRetryAt = now;
         this.udpSynced = false;
         this.sendUdpHello();
@@ -787,6 +791,9 @@ export class ZwiftGameRelay {
       }
       this.status.lastPacketTs = now;
       this.status.state = 'streaming';
+      if (typeof msg.zwifters === 'number' && msg.zwifters > 0) {
+        this.status.zwifters = msg.zwifters;
+      }
       if (!isTcp && msg.debugSummary) {
         this.status.rxFields = `UDP[${msg.debugSummary}]${msg.zwifters ? ` z:${msg.zwifters}` : ''}`;
       } else if (isTcp && !this.status.rxFields && msg.debugSummary) {

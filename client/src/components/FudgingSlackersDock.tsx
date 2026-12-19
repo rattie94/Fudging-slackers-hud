@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ArrowLeftRight,
+  BarChart3,
   Camera,
   ChevronDown,
   Compass,
@@ -41,6 +42,7 @@ export type ModPanelId =
   | 'chasecards'
   | 'chasehud'
   | 'livedata'
+  | 'powerzones'
   | 'packradar'
   | 'routecard'
   | 'vs'
@@ -178,6 +180,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
     color: string;
   }> = [
     { id: 'livedata', label: 'Live Data Strip', icon: Activity, color: 'text-pink-300' },
+    { id: 'powerzones', label: 'Power Zone Bars (Z1–Z7)', icon: BarChart3, color: 'text-amber-300' },
     { id: 'packradar', label: 'Peloton Rider Strip', icon: Radar, color: 'text-sky-300' },
     { id: 'nearby', label: 'Zwifters Nearby', icon: Users, color: 'text-emerald-400' },
     { id: 'routecard', label: 'Overview (Route & Rider)', icon: Flag, color: 'text-amber-300' },

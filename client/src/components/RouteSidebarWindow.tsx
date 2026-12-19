@@ -69,7 +69,7 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
 
   const w = telemetry.watching;
   const rt = telemetry.route;
-  const nextSeg = rt.nextSprint ?? rt.nextClimb;
+  const nextSeg = rt.nextSprint?.inSegment ? rt.nextSprint : rt.nextClimb?.inSegment ? rt.nextClimb : rt.nextSprint && rt.nextClimb ? (rt.nextSprint.distanceToStartM <= rt.nextClimb.distanceToStartM ? rt.nextSprint : rt.nextClimb) : (rt.nextSprint ?? rt.nextClimb);
   const noBg = theme.bgOpacity <= 1;
   const cardBg = noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity);
   const headerBarBg = noBg
@@ -309,6 +309,18 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
                     : nextSeg.distanceToStartM >= 1000
                       ? `${(nextSeg.distanceToStartM / 1000).toFixed(2)} km`
                       : `${Math.round(nextSeg.distanceToStartM)} m`}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-pink-100/75">Countdown</span>
+                <span className="font-bold text-amber-300">
+                  {nextSeg.countdownSec !== null && nextSeg.countdownSec > 0
+                    ? nextSeg.countdownSec >= 60
+                      ? `${Math.floor(nextSeg.countdownSec / 60)}m ${String(nextSeg.countdownSec % 60).padStart(2, '0')}s`
+                      : `${nextSeg.countdownSec}s`
+                    : nextSeg.inSegment
+                    ? 'NOW'
+                    : '—'}
                 </span>
               </div>
               <div className="flex justify-between">

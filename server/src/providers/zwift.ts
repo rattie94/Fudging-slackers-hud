@@ -81,8 +81,13 @@ export class ZwiftApiProvider {
   private activeWatchedName: string | null = null;
   private lastAutoWatchId: number | null = null;
   private autoSelfConfirmCount = 0;
+  private prevNearbySide = new Map<number, 'ahead' | 'behind'>();
+  private prevAheadOrder: number[] = [];
+  private prevBehindOrder: number[] = [];
+  private lastHysteresisWatchId: number | null = null;
   private gameRelay: ZwiftGameRelay;
   private lastRelayBroadcastTs = 0;
+  private worldCountCache = new Map<number, { count: number; fetchedAt: number }>();
   private lastWatchedPos: { id: number; x: number; z: number } | null = null;
   private lastWatchedRestState: { id: number; state: DecodedPlayerState; updatedAt: number } | null = null;
   private watchedForwardVec: { fx: number; fz: number } | null = null;
@@ -313,6 +318,8 @@ export class ZwiftApiProvider {
           timeSec: ps.timeSec ?? 0,
           worldTime: ps.worldTime,
           eventSubgroupId: ps.groupId,
+          x: ps.x,
+          z: ps.z,
           updatedAtMs: now,
         });
       }
@@ -533,8 +540,26 @@ export class ZwiftApiProvider {
       // Skip ghost spectators who are just fan-viewing (not riding on the road)
       if (ps.justWatching === 1) continue;
 
-      // Skip riders on a completely different Zwift road when we know our roadId & pack
-      if (filterByRoadId && ps.roadId !== undefined && ps.roadId > 0 && ps.roadId !== wRoadId) {
+      const hasCoords = Boolean(
+        wx !== undefined &&
+          wz !== undefined &&
+          ps.x !== undefined &&
+          ps.z !== undefined &&
+          !(ps.x === 0 && ps.z === 0)
+      );
+      const rawSepM = hasCoords
+        ? Math.hypot((ps.x! - wx!) / 100, (ps.z! - wz!) / 100)
+        : Infinity;
+
+      // Only skip riders on a different roadId when they are FAR away (>280m),
+      // so riders ahead/behind you across a road junction ALWAYS appear in Nearby Riders!
+      if (
+        filterByRoadId &&
+        rawSepM > 280 &&
+        ps.roadId !== undefined &&
+        ps.roadId > 0 &&
+        ps.roadId !== wRoadId
+      ) {
         continue;
       }
 
@@ -561,25 +586,22 @@ export class ZwiftApiProvider {
       const sameEvent = Boolean(
         wGroup && ps.groupId && wGroup === ps.groupId && wDist > 0 && ps.distance
       );
-      if (sameEvent && ps.distance !== undefined) {
+      // Within 80m, ALWAYS prefer true 3D (x, z) along-road position over raw odometer
+      // so riders physically behind you in an event pen NEVER show as ahead!
+      const useSpatial = hasCoords && (!sameEvent || rawSepM <= 80);
+
+      if (!useSpatial && sameEvent && ps.distance !== undefined) {
         const diffM = wDist - ps.distance;
         gapSec = Math.round(diffM / refSpeedMps);
         absDistM = Math.abs(diffM);
         isAhead = diffM < 0;
-      } else if (
-        wx !== undefined &&
-        wz !== undefined &&
-        ps.x !== undefined &&
-        ps.z !== undefined &&
-        !(ps.x === 0 && ps.z === 0)
-      ) {
-        const dxM = (ps.x - wx) / 100;
-        const dzM = (ps.z - wz) / 100;
-        const sepM = Math.hypot(dxM, dzM);
+      } else if (hasCoords) {
+        const dxM = (ps.x! - wx!) / 100;
+        const dzM = (ps.z! - wz!) / 100;
+        const sepM = rawSepM;
 
-        // Spatial cutoff: up to 1200m on the same Zwift road (so breakaways & chasing packs show on Elevation/Groups),
-        // or 650m when roadId isn't confirmed yet
-        const maxSepM = filterByRoadId ? 1200 : 650;
+        // Spatial cutoff: up to 1500m on the same road, or 900m across junctions
+        const maxSepM = filterByRoadId && ps.roadId === wRoadId ? 1500 : 900;
         if (sepM > maxSepM) {
           continue;
         }
@@ -595,7 +617,7 @@ export class ZwiftApiProvider {
         }
 
         // Skip parked / stopped roadside riders when we're rolling fast in a pack
-        if (wSpeedKmh > 12 && (ps.speedKmh ?? 0) < 1.5 && powerW === 0 && sepM > 10) {
+        if (wSpeedKmh > 12 && (ps.speedKmh ?? 0) < 1.5 && powerW === 0 && sepM > 15) {
           continue;
         }
 
@@ -604,13 +626,13 @@ export class ZwiftApiProvider {
           const lateralM = Math.abs(
             -dxM * this.watchedForwardVec.fz + dzM * this.watchedForwardVec.fx
           );
-          // Skip riders on an adjacent parallel/intersecting road far off to the side
-          if (lateralM > 22 && Math.abs(alongM) < 25) {
+          // Only exclude clearly parallel/cross-street traffic far to the side (>45m)
+          if (lateralM > 45 && Math.abs(alongM) < 25) {
             continue;
           }
           isAhead = alongM > 0;
           // Use true longitudinal along-road distance for pack ordering (falls back to sepM far out on bends)
-          absDistM = sepM < 35 ? Math.abs(alongM) : sepM;
+          absDistM = sepM < 40 ? Math.abs(alongM) : sepM;
           if (alongM >= 0.5 && alongM <= 12 && lateralM <= 2.5) {
             draftersAhead++;
           }
@@ -679,27 +701,82 @@ export class ZwiftApiProvider {
       });
     }
 
-    // Stable tie-breaker (quantize distance to 2m steps, then athleteId) so wheel-to-wheel riders don't jitter!
-    const stableDistSort = (
-      a: { absDistM: number; athleteId: number },
-      b: { absDistM: number; athleteId: number }
-    ) => {
-      const bucketDiff = Math.round(a.absDistM / 2) - Math.round(b.absDistM / 2);
-      return bucketDiff !== 0 ? bucketDiff : a.athleteId - b.athleteId;
+    const currentWatchKey = watchedId ?? tel.watching.id ?? null;
+    if (currentWatchKey !== this.lastHysteresisWatchId) {
+      this.lastHysteresisWatchId = currentWatchKey;
+      this.prevNearbySide.clear();
+      this.prevAheadOrder = [];
+      this.prevBehindOrder = [];
+    }
+
+    const SIDE_DEADBAND_M = 5.5;
+    const ORDER_DEADBAND_M = 5.0;
+
+    // 1. Apply side hysteresis so riders wheel-to-wheel (<3m) never jump from BEHIND to AHEAD of watched rider
+    const activeIds = new Set<number>();
+    const aheadPool: typeof scored = [];
+    const behindPool: typeof scored = [];
+
+    for (const r of scored) {
+      activeIds.add(r.athleteId);
+      const prevSide = this.prevNearbySide.get(r.athleteId);
+      let side: 'ahead' | 'behind';
+      if (prevSide === 'ahead') {
+        side = !r.isAhead && r.absDistM > SIDE_DEADBAND_M ? 'behind' : 'ahead';
+      } else if (prevSide === 'behind') {
+        side = r.isAhead && r.absDistM > SIDE_DEADBAND_M ? 'ahead' : 'behind';
+      } else {
+        side = r.isAhead ? 'ahead' : 'behind';
+      }
+      this.prevNearbySide.set(r.athleteId, side);
+      const normalized = { ...r, isAhead: side === 'ahead' };
+      if (side === 'ahead') aheadPool.push(normalized);
+      else behindPool.push(normalized);
+    }
+
+    for (const id of Array.from(this.prevNearbySide.keys())) {
+      if (!activeIds.has(id)) this.prevNearbySide.delete(id);
+    }
+
+    // 2. Apply order hysteresis across full pack before slicing top 12
+    const stabilizePool = (pool: typeof scored, prevOrder: number[]): typeof scored => {
+      const sorted = [...pool].sort((a, b) => a.absDistM - b.absDistM || a.athleteId - b.athleteId);
+      const byId = new Map(sorted.map((r) => [r.athleteId, r]));
+      const ordered: typeof scored = prevOrder
+        .map((id) => byId.get(id))
+        .filter((r): r is (typeof scored)[number] => Boolean(r));
+      const seen = new Set(ordered.map((r) => r.athleteId));
+      for (const r of sorted) {
+        if (!seen.has(r.athleteId)) {
+          const idx = ordered.findIndex((x) => x.absDistM > r.absDistM);
+          if (idx === -1) ordered.push(r);
+          else ordered.splice(idx, 0, r);
+        }
+      }
+      let swapped = true;
+      let guard = 0;
+      while (swapped && guard++ < ordered.length * 2) {
+        swapped = false;
+        for (let i = 0; i < ordered.length - 1; i++) {
+          if (ordered[i + 1].absDistM < ordered[i].absDistM - ORDER_DEADBAND_M) {
+            const tmp = ordered[i];
+            ordered[i] = ordered[i + 1];
+            ordered[i + 1] = tmp;
+            swapped = true;
+          }
+        }
+      }
+      return ordered;
     };
 
-    // 7 closest riders AHEAD (farthest ahead at top -> closest right above watched)
-    // + watched rider anchored in the MIDDLE
-    // + 7 closest riders BEHIND (closest right below watched -> farthest behind at bottom)
-    const ahead = scored
-      .filter((r) => r.isAhead)
-      .sort(stableDistSort)
-      .slice(0, 7)
-      .reverse();
-    const behind = scored
-      .filter((r) => !r.isAhead)
-      .sort(stableDistSort)
-      .slice(0, 7);
+    const stabilizedAhead = stabilizePool(aheadPool, this.prevAheadOrder);
+    const stabilizedBehind = stabilizePool(behindPool, this.prevBehindOrder);
+    this.prevAheadOrder = stabilizedAhead.map((r) => r.athleteId);
+    this.prevBehindOrder = stabilizedBehind.map((r) => r.athleteId);
+
+    const ahead = stabilizedAhead.slice(0, 12).reverse();
+    const behind = stabilizedBehind.slice(0, 12);
+
 
     // Prioritize profile name lookups for the visible riders immediately!
     for (const vis of [...ahead, ...behind]) {
@@ -811,7 +888,7 @@ export class ZwiftApiProvider {
     const fz = this.watchedForwardVec?.fz ?? 1;
     const radarDots: PelotonRadarDot[] = [];
     if (wx !== undefined && wz !== undefined) {
-      const sortedByDist = [...scored].sort(stableDistSort);
+      const sortedByDist = [...scored].sort((a, b) => a.absDistM - b.absDistM || a.athleteId - b.athleteId);
       const picked = new Map<number, (typeof sortedByDist)[number]>();
       // Include 50 closest pack riders + up to 30 further-spread riders along the road (for Elevation strip!)
       for (const r of sortedByDist.slice(0, 50)) picked.set(r.athleteId, r);
@@ -867,8 +944,13 @@ export class ZwiftApiProvider {
           })
         : [];
 
+    const relayZwifters = this.gameRelay.getStatus().zwifters;
+    const cachedWorldCount = relayZwifters && relayZwifters > 0 ? relayZwifters : this.worldCountCache.get(this.profile?.worldId || 1)?.count;
     this.engine.setPeloton({
       totalNearby: scored.length + 1,
+      ...(cachedWorldCount && cachedWorldCount > scored.length + 1
+        ? { totalInWorld: cachedWorldCount }
+        : {}),
       aheadCount: aheadTotal,
       behindCount: behindTotal,
       groups,
@@ -1110,6 +1192,21 @@ export class ZwiftApiProvider {
       this.engine.updateConfig({ riderWeightKg: weightKg });
     }
 
+    // Zero out any prior simulator/stale numbers before first live Zwift ride frame arrives
+    this.engine.setMonitorConfigured(Boolean(this.monitorTokens || req.monitorUsername));
+    this.engine.setIdleState();
+    this.engine.resetTacticalSession();
+    const curWatching = this.engine.getTelemetry().watching;
+    this.engine.setWatching({
+      ...curWatching,
+      id: me.id,
+      firstName: me.firstName ?? curWatching.firstName,
+      lastName: me.lastName ?? curWatching.lastName,
+      fullName: `${me.firstName ?? ''} ${me.lastName ?? ''}`.trim() || curWatching.fullName,
+      weightKg: meWeightKg ?? curWatching.weightKg,
+      ftp: me.ftp && me.ftp > 50 ? me.ftp : curWatching.ftp,
+    });
+
     this.engine.setStatus({
       source: 'zwift',
       connected: true,
@@ -1154,13 +1251,15 @@ export class ZwiftApiProvider {
     this.lastCredentials = null;
     this.profile = null;
     this.activeEvent = null;
+    this.engine.setMonitorConfigured(false);
     this.engine.setStatus({
-      source: 'simulator',
-      connected: true,
-      message: 'Live race simulator active',
+      source: 'manual',
+      connected: false,
+      message: 'Disconnected from Zwift — start Zwift or enable Simulator in Settings',
       zwiftUser: null,
       lastUpdateTs: Date.now(),
     });
+    this.engine.setIdleState();
     this.onBroadcast();
   }
 
@@ -1899,6 +1998,9 @@ export class ZwiftApiProvider {
           if (!res.ok) return [];
           const data = (await res.json()) as {
             name?: string;
+            playerCount?: number;
+            totalPlayers?: number;
+            worldAttributes?: { playerCount?: number };
             friendsInWorld?: Array<{
               playerId: number;
               firstName?: string;
@@ -1909,6 +2011,17 @@ export class ZwiftApiProvider {
               y?: number;
             }>;
           };
+          const wCount =
+            typeof data.playerCount === 'number'
+              ? data.playerCount
+              : typeof data.worldAttributes?.playerCount === 'number'
+              ? data.worldAttributes.playerCount
+              : typeof data.totalPlayers === 'number'
+              ? data.totalPlayers
+              : undefined;
+          if (wCount && wCount > 0) {
+            this.worldCountCache.set(worldId, { count: wCount, fetchedAt: nowMs });
+          }
           if (data.name) {
             this.engine.setRouteMeta({ worldName: data.name.replace(/^Public\s+/i, '') });
           }
@@ -2167,6 +2280,8 @@ export class ZwiftApiProvider {
           timeSec: st.timeSec ?? 0,
           worldTime: st.worldTime,
           eventSubgroupId: st.groupId,
+          x: st.x,
+          z: st.z,
           updatedAtMs: nowMs,
         });
       })
@@ -2473,6 +2588,35 @@ export class ZwiftApiProvider {
 
         // If standalone Zwift TCP/UDP Game Relay is actively streaming live nearby riders,
         // let it own the Nearby Riders feed; otherwise use our REST fallback!
+        const cachedWc = this.worldCountCache.get(activeWorldId);
+        if (!cachedWc || now - cachedWc.fetchedAt >= 15_000) {
+          this.worldCountCache.set(activeWorldId, { count: cachedWc?.count ?? 0, fetchedAt: now });
+          void this.getValidToken(false)
+            .then((tok) =>
+              fetch(`${ZWIFT_HOST}/relay/worlds/${activeWorldId}`, {
+                headers: {
+                  Authorization: `Bearer ${tok}`,
+                  Accept: 'application/json',
+                  'User-Agent': 'Zwift/115 CFNetwork/758.0.2 Darwin/15.0.0',
+                },
+              })
+            )
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d: any) => {
+              const cnt =
+                typeof d?.playerCount === 'number'
+                  ? d.playerCount
+                  : typeof d?.worldAttributes?.playerCount === 'number'
+                  ? d.worldAttributes.playerCount
+                  : typeof d?.totalPlayers === 'number'
+                  ? d.totalPlayers
+                  : 0;
+              if (cnt > 0) {
+                this.worldCountCache.set(activeWorldId, { count: cnt, fetchedAt: Date.now() });
+              }
+            })
+            .catch(() => {});
+        }
         if (
           !this.gameRelay.isStreaming() &&
           now - this.lastRelayBroadcastTs > 15_000 &&
@@ -2515,12 +2659,20 @@ export class ZwiftApiProvider {
       }
 
       if (!gotLiveRelay) {
-        this.engine.setStatus({
-          lastUpdateTs: now,
-          message: me.riding
-            ? `Zwift Live · World ${me.worldId ?? 1} (syncing telemetry)`
-            : `Zwift Connected (${this.profile.firstName}) — start riding in Zwift to stream live data`,
-        });
+        const hasRecentUdp =
+          this.lastUdpWatched !== null && now - this.lastUdpWatched.updatedAt < 12_000;
+        if (!me.riding && !hasRecentUdp) {
+          this.engine.setIdleState(
+            `Zwift Connected (${this.profile.firstName}) — start riding in Zwift to stream live data`
+          );
+        } else {
+          this.engine.setStatus({
+            lastUpdateTs: now,
+            message: me.riding
+              ? `Zwift Live · World ${me.worldId ?? 1} (syncing telemetry)`
+              : `Zwift Connected (${this.profile.firstName}) — start riding in Zwift to stream live data`,
+          });
+        }
       }
       this.onBroadcast();
     } catch (err) {

@@ -28,6 +28,7 @@ type PanelId =
   | 'chasecards'
   | 'chasehud'
   | 'livedata'
+  | 'powerzones'
   | 'packradar'
   | 'routecard'
   | 'vs'
@@ -41,6 +42,7 @@ type PanelId =
 const ALL_PANEL_IDS: PanelId[] = [
   'settings',
   'livedata',
+  'powerzones',
   'packradar',
   'nearby',
   'routecard',
@@ -85,6 +87,7 @@ const PANEL_DEFAULTS: Record<
   chasecards: { title: 'Fudging Slacker Hud - Chase Gap & Timer', width: 780, height: 214, minW: 480, minH: 150 },
   chasehud: { title: 'Fudging Slacker Hud - Chase Control', width: 820, height: 420, minW: 540, minH: 220 },
   livedata: { title: 'Fudging Slacker Hud - Live Data', width: 760, height: 118, minW: 260, minH: 78 },
+  powerzones: { title: 'Fudging Slacker Hud - Power Zones', width: 460, height: 195, minW: 290, minH: 115 },
   packradar: { title: 'Fudging Slacker Hud - Peloton Strip', width: 790, height: 128, minW: 420, minH: 94 },
   routecard: { title: 'Fudging Slacker Hud - Overview', width: 250, height: 460, minW: 210, minH: 260 },
   vs: { title: 'Fudging Slacker Hud - VS Matchup', width: 560, height: 112, minW: 360, minH: 90 },

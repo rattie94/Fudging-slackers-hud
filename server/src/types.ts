@@ -103,6 +103,7 @@ export interface ChatMessage {
 
 export interface PelotonSummary {
   totalNearby: number;
+  totalInWorld?: number;
   aheadCount: number;
   behindCount: number;
   groups: PelotonGroup[];
@@ -264,13 +265,34 @@ export interface TacticalTelemetry {
   activeAlerts: TacticalAlert[];
 }
 
+export interface TttPacelineRider {
+  id: number;
+  name: string;
+  wkg: number | null;
+  powerW: number;
+  speedKmh: number;
+  gapFromFrontM: number;
+  gapFromFrontSec: number;
+  isWatching?: boolean;
+  isSquad?: boolean;
+}
+
 export interface TttState {
   active: boolean;
   pullTargetSec: number;
   pullElapsedSec: number;
+  frontRiderId?: number | null;
   frontRiderName: string | null;
   frontRiderWkg: number | null;
+  draftAvgWkg?: number | null;
+  blobSpeedKmh?: number;
   blobSpreadM: number;
+  fourthWheelGapM?: number | null;
+  fourthWheelGapSec?: number | null;
+  lastPullName?: string | null;
+  lastPullSec?: number;
+  lastPullAvgWkg?: number | null;
+  paceline?: TttPacelineRider[];
   droppedRiders: Array<{ name: string; gapM: number; gapSec: number }>;
   rotateNow: boolean;
   rotationCount: number;
@@ -353,6 +375,7 @@ export interface ChaseTelemetry {
     members: SquadMember[];
   };
   netSync?: NetSyncStatus;
+  hasMonitorAccount?: boolean;
 }
 
 export interface ProviderStatus {

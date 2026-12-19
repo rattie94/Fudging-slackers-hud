@@ -6,6 +6,7 @@ import { FudgingSlackersDock, type ModPanelId } from './components/FudgingSlacke
 import { ChaseCardsWindow } from './components/ChaseCardsWindow';
 import { ChaseControlWindow } from './components/ChaseControlWindow';
 import { LiveDataWindow } from './components/LiveDataWindow';
+import { PowerZonesWindow } from './components/PowerZonesWindow';
 import { VsMatchupPill } from './components/VsMatchupPill';
 import { RouteInfoWindow } from './components/RouteInfoWindow';
 import { NearbyRidersWindow } from './components/NearbyRidersWindow';
@@ -24,6 +25,7 @@ const ALL_MOD_PANELS: ModPanelId[] = [
   'chasecards',
   'chasehud',
   'livedata',
+  'powerzones',
   'packradar',
   'routecard',
   'vs',
@@ -135,6 +137,7 @@ export function App() {
     chasecards: false,
     chasehud: false,
     livedata: false,
+    powerzones: false,
     packradar: false,
     routecard: false,
     vs: false,
@@ -195,7 +198,7 @@ export function App() {
     if (modalOpen) {
       void window.electronOverlay?.resizeSelf(840, 640);
     } else if (panelsMenuOpen) {
-      void window.electronOverlay?.resizeSelf(null, 470);
+      void window.electronOverlay?.resizeSelf(null, 505);
     } else if (dockStyleOpen) {
       void window.electronOverlay?.resizeSelf(null, 225);
     } else if (clickThrough) {
@@ -367,6 +370,18 @@ export function App() {
   if (panelParam === 'livedata') {
     return (
       <LiveDataWindow
+        telemetry={telemetry}
+        standaloneWindow
+        initialSettingsOpen={openSettingsParam}
+        onRefresh={forceRefresh}
+        onClose={() => window.electronOverlay?.closeApp()}
+      />
+    );
+  }
+
+  if (panelParam === 'powerzones') {
+    return (
+      <PowerZonesWindow
         telemetry={telemetry}
         standaloneWindow
         initialSettingsOpen={openSettingsParam}
@@ -730,6 +745,18 @@ export function App() {
                 onClose={() => {
                   setOpenPanels((p) => ({ ...p, livedata: false }));
                   if (inlineSettingsPanel === 'livedata') setInlineSettingsPanel(null);
+                }}
+              />
+            )}
+
+            {openPanels.powerzones && (
+              <PowerZonesWindow
+                telemetry={telemetry}
+                initialSettingsOpen={inlineSettingsPanel === 'powerzones'}
+                onRefresh={forceRefresh}
+                onClose={() => {
+                  setOpenPanels((p) => ({ ...p, powerzones: false }));
+                  if (inlineSettingsPanel === 'powerzones') setInlineSettingsPanel(null);
                 }}
               />
             )}

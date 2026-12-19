@@ -216,7 +216,12 @@ const EXTRA_ZWIFT_ROUTES: ExtraRouteDef[] = [
     leadInDistanceFreeRide: 4.9,
     elevation: 11,
     lap: false,
-    segments: [],
+    segments: [
+      { name: 'Lightning Lap 1', slug: 'lightning-lap-4min-1', type: 'sprint', fromKm: 6.0, toKm: 8.25, lengthM: 2250, avgIncline: 0.0 },
+      { name: 'Lightning Lap 2', slug: 'lightning-lap-4min-2', type: 'sprint', fromKm: 11.0, toKm: 13.25, lengthM: 2250, avgIncline: 0.0 },
+      { name: 'Lightning Lap 3', slug: 'lightning-lap-4min-3', type: 'sprint', fromKm: 16.0, toKm: 18.25, lengthM: 2250, avgIncline: 0.0 },
+      { name: 'Lightning Lap 4', slug: 'lightning-lap-4min-4', type: 'sprint', fromKm: 21.0, toKm: 23.25, lengthM: 2250, avgIncline: 0.0 },
+    ],
   },
   {
     id: 900105,
@@ -228,7 +233,14 @@ const EXTRA_ZWIFT_ROUTES: ExtraRouteDef[] = [
     leadInDistanceFreeRide: 4.9,
     elevation: 11,
     lap: false,
-    segments: [],
+    segments: [
+      { name: 'Lightning Lap 1', slug: 'lightning-lap-4min-1', type: 'sprint', fromKm: 6.0, toKm: 8.25, lengthM: 2250, avgIncline: 0.0 },
+      { name: 'Lightning Lap 2', slug: 'lightning-lap-4min-2', type: 'sprint', fromKm: 11.0, toKm: 13.25, lengthM: 2250, avgIncline: 0.0 },
+      { name: 'Lightning Lap 3', slug: 'lightning-lap-4min-3', type: 'sprint', fromKm: 16.0, toKm: 18.25, lengthM: 2250, avgIncline: 0.0 },
+      { name: 'Lightning Lap 4', slug: 'lightning-lap-4min-4', type: 'sprint', fromKm: 21.0, toKm: 23.25, lengthM: 2250, avgIncline: 0.0 },
+      { name: 'Lightning Lap 5', slug: 'lightning-lap-4min-5', type: 'sprint', fromKm: 26.0, toKm: 28.25, lengthM: 2250, avgIncline: 0.0 },
+      { name: 'Lightning Lap 6', slug: 'lightning-lap-4min-6', type: 'sprint', fromKm: 31.0, toKm: 33.25, lengthM: 2250, avgIncline: 0.0 },
+    ],
   },
   // 2026 Watopia Wild Isles Expansion Routes
   {
@@ -241,7 +253,10 @@ const EXTRA_ZWIFT_ROUTES: ExtraRouteDef[] = [
     leadInDistanceFreeRide: 0.5,
     elevation: 12,
     lap: true,
-    segments: [],
+    segments: [
+      { name: 'Seafoam Sprint', slug: 'seafoam-sprint', type: 'sprint', fromKm: 2.6, toKm: 2.95, lengthM: 350, avgIncline: 0.1 },
+      { name: 'Caldera Sprint', slug: 'caldera-sprint', type: 'sprint', fromKm: 5.45, toKm: 5.85, lengthM: 400, avgIncline: 0.2 },
+    ],
   },
   {
     id: 900111,
@@ -253,7 +268,9 @@ const EXTRA_ZWIFT_ROUTES: ExtraRouteDef[] = [
     leadInDistanceFreeRide: 0.5,
     elevation: 0,
     lap: true,
-    segments: [],
+    segments: [
+      { name: 'Seafoam Sprint', slug: 'seafoam-sprint', type: 'sprint', fromKm: 3.1, toKm: 3.45, lengthM: 350, avgIncline: 0.0 },
+    ],
   },
   {
     id: 900112,
@@ -265,7 +282,11 @@ const EXTRA_ZWIFT_ROUTES: ExtraRouteDef[] = [
     leadInDistanceFreeRide: 0.6,
     elevation: 35,
     lap: true,
-    segments: [],
+    segments: [
+      { name: 'Seafoam Sprint', slug: 'seafoam-sprint', type: 'sprint', fromKm: 3.1, toKm: 3.45, lengthM: 350, avgIncline: 0.0 },
+      { name: 'Fuego Flats', slug: 'fuego-flats', type: 'sprint', fromKm: 8.4, toKm: 8.9, lengthM: 500, avgIncline: 0.0 },
+      { name: 'Caldera Sprint', slug: 'caldera-sprint', type: 'sprint', fromKm: 17.9, toKm: 18.3, lengthM: 400, avgIncline: 0.2 },
+    ],
   },
   {
     id: 900113,
@@ -277,7 +298,11 @@ const EXTRA_ZWIFT_ROUTES: ExtraRouteDef[] = [
     leadInDistanceFreeRide: 2.2,
     elevation: 106,
     lap: true,
-    segments: [],
+    segments: [
+      { name: 'Fuego Flats', slug: 'fuego-flats', type: 'sprint', fromKm: 4.6, toKm: 5.1, lengthM: 500, avgIncline: 0.0 },
+      { name: 'Titans Grove KOM', slug: 'titans-grove-kom', type: 'climb', fromKm: 9.2, toKm: 11.8, lengthM: 2600, avgIncline: 2.2 },
+      { name: 'Seafoam Sprint', slug: 'seafoam-sprint', type: 'sprint', fromKm: 19.6, toKm: 19.95, lengthM: 350, avgIncline: 0.0 },
+    ],
   },
   {
     id: 900114,
@@ -289,7 +314,12 @@ const EXTRA_ZWIFT_ROUTES: ExtraRouteDef[] = [
     leadInDistanceFreeRide: 0.6,
     elevation: 217,
     lap: true,
-    segments: [],
+    segments: [
+      { name: 'Caldera Sprint', slug: 'caldera-sprint', type: 'sprint', fromKm: 4.8, toKm: 5.2, lengthM: 400, avgIncline: 0.2 },
+      { name: 'Titans Grove KOM Rev.', slug: 'titans-grove-kom-rev', type: 'climb', fromKm: 12.1, toKm: 13.0, lengthM: 890, avgIncline: 6.6 },
+      { name: 'Fuego Flats Rev.', slug: 'fuego-flats-rev', type: 'sprint', fromKm: 15.8, toKm: 22.9, lengthM: 7100, avgIncline: 0.0 },
+      { name: 'Seafoam Sprint', slug: 'seafoam-sprint', type: 'sprint', fromKm: 25.5, toKm: 25.85, lengthM: 350, avgIncline: 0.0 },
+    ],
   },
   {
     id: 900115,
@@ -301,7 +331,12 @@ const EXTRA_ZWIFT_ROUTES: ExtraRouteDef[] = [
     leadInDistanceFreeRide: 1.8,
     elevation: 161,
     lap: true,
-    segments: [],
+    segments: [
+      { name: 'Seafoam Sprint', slug: 'seafoam-sprint', type: 'sprint', fromKm: 3.2, toKm: 3.55, lengthM: 350, avgIncline: 0.0 },
+      { name: 'Volcano KOM', slug: 'volcano-kom', type: 'climb', fromKm: 12.4, toKm: 16.15, lengthM: 3750, avgIncline: 3.2 },
+      { name: 'Watopia Sprint', slug: 'watopia-sprint', type: 'sprint', fromKm: 21.8, toKm: 22.16, lengthM: 360, avgIncline: 0.0 },
+      { name: 'Caldera Sprint', slug: 'caldera-sprint', type: 'sprint', fromKm: 26.5, toKm: 26.9, lengthM: 400, avgIncline: 0.2 },
+    ],
   },
   {
     id: 900116,
@@ -313,7 +348,13 @@ const EXTRA_ZWIFT_ROUTES: ExtraRouteDef[] = [
     leadInDistanceFreeRide: 0.7,
     elevation: 139,
     lap: true,
-    segments: [],
+    segments: [
+      { name: 'Seafoam Sprint', slug: 'seafoam-sprint', type: 'sprint', fromKm: 3.2, toKm: 3.55, lengthM: 350, avgIncline: 0.0 },
+      { name: 'Fuego Flats', slug: 'fuego-flats', type: 'sprint', fromKm: 8.6, toKm: 9.1, lengthM: 500, avgIncline: 0.0 },
+      { name: 'Titans Grove KOM', slug: 'titans-grove-kom', type: 'climb', fromKm: 13.4, toKm: 16.0, lengthM: 2600, avgIncline: 2.2 },
+      { name: 'Titans Grove KOM Rev.', slug: 'titans-grove-kom-rev', type: 'climb', fromKm: 19.2, toKm: 20.1, lengthM: 890, avgIncline: 6.6 },
+      { name: 'Fuego Flats Rev.', slug: 'fuego-flats-rev', type: 'sprint', fromKm: 22.6, toKm: 29.7, lengthM: 7100, avgIncline: 0.0 },
+    ],
   },
   {
     id: 900117,
@@ -325,7 +366,13 @@ const EXTRA_ZWIFT_ROUTES: ExtraRouteDef[] = [
     leadInDistanceFreeRide: 0.6,
     elevation: 381,
     lap: true,
-    segments: [],
+    segments: [
+      { name: 'Seafoam Sprint', slug: 'seafoam-sprint', type: 'sprint', fromKm: 3.2, toKm: 3.55, lengthM: 350, avgIncline: 0.0 },
+      { name: 'Fuego Flats', slug: 'fuego-flats', type: 'sprint', fromKm: 8.5, toKm: 9.0, lengthM: 500, avgIncline: 0.0 },
+      { name: 'Epic KOM', slug: 'epic-kom', type: 'climb', fromKm: 21.4, toKm: 30.89, lengthM: 9490, avgIncline: 4.0 },
+      { name: 'Zwift KOM', slug: 'zwift-kom', type: 'climb', fromKm: 42.1, toKm: 43.0, lengthM: 900, avgIncline: 5.0 },
+      { name: 'Watopia Sprint', slug: 'watopia-sprint', type: 'sprint', fromKm: 47.5, toKm: 47.86, lengthM: 360, avgIncline: 0.0 },
+    ],
   },
   {
     id: 900118,
@@ -337,7 +384,13 @@ const EXTRA_ZWIFT_ROUTES: ExtraRouteDef[] = [
     leadInDistanceFreeRide: 2.0,
     elevation: 776,
     lap: true,
-    segments: [],
+    segments: [
+      { name: 'Caldera Sprint', slug: 'caldera-sprint', type: 'sprint', fromKm: 4.9, toKm: 5.3, lengthM: 400, avgIncline: 0.2 },
+      { name: 'Volcano KOM', slug: 'volcano-kom', type: 'climb', fromKm: 13.8, toKm: 17.55, lengthM: 3750, avgIncline: 3.2 },
+      { name: 'Epic KOM Rev.', slug: 'epic-kom-rev', type: 'climb', fromKm: 29.5, toKm: 35.77, lengthM: 6270, avgIncline: 6.3 },
+      { name: 'Titans Grove KOM Rev.', slug: 'titans-grove-kom-rev', type: 'climb', fromKm: 44.2, toKm: 45.1, lengthM: 890, avgIncline: 6.6 },
+      { name: 'Seafoam Sprint', slug: 'seafoam-sprint', type: 'sprint', fromKm: 58.6, toKm: 58.95, lengthM: 350, avgIncline: 0.0 },
+    ],
   },
   {
     id: 900119,
@@ -349,7 +402,14 @@ const EXTRA_ZWIFT_ROUTES: ExtraRouteDef[] = [
     leadInDistanceFreeRide: 0.1,
     elevation: 25,
     lap: false,
-    segments: [],
+    segments: [
+      { name: 'Seafoam Sprint', slug: 'seafoam-sprint', type: 'sprint', fromKm: 3.2, toKm: 3.55, lengthM: 350, avgIncline: 0.0 },
+      { name: 'Fuego Flats', slug: 'fuego-flats', type: 'sprint', fromKm: 18.4, toKm: 18.9, lengthM: 500, avgIncline: 0.0 },
+      { name: 'Fuego Flats Rev.', slug: 'fuego-flats-rev', type: 'sprint', fromKm: 42.0, toKm: 49.1, lengthM: 7100, avgIncline: 0.0 },
+      { name: 'Watopia Sprint', slug: 'watopia-sprint', type: 'sprint', fromKm: 74.5, toKm: 74.86, lengthM: 360, avgIncline: 0.0 },
+      { name: 'Watopia Sprint Rev.', slug: 'watopia-sprint-rev', type: 'sprint', fromKm: 108.2, toKm: 108.4, lengthM: 200, avgIncline: 0.0 },
+      { name: 'Caldera Sprint', slug: 'caldera-sprint', type: 'sprint', fromKm: 146.5, toKm: 146.9, lengthM: 400, avgIncline: 0.2 },
+    ],
   },
   // 2025/2026 New York Expansion Route
   {
@@ -362,7 +422,17 @@ const EXTRA_ZWIFT_ROUTES: ExtraRouteDef[] = [
     leadInDistanceFreeRide: 0.8,
     elevation: 838,
     lap: true,
-    segments: [],
+    segments: [
+      { name: 'New York Sprint', slug: 'new-york-sprint', type: 'sprint', fromKm: 4.2, toKm: 4.35, lengthM: 150, avgIncline: 0.0 },
+      { name: 'New York KOM', slug: 'new-york-kom', type: 'climb', fromKm: 9.8, toKm: 11.2, lengthM: 1400, avgIncline: 6.4 },
+      { name: 'Manhattan Sprint', slug: 'manhattan-sprint', type: 'sprint', fromKm: 18.5, toKm: 18.75, lengthM: 250, avgIncline: 0.1 },
+      { name: 'Brooklyn Bridge KOM', slug: 'brooklyn-bridge-kom', type: 'climb', fromKm: 24.0, toKm: 26.0, lengthM: 2000, avgIncline: 3.1 },
+      { name: 'The Hill KOM', slug: 'the-hill-kom', type: 'climb', fromKm: 36.4, toKm: 36.9, lengthM: 500, avgIncline: 5.5 },
+      { name: 'Center Sprint', slug: 'center-sprint', type: 'sprint', fromKm: 44.1, toKm: 44.3, lengthM: 200, avgIncline: 0.0 },
+      { name: 'The Peristyle Sprint', slug: 'the-peristyle-sprint', type: 'sprint', fromKm: 52.8, toKm: 53.2, lengthM: 400, avgIncline: 0.2 },
+      { name: 'New York KOM Rev.', slug: 'new-york-kom-rev', type: 'climb', fromKm: 63.5, toKm: 64.6, lengthM: 1100, avgIncline: 6.8 },
+      { name: 'New York Sprint Rev.', slug: 'new-york-sprint-rev', type: 'sprint', fromKm: 73.2, toKm: 73.43, lengthM: 230, avgIncline: 0.0 },
+    ],
   },
 ];
 const routeStreamMap = routeStreams as Record<
@@ -450,6 +520,37 @@ const CURATED_MISSING_ROUTE_SEGMENTS: Record<
   string,
   { lapSegments: RouteSegmentInfo[]; finishArchInLeadIn?: RouteSegmentInfo }
 > = {
+  'neon-after-party': {
+    lapSegments: [
+      {
+        name: 'Alley Sprint',
+        slug: 'alley-sprint',
+        type: 'sprint',
+        fromKm: 1.4,
+        toKm: 1.88,
+        lengthM: 480,
+        avgIncline: 0.0,
+      },
+      {
+        name: 'Tower Sprint Rev.',
+        slug: 'tower-sprint-rev',
+        type: 'sprint',
+        fromKm: 5.2,
+        toKm: 5.51,
+        lengthM: 310,
+        avgIncline: 0.2,
+      },
+      {
+        name: 'Castle Park Sprint Rev.',
+        slug: 'castle-park-sprint-rev',
+        type: 'sprint',
+        fromKm: 9.8,
+        toKm: 10.12,
+        lengthM: 320,
+        avgIncline: 0.1,
+      },
+    ],
+  },
   croissant: {
     finishArchInLeadIn: {
       name: "Dos d'Âne Sprint Rev.",
@@ -530,6 +631,28 @@ const CURATED_MISSING_ROUTE_SEGMENTS: Record<
       },
     ],
   },
+  'neon-shore-loop': {
+    lapSegments: [
+      {
+        name: 'Alley Sprint',
+        slug: 'alley-sprint',
+        type: 'sprint',
+        fromKm: 0.0,
+        toKm: 0.48,
+        lengthM: 480,
+        avgIncline: 0.0,
+      },
+      {
+        name: 'Boardwalk Sprint',
+        slug: 'boardwalk-sprint',
+        type: 'sprint',
+        fromKm: 25.55,
+        toKm: 25.85,
+        lengthM: 300,
+        avgIncline: 0.0,
+      },
+    ],
+  },
 };
 
 function detectArchSegmentsFromStream(
@@ -546,7 +669,7 @@ function detectArchSegmentsFromStream(
   const found: RouteSegmentInfo[] = [];
 
   for (const seg of segments) {
-    if (seg.world !== world || existingSlugs.has(seg.slug)) continue;
+    if (seg.world !== world) continue;
     const ss = segStreamMap[seg.slug];
     if (!ss?.latlng?.length) continue;
     const [sLat, sLng] = ss.latlng[0];
@@ -556,75 +679,90 @@ function detectArchSegmentsFromStream(
     const isLoopArch =
       Math.hypot((eLat - sLat) * 111000, (eLng - sLng) * 111000 * cosLat) < 25;
 
-    let bestStartM = Infinity;
-    let bestStartIdx = -1;
+    const startCandidates: number[] = [];
     for (let i = 0; i < rs.latlng.length; i++) {
       const [la, ln] = rs.latlng[i];
       const dm = Math.hypot((la - sLat) * 111000, (ln - sLng) * 111000 * cosLat);
-      if (dm < bestStartM) {
-        bestStartM = dm;
-        bestStartIdx = i;
+      if (dm <= 26) {
+        if (
+          startCandidates.length === 0 ||
+          rs.distance[i] - rs.distance[startCandidates[startCandidates.length - 1]] > 350
+        ) {
+          startCandidates.push(i);
+        } else {
+          const prevIdx = startCandidates[startCandidates.length - 1];
+          const [pla, pln] = rs.latlng[prevIdx];
+          const prevDm = Math.hypot((pla - sLat) * 111000, (pln - sLng) * 111000 * cosLat);
+          if (dm < prevDm) startCandidates[startCandidates.length - 1] = i;
+        }
       }
     }
 
-    if (bestStartIdx < 0 || bestStartM > 22) continue;
-    const startKm = (rs.distance[bestStartIdx] * scaleToRoute) / 1000;
+    if (startCandidates.length === 0) continue;
 
     if (isLoopArch) {
-      // Loop arch checkpoint (e.g. Hilly Loop Reverse arch on Big Flat 8)
-      if (bestStartM <= 14 && startKm > 0.5 && startKm < totalKm - 0.5) {
-        const alreadyNear = found.some((f) => Math.abs(f.fromKm - startKm) < 0.25);
-        if (!alreadyNear) {
-          found.push({
-            name: seg.name,
-            slug: seg.slug,
-            type: 'segment',
-            fromKm: Number(startKm.toFixed(3)),
-            toKm: Number(Math.min(totalKm, startKm + 0.05).toFixed(3)),
-            lengthM: 50,
-            avgIncline: seg.avgIncline ?? 0,
-          });
+      for (const idx of startCandidates) {
+        const startKm = (rs.distance[idx] * scaleToRoute) / 1000;
+        if (startKm > 0.5 && startKm < totalKm - 0.5) {
+          const alreadyNear = found.some((f) => Math.abs(f.fromKm - startKm) < 0.25);
+          if (!alreadyNear) {
+            found.push({
+              name: seg.name,
+              slug: seg.slug,
+              type: 'segment',
+              fromKm: Number(startKm.toFixed(3)),
+              toKm: Number(Math.min(totalKm, startKm + 0.05).toFixed(3)),
+              lengthM: 50,
+              avgIncline: seg.avgIncline ?? 0,
+            });
+          }
         }
       }
       continue;
     }
 
-    // Point-to-point Sprint / KOM segment: verify finish banner also lies ahead on the route stream
-    const expectM = Math.max(80, (seg.distance || 0.3) * 1000);
-    let bestEndM = Infinity;
-    let bestEndIdx = -1;
-    const startDistRaw = rs.distance[bestStartIdx];
-    for (let i = bestStartIdx + 1; i < rs.latlng.length; i++) {
-      const spanM = rs.distance[i] - startDistRaw;
-      if (spanM > expectM * 1.45 + 140) break;
-      const [la, ln] = rs.latlng[i];
-      const dm = Math.hypot((la - eLat) * 111000, (ln - eLng) * 111000 * cosLat);
-      if (dm < bestEndM) {
-        bestEndM = dm;
-        bestEndIdx = i;
+    const expectM = Math.max(60, (seg.distance || 0.3) * 1000);
+    for (const bestStartIdx of startCandidates) {
+      const startKm = (rs.distance[bestStartIdx] * scaleToRoute) / 1000;
+      let bestEndM = Infinity;
+      let bestEndIdx = -1;
+      const startDistRaw = rs.distance[bestStartIdx];
+      for (let i = bestStartIdx + 1; i < rs.latlng.length; i++) {
+        const spanM = rs.distance[i] - startDistRaw;
+        if (spanM > expectM * 1.45 + 160) break;
+        const [la, ln] = rs.latlng[i];
+        const dm = Math.hypot((la - eLat) * 111000, (ln - eLng) * 111000 * cosLat);
+        if (dm < bestEndM) {
+          bestEndM = dm;
+          bestEndIdx = i;
+        }
       }
-    }
 
-    if (bestEndIdx > bestStartIdx && bestEndM <= 22) {
-      const matchedSpanM = rs.distance[bestEndIdx] - startDistRaw;
-      if (Math.abs(matchedSpanM - expectM) <= Math.max(85, expectM * 0.28)) {
-        const endKm = Math.min(totalKm, (rs.distance[bestEndIdx] * scaleToRoute) / 1000);
-        const alreadyNear = found.some(
-          (f) => Math.abs(f.fromKm - startKm) < 0.18 && Math.abs(f.toKm - endKm) < 0.18
-        );
-        if (!alreadyNear && endKm > startKm + 0.04) {
-          const rawType = seg.type ?? 'segment';
-          const type: RouteSegmentInfo['type'] =
-            rawType === 'sprint' ? 'sprint' : rawType === 'climb' ? 'climb' : 'segment';
-          found.push({
-            name: seg.name,
-            slug: seg.slug,
-            type,
-            fromKm: Number(startKm.toFixed(3)),
-            toKm: Number(endKm.toFixed(3)),
-            lengthM: Math.max(50, Math.round((endKm - startKm) * 1000)),
-            avgIncline: seg.avgIncline ?? (type === 'climb' ? 5.0 : 0.2),
-          });
+      if (bestEndIdx > bestStartIdx && bestEndM <= 26) {
+        const matchedSpanM = rs.distance[bestEndIdx] - startDistRaw;
+        if (Math.abs(matchedSpanM - expectM) <= Math.max(95, expectM * 0.3)) {
+          const endKm = Math.min(totalKm, (rs.distance[bestEndIdx] * scaleToRoute) / 1000);
+          const alreadyNear = found.some(
+            (f) => Math.abs(f.fromKm - startKm) < 0.22 && Math.abs(f.toKm - endKm) < 0.22
+          );
+          if (!alreadyNear && endKm > startKm + 0.04) {
+            const rawType = seg.type ?? 'segment';
+            const type: RouteSegmentInfo['type'] =
+              seg.slug === 'fuego-flats-rev' || seg.slug === 'prime' || rawType === 'sprint'
+                ? 'sprint'
+                : rawType === 'climb'
+                ? 'climb'
+                : 'segment';
+            found.push({
+              name: seg.name,
+              slug: seg.slug,
+              type,
+              fromKm: Number(startKm.toFixed(3)),
+              toKm: Number(endKm.toFixed(3)),
+              lengthM: Math.max(50, Math.round((endKm - startKm) * 1000)),
+              avgIncline: seg.avgIncline ?? (type === 'climb' ? 5.0 : 0.2),
+            });
+          }
         }
       }
     }
@@ -844,7 +982,7 @@ export function findZwiftRoute(query: { id?: number; name?: string }): ResolvedZ
     );
     const rawType = seg?.type ?? 'segment';
     const type: RouteSegmentInfo['type'] =
-      rawType === 'sprint' ? 'sprint' : rawType === 'climb' ? 'climb' : 'segment';
+      entry.segment === 'fuego-flats-rev' || entry.segment === 'prime' || rawType === 'sprint' ? 'sprint' : rawType === 'climb' ? 'climb' : 'segment';
     return {
       name: seg?.name ?? entry.segment,
       slug: entry.segment,
@@ -857,15 +995,22 @@ export function findZwiftRoute(query: { id?: number; name?: string }): ResolvedZ
   });
 
   const existingSlugs = new Set(routeSegs.map((s) => s.slug));
-  const extraArches = match.slug
-    ? detectArchSegmentsFromStream(match.slug, match.world, existingSlugs, totalKm)
-    : [];
   const curated = match.slug ? CURATED_MISSING_ROUTE_SEGMENTS[match.slug] : undefined;
-  const curatedLap =
-    curated && routeSegs.length === 0
-      ? curated.lapSegments.filter((c) => !existingSlugs.has(c.slug))
-      : [];
-  const allSegments = [...routeSegs, ...extraArches, ...curatedLap].sort(
+  const curatedLap = curated
+    ? curated.lapSegments.filter((c) => !existingSlugs.has(c.slug))
+    : [];
+  const primarySegments = [...routeSegs, ...curatedLap];
+  const extraArches = match.slug
+    ? detectArchSegmentsFromStream(match.slug, match.world, existingSlugs, totalKm).filter(
+        (cand) =>
+          !primarySegments.some(
+            (p) =>
+              (p.slug === cand.slug || Math.abs(p.toKm - cand.toKm) < 0.25) &&
+              Math.abs(p.fromKm - cand.fromKm) < 0.35
+          )
+      )
+    : [];
+  const allSegments = [...primarySegments, ...extraArches].sort(
     (a, b) => a.fromKm - b.fromKm
   );
 

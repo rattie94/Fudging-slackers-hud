@@ -127,6 +127,11 @@ export function createApiRouter(
       message: 'Live race simulator active',
       lastUpdateTs: Date.now(),
     });
+    engine.updateConfig({
+      powerW: 230,
+      speedKmh: 38,
+      paused: false,
+    });
     onBroadcast();
     res.json(engine.getTelemetry());
   });
