@@ -508,7 +508,12 @@ async function openPanelWindow(
   win.on('moved', () => saveWindowBounds(panelId, win));
   win.on('resized', () => saveWindowBounds(panelId, win));
 
-  const query = openSettings ? `?panel=${panelId}&settings=1` : `?panel=${panelId}`;
+  const query =
+    panelId === 'settings'
+      ? '?panel=settings&tab=about'
+      : openSettings
+        ? `?panel=${panelId}&settings=1`
+        : `?panel=${panelId}`;
   await win.loadURL(`${getBaseUrl()}/${query}`);
   if (!win.isDestroyed() && !win.isVisible()) {
     if (isTransparent) win.showInactive();

@@ -467,6 +467,57 @@ const WORLD_DISPLAY: Record<string, string> = {
   scotland: 'Scotland',
 };
 
+function resolveWorldSlugHint(worldHint?: string): string | null {
+  if (!worldHint) return null;
+  const n = normalizeName(worldHint.replace(/\(\d+\)/g, ''));
+  if (!n) return null;
+  for (const [slug, disp] of Object.entries(WORLD_DISPLAY)) {
+    const ns = normalizeName(slug);
+    const nd = normalizeName(disp);
+    if (n === ns || n === nd || n.includes(nd) || nd.includes(n)) {
+      return slug;
+    }
+  }
+  return null;
+}
+
+function isReverseRouteName(raw: string): boolean {
+  return /\b(reverse|rev\.?|ccw|counter[- ]?clockwise)\b/i.test(raw);
+}
+
+function stripWorldPrefixNormalized(name: string, worldSlug?: string): string {
+  let s = name.trim();
+  s = s.replace(/^the\s+/i, '');
+  const prefixes = worldSlug
+    ? [WORLD_DISPLAY[worldSlug] || worldSlug, ...(worldSlug === 'new-york' ? ['NYC'] : []), ...(worldSlug === 'makuri-islands' ? ['Makuri'] : [])]
+    : ['Watopia', 'London', 'Richmond', 'New York', 'NYC', 'Innsbruck', 'Yorkshire', 'France', 'Makuri Islands', 'Makuri', 'Scotland', 'Paris', 'Bologna', 'Crit City'];
+  for (const p of prefixes) {
+    const re = new RegExp(`^(?:the\\s+)?${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+`, 'i');
+    if (re.test(s)) {
+      s = s.replace(re, '');
+      break;
+    }
+  }
+  s = s.replace(/^the\s+/i, '');
+  return normalizeName(s);
+}
+
+const ZWIFT_ROUTE_NAME_ALIASES: Record<string, string> = {
+  hillyloop: 'watopiahillyroute',
+  hillyloopreverse: 'hillyroutereverse',
+  hillylooprev: 'hillyroutereverse',
+  thepretzel: 'watopiapretzel',
+  mountainroute: 'watopiamountainroute',
+  mountain8: 'watopiamountain8',
+  figure8: 'watopiafigure8',
+  figure8reverse: 'watopiafigure8reverse',
+  flatroute: 'watopiaflatroute',
+};
+
+function isCyclingRoute(r: { sports?: readonly string[] }): boolean {
+  return !Array.isArray(r.sports) || r.sports.includes('cycling');
+}
+
 function buildRealProfileFromStream(
   slug: string,
   totalKm: number
@@ -653,84 +704,204 @@ const CURATED_MISSING_ROUTE_SEGMENTS: Record<
       },
     ],
   },
+  'power-to-the-portal': {
+    lapSegments: [
+      {
+        name: 'Jarvis Sprint Rev.',
+        slug: 'jarvis-sprint-rev',
+        type: 'sprint',
+        fromKm: 7.7,
+        toKm: 7.9,
+        lengthM: 200,
+        avgIncline: 0.2,
+      },
+      {
+        name: 'Jarvis KOM Rev.',
+        slug: 'jarvis-kom-rev',
+        type: 'climb',
+        fromKm: 8.6,
+        toKm: 9.9,
+        lengthM: 1300,
+        avgIncline: 3.1,
+      },
+    ],
+  },
+};
+
+// Exact Zwift in-game GPS arch coordinates [startLat, startLng] -> [endLat, endLng]
+// for segments whose individual streams were omitted from zwift-data@2.1.2/streams.
+const SUPPLEMENTAL_SEGMENT_ARCHES: Record<
+  string,
+  { start: [number, number]; end: [number, number] }
+> = {
+  'champions-sprint': { start: [55.638435, -5.218676], end: [55.636632, -5.218677] },
+  'the-clyde-kicker': { start: [55.639948, -5.220472], end: [55.640736, -5.217095] },
+  'sasquatch-sprint-rev': { start: [-11.709237, 166.981072], end: [-11.710954, 166.979302] },
+  'sasquatch-sprint': { start: [-11.710954, 166.979302], end: [-11.709237, 166.981072] },
+  'stoneway-sprint': { start: [-11.706834, 166.932524], end: [-11.708575, 166.935539] },
+  'stoneway-sprint-rev': { start: [-11.708575, 166.935539], end: [-11.706834, 166.932524] },
+  'acropolis-sprint': { start: [-11.710571, 166.948929], end: [-11.710521, 166.950377] },
+  'acropolis-sprint-rev': { start: [-11.710521, 166.950377], end: [-11.710571, 166.948929] },
+  'the-grade-sprint-rev': { start: [-11.71745, 166.966803], end: [-11.7169, 166.966771] },
+  'castle-park-sprint': { start: [-10.801546, 165.841616], end: [-10.80092, 165.842228] },
+  'castle-park-sprint-rev': { start: [-10.80092, 165.842228], end: [-10.801546, 165.841616] },
+  'country-sprint': { start: [-10.746087, 165.8452], end: [-10.746183, 165.846487] },
+  'country-sprint-rev': { start: [-10.746183, 165.846487], end: [-10.746087, 165.8452] },
+  'village-sprint-rev': { start: [-10.759523, 165.846809], end: [-10.759134, 165.847839] },
+  'village-sprint': { start: [-10.759134, 165.847839], end: [-10.759574, 165.846713] },
+  'shisa-sprint': { start: [-10.8122, 165.805117], end: [-10.810171, 165.803679] },
+  'shisa-sprint-rev': { start: [-10.810171, 165.803679], end: [-10.812265, 165.805192] },
+  'pave-sprint': { start: [-21.713567, 166.158514], end: [-21.714295, 166.155961] },
+  'pave-sprint-rev': { start: [-21.714295, 166.155961], end: [-21.713567, 166.158514] },
+  'innsbruck-sprint': { start: [47.276863, 11.396846], end: [47.278826, 11.399534] },
+  'innsbruck-sprint-rev': { start: [47.278826, 11.399534], end: [47.277684, 11.397571] },
+  'prime-rev': { start: [-10.383544, 165.801727], end: [-10.384806, 165.799645] },
+  prime: { start: [-10.384806, 165.799645], end: [-10.38418, 165.801147] },
 };
 
 function detectArchSegmentsFromStream(
   slug: string,
   world: string,
-  existingSlugs: Set<string>,
+  declaredSlugs: Set<string>,
   totalKm: number
 ): RouteSegmentInfo[] {
   const rs = routeStreamMap[slug];
-  if (!rs?.latlng?.length || !rs?.distance?.length) return [];
+  const latlng = rs?.latlng;
+  const distArr = rs?.distance;
+  if (!latlng?.length || !distArr?.length) return [];
 
-  const maxStreamM = rs.distance[rs.distance.length - 1] || totalKm * 1000;
+  const maxStreamM = distArr[distArr.length - 1] || totalKm * 1000;
   const scaleToRoute = maxStreamM > 100 ? (totalKm * 1000) / maxStreamM : 1;
+  const cosRoute0 = Math.cos((latlng[0][0] * Math.PI) / 180);
+  const isClosedLoop =
+    Math.hypot(
+      (latlng[0][0] - latlng[latlng.length - 1][0]) * 111000,
+      (latlng[0][1] - latlng[latlng.length - 1][1]) * 111000 * cosRoute0
+    ) < 160;
   const found: RouteSegmentInfo[] = [];
+
+  const pushDetected = (
+    seg: (typeof segments)[number],
+    startKmRaw: number,
+    endKmRaw: number,
+    forceLoopMarker = false
+  ) => {
+    const startKm = Math.max(0, Math.min(totalKm, startKmRaw));
+    const endKm = Math.max(startKm + 0.04, Math.min(totalKm, endKmRaw));
+    if (endKm <= startKm + 0.035) return;
+    const rawType = seg.type ?? 'segment';
+    const type: RouteSegmentInfo['type'] = forceLoopMarker
+      ? 'segment'
+      : seg.slug === 'fuego-flats-rev' ||
+          seg.slug === 'prime' ||
+          seg.slug === 'prime-rev' ||
+          rawType === 'sprint'
+        ? 'sprint'
+        : rawType === 'climb'
+          ? 'climb'
+          : 'segment';
+    const alreadyNear = found.some(
+      (f) =>
+        (f.slug === seg.slug && Math.abs(f.fromKm - startKm) < 0.35) ||
+        (Math.abs(f.fromKm - startKm) < 0.18 && Math.abs(f.toKm - endKm) < 0.18 && f.type === type)
+    );
+    if (alreadyNear) return;
+    found.push({
+      name: seg.name,
+      slug: seg.slug,
+      type,
+      fromKm: Number(startKm.toFixed(3)),
+      toKm: Number(endKm.toFixed(3)),
+      lengthM: forceLoopMarker ? 50 : Math.max(50, Math.round((endKm - startKm) * 1000)),
+      avgIncline: seg.avgIncline ?? (type === 'climb' ? 5.0 : 0.2),
+    });
+  };
 
   for (const seg of segments) {
     if (seg.world !== world) continue;
-    const ss = segStreamMap[seg.slug];
-    if (!ss?.latlng?.length) continue;
-    const [sLat, sLng] = ss.latlng[0];
-    const [eLat, eLng] = ss.latlng[ss.latlng.length - 1];
-    const cosLat = Math.cos((sLat * Math.PI) / 180);
+    const isDeclared = declaredSlugs.has(seg.slug);
+    const ownStream = segStreamMap[seg.slug];
+    const supp = SUPPLEMENTAL_SEGMENT_ARCHES[seg.slug];
+    const oppSlug = seg.slug.endsWith('-rev') ? seg.slug.slice(0, -4) : `${seg.slug}-rev`;
+    const oppStream = !ownStream?.latlng?.length && !supp ? segStreamMap[oppSlug] : undefined;
 
+    let sLat: number;
+    let sLng: number;
+    let eLat: number;
+    let eLng: number;
+    let usingOppStream = false;
+
+    if (ownStream?.latlng?.length) {
+      [sLat, sLng] = ownStream.latlng[0];
+      [eLat, eLng] = ownStream.latlng[ownStream.latlng.length - 1];
+    } else if (supp) {
+      [sLat, sLng] = supp.start;
+      [eLat, eLng] = supp.end;
+    } else if (oppStream?.latlng?.length) {
+      // Opposite-direction stream reversed: oppEnd -> oppStart
+      [sLat, sLng] = oppStream.latlng[oppStream.latlng.length - 1];
+      [eLat, eLng] = oppStream.latlng[0];
+      usingOppStream = true;
+    } else {
+      continue;
+    }
+
+    // Only auto-inject synthetic/opposite-stream segments onto routes that officially declare them
+    if (!ownStream?.latlng?.length && !isDeclared) continue;
+
+    const cosLat = Math.cos((sLat * Math.PI) / 180);
+    const tolM = isDeclared ? 42 : 30;
     const isLoopArch =
-      Math.hypot((eLat - sLat) * 111000, (eLng - sLng) * 111000 * cosLat) < 25;
+      Math.hypot((eLat - sLat) * 111000, (eLng - sLng) * 111000 * cosLat) < 25 ||
+      (seg.type === 'segment' && (seg.distance ?? 0) > 1.5);
 
     const startCandidates: number[] = [];
-    for (let i = 0; i < rs.latlng.length; i++) {
-      const [la, ln] = rs.latlng[i];
+    for (let i = 0; i < latlng.length; i++) {
+      const [la, ln] = latlng[i];
       const dm = Math.hypot((la - sLat) * 111000, (ln - sLng) * 111000 * cosLat);
-      if (dm <= 26) {
+      if (dm <= tolM) {
         if (
           startCandidates.length === 0 ||
-          rs.distance[i] - rs.distance[startCandidates[startCandidates.length - 1]] > 350
+          distArr[i] - distArr[startCandidates[startCandidates.length - 1]] > 350
         ) {
           startCandidates.push(i);
         } else {
           const prevIdx = startCandidates[startCandidates.length - 1];
-          const [pla, pln] = rs.latlng[prevIdx];
+          const [pla, pln] = latlng[prevIdx];
           const prevDm = Math.hypot((pla - sLat) * 111000, (pln - sLng) * 111000 * cosLat);
           if (dm < prevDm) startCandidates[startCandidates.length - 1] = i;
         }
       }
     }
 
-    if (startCandidates.length === 0) continue;
-
     if (isLoopArch) {
       for (const idx of startCandidates) {
-        const startKm = (rs.distance[idx] * scaleToRoute) / 1000;
-        if (startKm > 0.5 && startKm < totalKm - 0.5) {
-          const alreadyNear = found.some((f) => Math.abs(f.fromKm - startKm) < 0.25);
-          if (!alreadyNear) {
-            found.push({
-              name: seg.name,
-              slug: seg.slug,
-              type: 'segment',
-              fromKm: Number(startKm.toFixed(3)),
-              toKm: Number(Math.min(totalKm, startKm + 0.05).toFixed(3)),
-              lengthM: 50,
-              avgIncline: seg.avgIncline ?? 0,
-            });
-          }
+        const startKm = (distArr[idx] * scaleToRoute) / 1000;
+        if (startKm > 0.35 && startKm < totalKm - 0.35) {
+          pushDetected(seg, startKm, startKm + 0.05, true);
         }
       }
       continue;
     }
 
-    const expectM = Math.max(60, (seg.distance || 0.3) * 1000);
+    const expectM = Math.max(50, (seg.distance || 0.3) * 1000);
+    const expectKm = expectM / 1000;
+    let matchedForSeg = false;
+
     for (const bestStartIdx of startCandidates) {
-      const startKm = (rs.distance[bestStartIdx] * scaleToRoute) / 1000;
+      const startDistRaw = distArr[bestStartIdx];
+      const startKm = (startDistRaw * scaleToRoute) / 1000;
       let bestEndM = Infinity;
       let bestEndIdx = -1;
-      const startDistRaw = rs.distance[bestStartIdx];
-      for (let i = bestStartIdx + 1; i < rs.latlng.length; i++) {
-        const spanM = rs.distance[i] - startDistRaw;
-        if (spanM > expectM * 1.45 + 160) break;
-        const [la, ln] = rs.latlng[i];
+      // Allow wider search span when using opposite-direction stream (e.g. Watopia Sprint 360m vs Rev 200m)
+      const maxSearchSpanM = usingOppStream
+        ? Math.max(expectM * 2.2 + 220, 650)
+        : expectM * 1.48 + 180;
+
+      for (let i = bestStartIdx + 1; i < latlng.length; i++) {
+        const spanM = distArr[i] - startDistRaw;
+        if (spanM > maxSearchSpanM) break;
+        const [la, ln] = latlng[i];
         const dm = Math.hypot((la - eLat) * 111000, (ln - eLng) * 111000 * cosLat);
         if (dm < bestEndM) {
           bestEndM = dm;
@@ -738,31 +909,74 @@ function detectArchSegmentsFromStream(
         }
       }
 
-      if (bestEndIdx > bestStartIdx && bestEndM <= 26) {
-        const matchedSpanM = rs.distance[bestEndIdx] - startDistRaw;
-        if (Math.abs(matchedSpanM - expectM) <= Math.max(95, expectM * 0.3)) {
-          const endKm = Math.min(totalKm, (rs.distance[bestEndIdx] * scaleToRoute) / 1000);
-          const alreadyNear = found.some(
-            (f) => Math.abs(f.fromKm - startKm) < 0.22 && Math.abs(f.toKm - endKm) < 0.22
-          );
-          if (!alreadyNear && endKm > startKm + 0.04) {
-            const rawType = seg.type ?? 'segment';
-            const type: RouteSegmentInfo['type'] =
-              seg.slug === 'fuego-flats-rev' || seg.slug === 'prime' || rawType === 'sprint'
-                ? 'sprint'
-                : rawType === 'climb'
-                ? 'climb'
-                : 'segment';
-            found.push({
-              name: seg.name,
-              slug: seg.slug,
-              type,
-              fromKm: Number(startKm.toFixed(3)),
-              toKm: Number(endKm.toFixed(3)),
-              lengthM: Math.max(50, Math.round((endKm - startKm) * 1000)),
-              avgIncline: seg.avgIncline ?? (type === 'climb' ? 5.0 : 0.2),
-            });
+      if (bestEndIdx > bestStartIdx && bestEndM <= tolM) {
+        const matchedSpanM = distArr[bestEndIdx] - startDistRaw;
+        const endKm = Math.min(totalKm, (distArr[bestEndIdx] * scaleToRoute) / 1000);
+        const spanOk = Math.abs(matchedSpanM - expectM) <= Math.max(105, expectM * 0.34);
+        if (spanOk) {
+          pushDetected(seg, startKm, endKm);
+          matchedForSeg = true;
+        } else if (usingOppStream && isDeclared && matchedSpanM > expectM * 0.5) {
+          // Anchor at finish arch with official segment length (e.g. Watopia Sprint Rev 200m vs forward 360m)
+          pushDetected(seg, Math.max(0, endKm - expectKm), endKm);
+          matchedForSeg = true;
+        }
+      } else if (
+        isClosedLoop &&
+        maxStreamM - startDistRaw <= maxSearchSpanM &&
+        maxStreamM - startDistRaw >= expectM * 0.55
+      ) {
+        // Check finish-banner wrap-around (sprint/KOM finishing right at the route's lap finish arch!)
+        let wrapEndM = Infinity;
+        const tailCheckIndices = [0, 1, 2, latlng.length - 1, latlng.length - 2].filter(
+          (idx) => idx >= 0 && idx < latlng.length
+        );
+        for (const idx of tailCheckIndices) {
+          const [la, ln] = latlng[idx];
+          const dm = Math.hypot((la - eLat) * 111000, (ln - eLng) * 111000 * cosLat);
+          if (dm < wrapEndM) wrapEndM = dm;
+        }
+        if (wrapEndM <= tolM + 8) {
+          const adjStartKm = usingOppStream
+            ? Math.max(0, totalKm - expectKm)
+            : startKm;
+          pushDetected(seg, adjStartKm, totalKm);
+          matchedForSeg = true;
+        }
+      }
+    }
+
+    // Fallback for officially declared segments where only the central sprint banner arch touches the route
+    // (e.g. Boardwalk Sprint on Makuri Madness, Marina Sprint Rev at Casse-Pattes finish, Alley Sprint at 0km)
+    if (!matchedForSeg && isDeclared && seg.type !== 'climb') {
+      let bestArchM = Infinity;
+      let bestArchIdx = -1;
+      for (let i = 0; i < latlng.length; i++) {
+        const [la, ln] = latlng[i];
+        const dEnd = Math.hypot((la - eLat) * 111000, (ln - eLng) * 111000 * cosLat);
+        const dStart = Math.hypot((la - sLat) * 111000, (ln - sLng) * 111000 * cosLat);
+        const d = Math.min(dEnd, dStart);
+        if (d < bestArchM) {
+          bestArchM = d;
+          bestArchIdx = i;
+        }
+      }
+      if (bestArchIdx >= 0 && bestArchM <= 45) {
+        const archKm = (distArr[bestArchIdx] * scaleToRoute) / 1000;
+        if (archKm < 0.09) {
+          // Banner sits right at 0.0 km / lap finish banner:
+          const [la0, ln0] = latlng[0];
+          const dStart0 = Math.hypot((la0 - sLat) * 111000, (ln0 - sLng) * 111000 * cosLat);
+          const dEnd0 = Math.hypot((la0 - eLat) * 111000, (ln0 - eLng) * 111000 * cosLat);
+          if (!isClosedLoop || (dStart0 <= dEnd0 + 8 && !usingOppStream)) {
+            pushDetected(seg, 0, Math.min(totalKm, expectKm));
+          } else {
+            pushDetected(seg, Math.max(0, totalKm - expectKm), totalKm);
           }
+        } else if (archKm >= expectKm * 0.75) {
+          pushDetected(seg, Math.max(0, archKm - expectKm), archKm);
+        } else {
+          pushDetected(seg, archKm, Math.min(totalKm, archKm + expectKm));
         }
       }
     }
@@ -888,19 +1102,18 @@ let cachedCatalog: ZwiftRouteCatalogItem[] | null = null;
 
 export function listAllZwiftRoutes(): ZwiftRouteCatalogItem[] {
   if (cachedCatalog) return cachedCatalog;
-  const existingIds = new Set(routes.map((r) => r.id));
-  const baseItems: ZwiftRouteCatalogItem[] = routes
-    .filter((r) => Boolean(r.name))
-    .map((r) => ({
-      id: r.id ?? 0,
-      name: r.name,
-      slug: r.slug ?? '',
-      world: WORLD_DISPLAY[r.world] || r.world || 'Watopia',
-      totalKm: Number((r.distance || 0).toFixed(2)),
-      elevationM: Math.round(r.elevation ?? 0),
-      lap: Boolean(r.lap),
-      hasRealProfile: Boolean(r.slug && routeStreamMap[r.slug]?.altitude?.length),
-    }));
+  const cyclingOnly = routes.filter((r) => Boolean(r.name) && isCyclingRoute(r));
+  const existingIds = new Set(cyclingOnly.map((r) => r.id));
+  const baseItems: ZwiftRouteCatalogItem[] = cyclingOnly.map((r) => ({
+    id: r.id ?? 0,
+    name: r.name,
+    slug: r.slug ?? '',
+    world: WORLD_DISPLAY[r.world] || r.world || 'Watopia',
+    totalKm: Number((r.distance || 0).toFixed(2)),
+    elevationM: Math.round(r.elevation ?? 0),
+    lap: Boolean(r.lap),
+    hasRealProfile: Boolean(r.slug && routeStreamMap[r.slug]?.altitude?.length),
+  }));
   for (const extra of EXTRA_ZWIFT_ROUTES) {
     if (!existingIds.has(extra.id)) {
       baseItems.push({
@@ -921,52 +1134,126 @@ export function listAllZwiftRoutes(): ZwiftRouteCatalogItem[] {
   return cachedCatalog;
 }
 
-export function findZwiftRoute(query: { id?: number; name?: string }): ResolvedZwiftRoute | null {
-  const norm = query.name ? normalizeName(query.name) : '';
+export function findZwiftRoute(query: {
+  id?: number;
+  name?: string;
+  world?: string;
+}): ResolvedZwiftRoute | null {
+  const rawName = (query.name ?? '').trim();
+  const norm = rawName ? normalizeName(rawName) : '';
+  const aliasedNorm = ZWIFT_ROUTE_NAME_ALIASES[norm] ?? norm;
+  const queryIsRev = rawName ? isReverseRouteName(rawName) : false;
+  const worldSlug = resolveWorldSlugHint(query.world);
+
+  // 1. Exact numeric Route ID match first
   let match = query.id ? routes.find((r) => r.id === query.id) : undefined;
-  // Exact name match first (across both zwift-data and EXTRA_ZWIFT_ROUTES before fuzzy matching)
-  if (!match && norm) {
-    match = routes.find((r) => normalizeName(r.name) === norm);
-  }
-  const exactExtra =
-    !match
-      ? (query.id ? EXTRA_ZWIFT_ROUTES.find((r) => r.id === query.id) : undefined) ||
-        (norm ? EXTRA_ZWIFT_ROUTES.find((r) => normalizeName(r.name) === norm) : undefined)
-      : undefined;
+  let exactExtra = !match && query.id ? EXTRA_ZWIFT_ROUTES.find((r) => r.id === query.id) : undefined;
+
+  const searchInPool = (pool: typeof routes): (typeof routes)[number] | undefined => {
+    if (!norm) return undefined;
+    const worldPool = worldSlug ? pool.filter((r) => r.world === worldSlug) : pool;
+    const poolsToTry = worldSlug && worldPool.length > 0 ? [worldPool, pool] : [pool];
+
+    for (const p of poolsToTry) {
+      // Exact normalized name match (respecting forward vs reverse)
+      const exact = p.find(
+        (r) =>
+          (normalizeName(r.name) === norm || normalizeName(r.name) === aliasedNorm) &&
+          isReverseRouteName(r.name) === queryIsRev
+      );
+      if (exact) return exact;
+
+      // World-prefix-stripped exact match (e.g. "Hilly Route" -> "Watopia Hilly Route", "Loop" + world=London -> "London Loop")
+      const strippedQuery = stripWorldPrefixNormalized(rawName, worldSlug ?? undefined);
+      if (strippedQuery) {
+        const strippedMatches = p.filter(
+          (r) =>
+            isReverseRouteName(r.name) === queryIsRev &&
+            stripWorldPrefixNormalized(r.name, r.world) === strippedQuery
+        );
+        if (strippedMatches.length === 1) return strippedMatches[0];
+        if (strippedMatches.length > 1) {
+          return (
+            (worldSlug ? strippedMatches.find((r) => r.world === worldSlug) : undefined) ||
+            strippedMatches.find((r) => r.world === 'watopia') ||
+            strippedMatches[0]
+          );
+        }
+      }
+    }
+
+    // Substring fallback — strictly enforcing Forward vs Reverse direction & shortest name delta
+    for (const p of poolsToTry) {
+      const dirFiltered = p.filter((r) => isReverseRouteName(r.name) === queryIsRev);
+      const subMatches = dirFiltered.filter((r) => {
+        const rn = normalizeName(r.name);
+        return rn.includes(aliasedNorm) || aliasedNorm.includes(rn);
+      });
+      if (subMatches.length > 0) {
+        subMatches.sort(
+          (a, b) =>
+            Math.abs(normalizeName(a.name).length - aliasedNorm.length) -
+            Math.abs(normalizeName(b.name).length - aliasedNorm.length)
+        );
+        return subMatches[0];
+      }
+    }
+    return undefined;
+  };
 
   if (!match && !exactExtra && norm) {
-    match = routes.find(
-      (r) => normalizeName(r.name).includes(norm) || norm.includes(normalizeName(r.name))
+    exactExtra = EXTRA_ZWIFT_ROUTES.find(
+      (r) =>
+        (normalizeName(r.name) === norm || normalizeName(r.name) === aliasedNorm) &&
+        isReverseRouteName(r.name) === queryIsRev
     );
+  }
+
+  // Always search cycling routes before run-only routes so "Flat Route" never picks "Flat Route Run"!
+  if (!match && !exactExtra && norm) {
+    const cyclingPool = routes.filter((r) => isCyclingRoute(r));
+    match = searchInPool(cyclingPool);
+  }
+
+  if (!match && !exactExtra && norm) {
+    const extraCandidates = EXTRA_ZWIFT_ROUTES.filter(
+      (r) =>
+        isReverseRouteName(r.name) === queryIsRev &&
+        (normalizeName(r.name).includes(aliasedNorm) || aliasedNorm.includes(normalizeName(r.name)))
+    );
+    if (extraCandidates.length > 0) {
+      extraCandidates.sort(
+        (a, b) =>
+          Math.abs(normalizeName(a.name).length - aliasedNorm.length) -
+          Math.abs(normalizeName(b.name).length - aliasedNorm.length)
+      );
+      exactExtra = extraCandidates[0];
+    }
+  }
+
+  if (!match && !exactExtra && norm) {
+    match = searchInPool(routes);
   }
 
   // Fallback to recent/event-only EXTRA_ZWIFT_ROUTES if not yet in zwift-data
   if (!match) {
-    const extraMatch =
-      exactExtra ||
-      (norm
-        ? EXTRA_ZWIFT_ROUTES.find((r) => {
-            const eNorm = normalizeName(r.name);
-            return eNorm.includes(norm) || norm.includes(eNorm);
-          })
-        : undefined);
-    if (extraMatch) {
+    if (exactExtra) {
       return {
-        id: extraMatch.id,
-        name: extraMatch.name,
-        world: WORLD_DISPLAY[extraMatch.world] || extraMatch.world,
-        totalKm: extraMatch.distance,
-        leadInKm: extraMatch.leadInDistance,
-        leadInFreeRideKm: extraMatch.leadInDistanceFreeRide,
-        leadInElevationM: Math.round(extraMatch.elevation * 0.35),
-        leadInElevationFreeRideM: Math.round(extraMatch.elevation * 0.35),
-        elevationM: extraMatch.elevation,
-        lap: extraMatch.lap,
-        segments: extraMatch.segments,
+        id: exactExtra.id,
+        name: exactExtra.name,
+        world: WORLD_DISPLAY[exactExtra.world] || exactExtra.world,
+        totalKm: exactExtra.distance,
+        leadInKm: exactExtra.leadInDistance,
+        leadInFreeRideKm: exactExtra.leadInDistanceFreeRide,
+        leadInElevationM: Math.round(exactExtra.elevation * 0.35),
+        leadInElevationFreeRideM: Math.round(exactExtra.elevation * 0.35),
+        elevationM: exactExtra.elevation,
+        lap: exactExtra.lap,
+        segments: exactExtra.segments,
         baselineProfile: buildBaselineProfile(
-          extraMatch.distance,
-          extraMatch.elevation,
-          extraMatch.segments
+          exactExtra.distance,
+          exactExtra.elevation,
+          exactExtra.segments
         ),
       };
     }
@@ -976,13 +1263,35 @@ export function findZwiftRoute(query: { id?: number; name?: string }): ResolvedZ
   const totalKm = Math.max(1, match.distance || 20);
   const routeSegs: RouteSegmentInfo[] = (match.segmentsOnRoute ?? []).map((entry) => {
     const seg = segmentBySlug.get(entry.segment);
-    const lengthM = Math.max(
-      50,
-      Math.round((entry.to - entry.from) * 1000) || Math.round((seg?.distance ?? 0.4) * 1000)
-    );
+    const rawSpanKm = Math.max(0, entry.to - entry.from);
     const rawType = seg?.type ?? 'segment';
     const type: RouteSegmentInfo['type'] =
-      entry.segment === 'fuego-flats-rev' || entry.segment === 'prime' || rawType === 'sprint' ? 'sprint' : rawType === 'climb' ? 'climb' : 'segment';
+      entry.segment === 'fuego-flats-rev' ||
+      entry.segment === 'prime' ||
+      entry.segment === 'prime-rev' ||
+      rawType === 'sprint'
+        ? 'sprint'
+        : rawType === 'climb'
+          ? 'climb'
+          : 'segment';
+    // Full-circuit lap timing entries (e.g. hilly-loop 0->9.1km, jarvis-lap 19.3->24.1km)
+    // should render as a 50m loop banner marker rather than coloring the entire multi-km lap!
+    if (type === 'segment' && rawSpanKm > 1.2) {
+      const bannerKm = entry.to > 0.2 ? Math.min(totalKm, entry.to) : totalKm;
+      return {
+        name: seg?.name ?? entry.segment,
+        slug: entry.segment,
+        type: 'segment',
+        fromKm: Number(Math.max(0, bannerKm - 0.05).toFixed(3)),
+        toKm: Number(bannerKm.toFixed(3)),
+        lengthM: 50,
+        avgIncline: seg?.avgIncline ?? 0,
+      };
+    }
+    const lengthM = Math.max(
+      50,
+      Math.round(rawSpanKm * 1000) || Math.round((seg?.distance ?? 0.4) * 1000)
+    );
     return {
       name: seg?.name ?? entry.segment,
       slug: entry.segment,
@@ -995,18 +1304,23 @@ export function findZwiftRoute(query: { id?: number; name?: string }): ResolvedZ
   });
 
   const existingSlugs = new Set(routeSegs.map((s) => s.slug));
+  const declaredSlugs = new Set<string>(
+    Array.isArray(match.segments) ? [...match.segments] : []
+  );
   const curated = match.slug ? CURATED_MISSING_ROUTE_SEGMENTS[match.slug] : undefined;
   const curatedLap = curated
     ? curated.lapSegments.filter((c) => !existingSlugs.has(c.slug))
     : [];
   const primarySegments = [...routeSegs, ...curatedLap];
   const extraArches = match.slug
-    ? detectArchSegmentsFromStream(match.slug, match.world, existingSlugs, totalKm).filter(
+    ? detectArchSegmentsFromStream(match.slug, match.world, declaredSlugs, totalKm).filter(
         (cand) =>
           !primarySegments.some(
             (p) =>
-              (p.slug === cand.slug || Math.abs(p.toKm - cand.toKm) < 0.25) &&
-              Math.abs(p.fromKm - cand.fromKm) < 0.35
+              (p.slug === cand.slug && Math.abs(p.fromKm - cand.fromKm) < 0.45) ||
+              (p.type === cand.type &&
+                Math.abs(p.fromKm - cand.fromKm) < 0.22 &&
+                Math.abs(p.toKm - cand.toKm) < 0.22)
           )
       )
     : [];

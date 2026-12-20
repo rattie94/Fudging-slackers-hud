@@ -130,7 +130,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
   wsConnected,
   apiBase,
   ble,
-  initialTab = 'windows',
+  initialTab = 'about',
   standaloneWindow = false,
   openPanelsFallback,
   onTogglePanelFallback,
@@ -664,7 +664,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono-tabular text-white font-semibold">
-                      v{updateInfo?.currentVersion || '1.1.3'}
+                      v{updateInfo?.currentVersion || '1.1.4'}
                     </span>
                     <button
                       type="button"
@@ -2145,7 +2145,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
 
       {/* Clean Brand Footer */}
       <div className="border-t border-white/10 bg-black/35 px-4 py-2 text-center text-[10px] text-white/60 tracking-wide">
-        Fudging Slacker Hud v{updateInfo?.currentVersion || '1.1.3'} &nbsp;·&nbsp; Standalone Zwift Telemetry &amp; Chase Overlay
+        Fudging Slacker Hud v{updateInfo?.currentVersion || '1.1.4'} &nbsp;·&nbsp; Standalone Zwift Telemetry &amp; Chase Overlay
       </div>
     </div>
   );

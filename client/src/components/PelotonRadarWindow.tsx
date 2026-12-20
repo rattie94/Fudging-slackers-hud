@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Palette, Pin, PinOff, RefreshCw, X } from 'lucide-react';
-import type { ChaseTelemetry, SauceNearbyRider } from '../types';
+import type { ChaseTelemetry, FsNearbyRider } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
 import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
 import { getReadableTextShadow, hexToRgba, useGlobalHudPrefs, usePanelTheme } from '../utils/panelTheme';
@@ -81,9 +81,9 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
 
   const nearby = telemetry.nearby ?? [];
   const watchingIdx = nearby.findIndex((r) => Boolean(r.isWatching));
-  let watchedRow: SauceNearbyRider;
-  let aheadList: SauceNearbyRider[] = [];
-  let behindList: SauceNearbyRider[] = [];
+  let watchedRow: FsNearbyRider;
+  let aheadList: FsNearbyRider[] = [];
+  let behindList: FsNearbyRider[] = [];
 
   if (watchingIdx >= 0) {
     watchedRow = nearby[watchingIdx];
@@ -107,13 +107,13 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
 
   const positionedRiders = useMemo(() => {
     const MIN_GAP_PX = 62, MAX_SPAN_PX = 285, PX_PER_METER = 18;
-    const getSignedM = (r: SauceNearbyRider, fallbackSign: number): number => {
+    const getSignedM = (r: FsNearbyRider, fallbackSign: number): number => {
       if (r.gapMeters !== undefined && r.gapMeters !== 0) return r.gapMeters;
       if (r.gapSec !== 0) return -r.gapSec * refSpeedMps;
       return fallbackSign * 0.4;
     };
     const aheadClosestFirst = [...aheadList].reverse();
-    const aheadPlaced: Array<{ rider: SauceNearbyRider; x: number; gapFromPrevM: number; opacity: number }> = [];
+    const aheadPlaced: Array<{ rider: FsNearbyRider; x: number; gapFromPrevM: number; opacity: number }> = [];
     let prevX = 0, prevM = 0;
     for (const r of aheadClosestFirst) {
       const rawM = Math.max(prevM + 0.2, Math.abs(getSignedM(r, 1)));
@@ -124,7 +124,7 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
       prevX = x; prevM = rawM;
     }
     const behindClosestFirst = [...behindList].reverse();
-    const behindPlaced: Array<{ rider: SauceNearbyRider; x: number; gapFromPrevM: number; opacity: number }> = [];
+    const behindPlaced: Array<{ rider: FsNearbyRider; x: number; gapFromPrevM: number; opacity: number }> = [];
     prevX = 0; prevM = 0;
     for (const r of behindClosestFirst) {
       const rawM = Math.max(prevM + 0.2, Math.abs(getSignedM(r, -1)));
@@ -143,7 +143,7 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
   }, [aheadList, behindList, watchedRow, refSpeedMps]);
 
   const e = React.createElement;
-  const renderBubble = (r: SauceNearbyRider, isCenter: boolean) => {
+  const renderBubble = (r: FsNearbyRider, isCenter: boolean) => {
     const tone = getBubbleTone(r.wkg, isCenter);
     const shortName = getShortLabel(r.fullName);
     const showPhoto = Boolean(r.avatarUrl && !failedAvatars[r.avatarUrl]);

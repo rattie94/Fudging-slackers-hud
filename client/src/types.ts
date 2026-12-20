@@ -1,4 +1,4 @@
-export type TelemetrySource = 'simulator' | 'zwift' | 'sauce-bridge' | 'manual';
+export type TelemetrySource = 'simulator' | 'zwift' | 'fs-bridge' | 'manual';
 
 export type RacePhase = 'MANUAL' | 'PRE_TARGET' | 'TARGET_OUT_CHASER_WAITING' | 'RACING';
 
@@ -69,7 +69,7 @@ export interface ActivePowerUpInfo {
   durationSec: number;
 }
 
-export interface SauceNearbyRider {
+export interface FsNearbyRider {
   athleteId: number;
   fullName: string;
   pen: string;
@@ -313,7 +313,7 @@ export interface ChaseTelemetry {
       eventSubgroupId?: number;
     };
   };
-  nearby: SauceNearbyRider[];
+  nearby: FsNearbyRider[];
   peloton?: PelotonSummary;
   chat?: ChatMessage[];
   route: RouteTelemetry;

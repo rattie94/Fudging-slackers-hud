@@ -189,7 +189,7 @@ export function decryptZwiftPacket(opts: {
  * Standalone Zwift Game Relay Spectator Client (TCP 3023 + UDP 3022 + AES-128-GCM).
  * Uses the secondary Monitor Zwift account to spectate any rider and stream live
  * PlayerStates for every nearby rider in their peloton directly into Fudging Slacker Hud
- * without requiring Sauce for Zwift.
+ * directly into Fudging Slacker Hud.
  */
 export class ZwiftGameRelay {
   private aesKey: Buffer | null = null;

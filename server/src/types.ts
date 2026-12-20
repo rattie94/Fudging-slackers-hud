@@ -1,6 +1,6 @@
-export type TelemetrySource = 'simulator' | 'zwift' | 'sauce-bridge' | 'manual';
+export type TelemetrySource = 'simulator' | 'zwift' | 'fs-bridge' | 'manual';
 
-export interface SauceAthlete {
+export interface FsAthlete {
   id: number;
   firstName: string;
   lastName: string;
@@ -26,7 +26,7 @@ export interface SauceAthlete {
   };
 }
 
-export interface SauceGroup {
+export interface FsGroup {
   id: string;
   label: string;
   pen: string;
@@ -55,7 +55,7 @@ export interface ActivePowerUpInfo {
   durationSec: number;
 }
 
-export interface SauceNearbyRider {
+export interface FsNearbyRider {
   athleteId: number;
   fullName: string;
   pen: string;
@@ -360,9 +360,9 @@ export interface ChaseTelemetry {
     progressPct: number;
   };
   timingRows: TimingRow[];
-  watching: SauceAthlete;
-  groups: SauceGroup[];
-  nearby: SauceNearbyRider[];
+  watching: FsAthlete;
+  groups: FsGroup[];
+  nearby: FsNearbyRider[];
   peloton?: PelotonSummary;
   chat?: ChatMessage[];
   route: RouteTelemetry;

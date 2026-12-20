@@ -6,10 +6,10 @@ import cors from 'cors';
 import { ChaseEngine } from './chase/engine.js';
 import { ZwiftApiProvider } from './providers/zwift.js';
 import { ZwiftLogWatcher } from './providers/zwiftLog.js';
-import { SauceBridgeProvider } from './providers/sauceBridge.js';
+import { FudgingSlackersBridgeProvider } from './providers/fsBridge.js';
 import { NetSyncProvider } from './providers/netSync.js';
 import { LocalStore } from './storage/store.js';
-import { SauceWsHub } from './ws/hub.js';
+import { FudgingSlackersWsHub } from './ws/hub.js';
 import { createApiRouter } from './routes/api.js';
 
 export interface StartedServer {
@@ -40,11 +40,11 @@ export function startApiServer(options?: {
   });
   engine.setIdleState();
   engine.resetTacticalSession();
-  const wsHub = new SauceWsHub(httpServer, engine);
+  const wsHub = new FudgingSlackersWsHub(httpServer, engine);
 
   const broadcast = () => wsHub.broadcast();
   const zwiftProvider = new ZwiftApiProvider(engine, broadcast);
-  const sauceBridge = new SauceBridgeProvider(engine, broadcast);
+  const fsBridge = new FudgingSlackersBridgeProvider(engine, broadcast);
   const netSync = new NetSyncProvider(engine, broadcast);
   const savedLogPath = store.getState().preferences?.customLogPath;
   const zwiftLogWatcher = new ZwiftLogWatcher(engine, broadcast, savedLogPath);
@@ -52,7 +52,7 @@ export function startApiServer(options?: {
 
   app.use(
     '/api',
-    createApiRouter(engine, zwiftProvider, zwiftLogWatcher, sauceBridge, netSync, store, broadcast, () =>
+    createApiRouter(engine, zwiftProvider, zwiftLogWatcher, fsBridge, netSync, store, broadcast, () =>
       wsHub.getClientCount()
     )
   );
@@ -78,7 +78,7 @@ export function startApiServer(options?: {
       clearInterval(tickInterval);
       zwiftLogWatcher.stop();
       zwiftProvider.disconnect();
-      sauceBridge.disconnect(false);
+      fsBridge.disconnect(false);
       netSync.disconnect();
       wsHub.close();
       reject(err);
@@ -86,7 +86,7 @@ export function startApiServer(options?: {
     httpServer.listen(PORT, () => {
       const addr = httpServer.address();
       const boundPort = typeof addr === 'object' && addr ? addr.port : PORT;
-      console.log(`Zwift Chase Local API listening on http://localhost:${boundPort}`);
+      console.log(`Fudging Slacker Hud Local API listening on http://localhost:${boundPort}`);
       console.log(`Live WebSocket stream at ws://localhost:${boundPort}/api/ws/events`);
 
       // Auto-connect saved Zwift login if enabled
@@ -117,7 +117,7 @@ export function startApiServer(options?: {
             clearInterval(tickInterval);
             zwiftLogWatcher.stop();
             zwiftProvider.disconnect();
-            sauceBridge.disconnect(false);
+            fsBridge.disconnect(false);
             netSync.disconnect();
             wsHub.close();
             httpServer.close(() => res());

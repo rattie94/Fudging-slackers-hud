@@ -2,9 +2,9 @@ import type { ChaseEngine } from '../chase/engine.js';
 import type {
   PelotonGroup,
   PelotonRadarDot,
-  SauceAthlete,
-  SauceGroup,
-  SauceNearbyRider,
+  FsAthlete,
+  FsGroup,
+  FsNearbyRider,
   ZwiftEventInfo,
   ZwiftEventSubgroup,
 } from '../types.js';
@@ -531,7 +531,7 @@ export class ZwiftApiProvider {
     const filterByRoadId = wRoadId !== undefined && wRoadId > 0 && sameRoadCount >= 3;
 
     let draftersAhead = 0;
-    const scored: Array<SauceNearbyRider & { absDistM: number; isAhead: boolean }> = [];
+    const scored: Array<FsNearbyRider & { absDistM: number; isAhead: boolean }> = [];
 
     for (const { state: ps } of allLive) {
       const id = ps.id!;
@@ -795,7 +795,7 @@ export class ZwiftApiProvider {
       watchedProf?.fullName ||
       this.activeWatchedName ||
       tel.watching.fullName;
-    const watchedRow: SauceNearbyRider = {
+    const watchedRow: FsNearbyRider = {
       athleteId: watchedId ?? tel.watching.id,
       fullName: watchedFullName,
       pen: tel.watching.pen.replace(/^PEN\s+/i, ''),
@@ -1595,7 +1595,7 @@ export class ZwiftApiProvider {
 
   /**
    * Allows pushing live telemetry directly from a local Zwift UDP/protobuf packet
-   * sniffer or Companion relay into the Sauce-compatible engine.
+   * sniffer or Companion relay into the Fudging Slackers engine.
    */
   public ingestTelemetryFrame(frame: {
     athlete?: {
@@ -1605,15 +1605,15 @@ export class ZwiftApiProvider {
       fullName?: string;
       weightKg?: number | null;
     };
-    chaser?: Partial<SauceAthlete['state']> & { pen?: string };
-    groups?: SauceGroup[];
+    chaser?: Partial<FsAthlete['state']> & { pen?: string };
+    groups?: FsGroup[];
     gapSec?: number;
     closingSecPerKm?: number;
     courseRemainingKm?: number;
     courseTotalKm?: number;
   }) {
     const current = this.engine.getTelemetry();
-    const nextWatching: SauceAthlete = {
+    const nextWatching: FsAthlete = {
       ...current.watching,
       ...(frame.athlete?.id !== undefined ? { id: frame.athlete.id } : {}),
       ...(frame.athlete?.firstName !== undefined ? { firstName: frame.athlete.firstName } : {}),
@@ -2110,7 +2110,7 @@ export class ZwiftApiProvider {
       this.nearbyStateCache.set(id, { st, fetchedAt: nowMs });
     }
 
-    const liveEntries: Array<SauceNearbyRider & { sortDistM: number; priority: number }> = [];
+    const liveEntries: Array<FsNearbyRider & { sortDistM: number; priority: number }> = [];
 
     for (const cand of toConsider) {
       const cached = this.nearbyStateCache.get(cand.id);
@@ -2194,7 +2194,7 @@ export class ZwiftApiProvider {
           ? Number((watchedPower / 75).toFixed(1))
           : null;
 
-    const watchedEntry: SauceNearbyRider = {
+    const watchedEntry: FsNearbyRider = {
       athleteId: watched.id,
       fullName: watched.fullName,
       pen: watched.pen,

@@ -1,4 +1,4 @@
-# Zwift Chase Standalone API & Floating Overlay
+# Fudging Slacker Hud — Standalone Zwift Tactical & Chase Overlay
 
 A 100% independent local Zwift telemetry API (`http://localhost:1080` + `ws://localhost:1080/api/ws/events`) and floating always-on-top F1-style chase timing HUD.
 

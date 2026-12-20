@@ -18,7 +18,7 @@ interface IncomingWsMsg {
   };
 }
 
-export class SauceWsHub {
+export class FudgingSlackersWsHub {
   private wss: WebSocketServer;
   private clients = new Set<ClientState>();
 

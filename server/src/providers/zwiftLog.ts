@@ -299,7 +299,11 @@ export class ZwiftLogWatcher {
       const routeName = cpMatch[3].trim();
       this.snapshot.detectedRoute = routeName;
       this.snapshot.detectedCheckpoint = { current, total };
-      this.engine.applyZwiftRoute({ name: routeName }, current, total);
+      this.engine.applyZwiftRoute(
+        { name: routeName, world: this.snapshot.detectedWorld ?? undefined },
+        current,
+        total
+      );
       updated = true;
     } else {
       const routeIdMatch =
@@ -318,13 +322,17 @@ export class ZwiftLogWatcher {
           this.engine.applyZwiftRoute({
             id: routeIdMatch ? Number(routeIdMatch[1]) : undefined,
             name: routeName,
+            world: this.snapshot.detectedWorld ?? undefined,
           });
           updated = true;
         }
       } else if (routeIdMatch) {
         const routeId = Number(routeIdMatch[1]);
         if (routeId > 0) {
-          this.engine.applyZwiftRoute({ id: routeId });
+          this.engine.applyZwiftRoute({
+            id: routeId,
+            world: this.snapshot.detectedWorld ?? undefined,
+          });
           updated = true;
         }
       }

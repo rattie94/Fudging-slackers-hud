@@ -1,13 +1,13 @@
 import WebSocket from 'ws';
 import type { ChaseEngine } from '../chase/engine.js';
-import type { SauceGroup, SauceNearbyRider } from '../types.js';
+import type { FsGroup, FsNearbyRider } from '../types.js';
 
 /**
- * Optional Sauce4Zwift Local WebSocket Bridge (e.g. ws://127.0.0.1:1080/api/ws/events).
- * Subscribes to Sauce4Zwift's live `nearby`, `groups`, and `athlete/watching` feeds so
- * users who already run Sauce4Zwift can also mirror the full peloton directly into Fudging Slacker Hud.
+ * Optional Fudging Slackers Local WebSocket Bridge (e.g. ws://127.0.0.1:1080/api/ws/events).
+ * Subscribes to live `nearby`, `groups`, and `athlete/watching` feeds so another local
+ * Fudging Slackers HUD node can mirror the full peloton directly into Fudging Slacker Hud.
  */
-export class SauceBridgeProvider {
+export class FudgingSlackersBridgeProvider {
   private ws: WebSocket | null = null;
   private upstreamUrl: string | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
@@ -47,13 +47,14 @@ export class SauceBridgeProvider {
     }
     this.connected = false;
     this.upstreamUrl = null;
-    if (resetStatus && this.engine.getStatus().source === 'sauce-bridge') {
+    if (resetStatus && this.engine.getStatus().source === 'fs-bridge') {
       this.engine.setStatus({
-        source: 'simulator',
-        connected: true,
-        message: 'Live race simulator active',
+        source: 'manual',
+        connected: false,
+        message: 'Waiting for Zwift — start a ride to stream live data',
         upstreamUrl: null,
       });
+      this.engine.setIdleState();
       this.onBroadcast();
     }
   }
@@ -66,9 +67,9 @@ export class SauceBridgeProvider {
       this.connected = true;
       this.lastError = null;
       this.engine.setStatus({
-        source: 'sauce-bridge',
+        source: 'fs-bridge',
         connected: true,
-        message: `Sauce Bridge Live (${url})`,
+        message: `Fudging Slackers Bridge Live (${url})`,
         upstreamUrl: url,
         lastUpdateTs: Date.now(),
       });
@@ -117,7 +118,7 @@ export class SauceBridgeProvider {
 
   private handleEvent(event: string, data: unknown) {
     if (event === 'nearby' && Array.isArray(data)) {
-      const mapped: SauceNearbyRider[] = data
+      const mapped: FsNearbyRider[] = data
         .filter((item): item is Record<string, any> => Boolean(item && typeof item === 'object'))
         .map((r) => {
           const st = r.state || {};
@@ -159,7 +160,7 @@ export class SauceBridgeProvider {
     }
 
     if (event === 'groups' && Array.isArray(data)) {
-      const groups: SauceGroup[] = data
+      const groups: FsGroup[] = data
         .filter((g): g is Record<string, any> => Boolean(g && typeof g === 'object'))
         .map((g, idx) => ({
           id: String(g.id ?? idx),

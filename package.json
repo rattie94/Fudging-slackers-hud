@@ -1,8 +1,8 @@
 {
   "name": "zwift-chase-api",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "private": true,
-  "description": "Local Sauce-compatible Zwift telemetry API and F1-style live chase race dashboard",
+  "description": "Fudging Slackers Zwift telemetry API, live peloton relay, and F1-style chase race HUD",
   "scripts": {
     "dev": "concurrently -n API,WEB -c cyan,magenta \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
     "build": "npm --prefix server run build && npm --prefix client run build && npm --prefix desktop run build",

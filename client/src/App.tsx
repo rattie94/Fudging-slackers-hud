@@ -302,7 +302,7 @@ export function App() {
       tabParam === 'windows' ||
       tabParam === 'hotkeys'
         ? tabParam
-        : 'windows';
+        : 'about';
     return (
       <SettingsHubWindow
         telemetry={telemetry}
@@ -642,6 +642,7 @@ export function App() {
             wsConnected={wsConnected}
             apiBase={apiBase || window.location.origin}
             ble={ble}
+            initialTab="about"
             openPanelsFallback={openPanels}
             onTogglePanelFallback={(id) => {
               if (isModPanelId(id)) void handleTogglePanel(id, false);

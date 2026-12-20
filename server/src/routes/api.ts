@@ -6,7 +6,7 @@ import { Router } from 'express';
 import type { ChaseEngine } from '../chase/engine.js';
 import type { ZwiftApiProvider } from '../providers/zwift.js';
 import type { ZwiftLogWatcher } from '../providers/zwiftLog.js';
-import type { SauceBridgeProvider } from '../providers/sauceBridge.js';
+import type { FudgingSlackersBridgeProvider } from '../providers/fsBridge.js';
 import type { NetSyncProvider } from '../providers/netSync.js';
 import type { LocalStore } from '../storage/store.js';
 import { listAllZwiftRoutes } from '../providers/routeCatalog.js';
@@ -29,7 +29,7 @@ export function createApiRouter(
   engine: ChaseEngine,
   zwift: ZwiftApiProvider,
   zwiftLog: ZwiftLogWatcher,
-  sauceBridge: SauceBridgeProvider,
+  fsBridge: FudgingSlackersBridgeProvider,
   netSync: NetSyncProvider,
   store: LocalStore,
   onBroadcast: () => void,
@@ -39,7 +39,7 @@ export function createApiRouter(
 
   router.get('/', (_req, res) => {
     res.json({
-      name: 'Zwift Chase Standalone Local API',
+      name: 'Fudging Slacker Hud Standalone Local API',
       version: '1.1.0',
       websocket: '/api/ws/events',
       wsTopics: ['chase', 'groups', 'athlete/watching', 'status'],
@@ -105,7 +105,7 @@ export function createApiRouter(
     res.json(telemetry);
   });
 
-  // Sauce4Zwift-style RPC routes
+  // Fudging Slackers RPC routes
   router.get('/rpc/v1/getAthlete', (_req, res) => {
     res.json({ success: true, value: engine.getTelemetry().watching });
   });
@@ -298,20 +298,20 @@ export function createApiRouter(
   router.get('/zwift/relay', (_req, res) => {
     res.json({
       relay: zwift.getRelayStatus(),
-      sauceBridge: sauceBridge.getStatus(),
+      fsBridge: fsBridge.getStatus(),
     });
   });
 
-  router.post('/sauce/connect', (req, res) => {
+  router.post('/fs-bridge/connect', (req, res) => {
     const { url } = (req.body ?? {}) as { url?: string };
     const targetUrl = (url || 'ws://127.0.0.1:1080/api/ws/events').trim();
-    sauceBridge.connect(targetUrl);
-    res.json({ success: true, sauceBridge: sauceBridge.getStatus() });
+    fsBridge.connect(targetUrl);
+    res.json({ success: true, fsBridge: fsBridge.getStatus() });
   });
 
-  router.post('/sauce/disconnect', (_req, res) => {
-    sauceBridge.disconnect(true);
-    res.json({ success: true, sauceBridge: sauceBridge.getStatus() });
+  router.post('/fs-bridge/disconnect', (_req, res) => {
+    fsBridge.disconnect(true);
+    res.json({ success: true, fsBridge: fsBridge.getStatus() });
   });
 
   // Local Zwift Log.txt Watcher (Documents/Zwift/Logs/Log.txt)

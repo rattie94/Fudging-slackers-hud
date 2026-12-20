@@ -15,9 +15,9 @@ import type {
   RouteElevationPoint,
   RouteSegmentInfo,
   RouteTelemetry,
-  SauceAthlete,
-  SauceGroup,
-  SauceNearbyRider,
+  FsAthlete,
+  FsGroup,
+  FsNearbyRider,
   SquadMember,
   TacticalAlert,
   TacticalTelemetry,
@@ -422,8 +422,8 @@ export function computeDerivedChase(
 
 export class ChaseEngine {
   private config: ChaseConfig;
-  private groups: SauceGroup[] = [];
-  private nearby: SauceNearbyRider[] = [];
+  private groups: FsGroup[] = [];
+  private nearby: FsNearbyRider[] = [];
   private peloton: PelotonSummary | null = null;
   private chatMessages: ChatMessage[] = [];
   private routeMeta: {
@@ -473,7 +473,7 @@ export class ChaseEngine {
   private altTrackRiderId: number | null = null;
   private lapPhaseOffsetKm: number | null = null;
   private manualRouteLocked = false;
-  private watching: SauceAthlete;
+  private watching: FsAthlete;
   private roster: RosterRider[] = [];
   private matchup: MatchupState = {
     targetRiderId: null,
@@ -1408,11 +1408,11 @@ export class ChaseEngine {
     ];
   }
 
-  public setGroups(groups: SauceGroup[]) {
+  public setGroups(groups: FsGroup[]) {
     this.groups = groups;
   }
 
-  public setNearby(riders: SauceNearbyRider[]) {
+  public setNearby(riders: FsNearbyRider[]) {
     this.nearby = riders;
   }
 
@@ -1576,7 +1576,7 @@ export class ChaseEngine {
   }
 
   public applyZwiftRoute(
-    query: { id?: number; name?: string },
+    query: { id?: number; name?: string; world?: string },
     checkpoint?: number,
     totalCheckpoints?: number,
     isManualOverride = false,
@@ -1590,7 +1590,10 @@ export class ChaseEngine {
       this.manualRouteLocked = true;
     }
 
-    const resolved = findZwiftRoute(query);
+    const resolved = findZwiftRoute({
+      ...query,
+      world: query.world ?? (isManualOverride ? undefined : this.routeMeta.worldName || undefined),
+    });
     if (resolved) {
       const sameRoute = this.routeMeta.routeName === resolved.name;
       const isInAnyEvent = Boolean(
@@ -1884,7 +1887,7 @@ export class ChaseEngine {
     }
   }
 
-  public setWatching(athlete: SauceAthlete) {
+  public setWatching(athlete: FsAthlete) {
     this.watching = athlete;
   }
 
@@ -2296,7 +2299,7 @@ export class ChaseEngine {
     }
   }
 
-  private buildTacticalTelemetry(activeNearby: SauceNearbyRider[]): TacticalTelemetry {
+  private buildTacticalTelemetry(activeNearby: FsNearbyRider[]): TacticalTelemetry {
     const powerW = Math.max(0, Math.round(this.watching.state.power || this.config.powerW || 0));
     const cp = Math.max(120, Math.round(this.cpWattsOverride ?? this.watching.ftp ?? 260));
     const draftPct = Math.max(0, Math.min(40, this.watching.state.draft || 0));
@@ -2348,7 +2351,7 @@ export class ChaseEngine {
     };
   }
 
-  private buildTttState(activeNearby: SauceNearbyRider[]): TttState {
+  private buildTttState(activeNearby: FsNearbyRider[]): TttState {
     const speedKmh = this.watching.state.speed || 35;
     const speedMps = Math.max(5, speedKmh / 3.6);
     const squadNames = new Set(Array.from(this.squadMembers.values()).map((m) => m.name.trim().toLowerCase()));
@@ -2437,7 +2440,7 @@ export class ChaseEngine {
     };
   }
 
-  private buildWatchingAthlete(): SauceAthlete {
+  private buildWatchingAthlete(): FsAthlete {
     const prev = this.watching?.state;
     const isSimSource = this.status.source === 'simulator';
     const isSim = isSimSource && !this.config.paused;
@@ -2477,7 +2480,7 @@ export class ChaseEngine {
     };
   }
 
-  private buildDefaultGroups(): SauceGroup[] {
+  private buildDefaultGroups(): FsGroup[] {
     const derived = computeDerivedChase(this.config);
     return [
       {
@@ -2523,7 +2526,7 @@ export class ChaseEngine {
     }
   }
 
-  private buildSimulatedNearby(): SauceNearbyRider[] {
+  private buildSimulatedNearby(): FsNearbyRider[] {
     const myDist = Math.max(0, this.config.courseTotalKm - this.config.courseKm);
     const myWeight = this.config.riderWeightKg ?? 75;
     const myWkg = Number((this.config.powerW / myWeight).toFixed(1));
@@ -2549,10 +2552,10 @@ export class ChaseEngine {
       { id: 'anvil', dur: 30 },
     ];
 
-    const list: SauceNearbyRider[] = names.map((name, idx) => {
+    const list: FsNearbyRider[] = names.map((name, idx) => {
       const gapOffset = (idx - 3) * 4 + (idx < 3 ? -2 : 2);
       const riderWkg = Number(Math.max(1.2, myWkg + (3 - idx) * 0.2).toFixed(1));
-      let activePowerUp: SauceNearbyRider['activePowerUp'] = null;
+      let activePowerUp: FsNearbyRider['activePowerUp'] = null;
       if (idx === 1 || idx === 4) {
         const pu = simPuCycle[(idx + Math.floor(simClockSec / 35)) % simPuCycle.length];
         const cyclePos = (simClockSec + idx * 9) % 35;
