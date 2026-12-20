@@ -652,8 +652,45 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
                 { label: 'POWER W', key: 'powerW', val: config.powerW },
               ].map((item) => (
                 <label key={item.key} className="block">
-                  <span className="block text-[9px] font-semibold tracking-[0.14em] uppercase text-zinc-500 mb-0.5">
-                    {item.label}
+                  <span className="flex items-center justify-between gap-1 text-[9px] font-semibold tracking-[0.12em] uppercase text-zinc-500 mb-0.5">
+                    <span>{item.label}</span>
+                    {item.key === 'closingSecPerKm' && (
+                      <button
+                        type="button"
+                        onClick={(ev) => {
+                          ev.preventDefault();
+                          const targetDist = Math.max(1, config.courseKm - 1);
+                          const needed = Number((Math.max(0, config.gapSec) / targetDist).toFixed(2));
+                          void onUpdateConfig({ closingSecPerKm: needed });
+                        }}
+                        title="Set closing s/km so C Pen catches D Pen with 1 km to spare"
+                        className="cursor-pointer rounded border border-amber-400/60 bg-amber-500/15 px-1 text-[8px] font-black text-amber-300 hover:bg-amber-500/30"
+                      >
+                        @ -1KM
+                      </button>
+                    )}
+                    {item.key === 'courseKm' && (
+                      <button
+                        type="button"
+                        onClick={(ev) => {
+                          ev.preventDefault();
+                          const nextLocked = !config.courseKmLocked;
+                          void onUpdateConfig(
+                            nextLocked
+                              ? { courseKmLocked: true, courseTotalKm: 100, courseKm: 100 }
+                              : { courseKmLocked: false }
+                          );
+                        }}
+                        title="Toggle between Locked 100 km and Live Route KM"
+                        className={`cursor-pointer rounded border px-1 text-[8px] font-black ${
+                          config.courseKmLocked
+                            ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-300'
+                            : 'border-zinc-700 bg-zinc-900 text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {config.courseKmLocked ? 'LOCK 100' : 'ROUTE KM'}
+                      </button>
+                    )}
                   </span>
                   <input
                     type="number"
@@ -662,12 +699,12 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
                     key={`${item.key}-${Math.round(item.val * 10)}`}
                     onBlur={(e) => {
                       const n = Number(e.target.value);
-                      if (!Number.isNaN(n)) void onUpdateConfig({ [item.key]: n });
+                      if (!Number.isNaN(n)) void onUpdateConfig(item.key === 'courseKm' ? { courseKm: n, courseTotalKm: n, courseKmLocked: true } : { [item.key]: n });
                     }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         const n = Number((e.target as HTMLInputElement).value);
-                        if (!Number.isNaN(n)) void onUpdateConfig({ [item.key]: n });
+                        if (!Number.isNaN(n)) void onUpdateConfig(item.key === 'courseKm' ? { courseKm: n, courseTotalKm: n, courseKmLocked: true } : { [item.key]: n });
                       }
                     }}
                     className="w-full rounded border border-zinc-800 bg-[#0b0910] px-2 py-1 text-xs font-mono-tabular text-zinc-100 focus:border-amber-400 focus:outline-none"

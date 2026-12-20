@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Palette, Pin, PinOff, RefreshCw, Settings, Users, X } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
-import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
+import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
 import { formatMinSecSigned } from '../utils/format';
 import {
   getReadableTextShadow,
@@ -50,13 +50,12 @@ export const GroupsWindow: React.FC<GroupsWindowProps> = ({
   onClose,
 }) => {
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
-  const [styleOpen, setStyleOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [groupsSettings, setGroupsSettings] = useState<GroupsSettings>(loadGroupsSettings);
   const [refreshing, setRefreshing] = useState(false);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const isObs = isObsBroadcastMode();
-  const { barOpen, onContextMenu } = useRightClickBar();
+  const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
   const { prefs } = useGlobalHudPrefs();
   const isImp = prefs.units === 'imperial';
 
@@ -91,10 +90,11 @@ export const GroupsWindow: React.FC<GroupsWindowProps> = ({
   const groups = (telemetry.peloton?.groups ?? []).slice(0, groupsSettings.maxGroups);
   const noBg = theme.bgOpacity <= 1;
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const showBar = !isObs && (barOpen || styleOpen || settingsOpen);
+  const showBar = !isObs && (barOpen || settingsOpen);
 
   return (
     <div
+      onClickCapture={onWindowClick}
       onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
@@ -106,115 +106,47 @@ export const GroupsWindow: React.FC<GroupsWindowProps> = ({
         standaloneWindow ? 'h-screen flex flex-col' : 'flex flex-col'
       }`}
     >
-      {/* Floating FS Top Bar — hidden until Right-Click */}
-      {showBar && (
-        <div
-          style={{
-            backgroundColor: noBg
-              ? 'rgba(20, 6, 27, 0.92)'
-              : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 14)),
-            borderColor: `${theme.borderColor}55`,
-          }}
-          className={`flex items-center justify-between border-b px-2.5 py-1.5 ${
-            standaloneWindow && isElectron ? 'drag-region' : ''
-          }`}
-        >
-          <span
-            style={{ color: theme.accentColor, textShadow }}
-            className="inline-flex items-center gap-1.5 text-[11px] font-black tracking-wider uppercase truncate"
-          >
-            <Users className="h-3.5 w-3.5 text-pink-400 shrink-0" />
-            Groups ({groups.length})
-          </span>
-          <div className="flex items-center gap-1 no-drag shrink-0">
-          {onRefresh && (
-            <button
-              type="button"
-              onClick={() => void handleRefresh()}
-              title="Refresh groups"
-              className="cursor-pointer rounded border border-pink-500/40 bg-[#1b0924] p-1 text-zinc-200 hover:border-emerald-400"
-            >
-              <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setSettingsOpen((o) => !o);
-              setStyleOpen(false);
-            }}
-            title="Groups Settings"
-            className={`cursor-pointer rounded border p-1 transition ${
-              settingsOpen
-                ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                : 'border-pink-500/40 bg-[#1b0924] text-zinc-200 hover:border-amber-400'
-            }`}
-          >
-            <Settings className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setStyleOpen((o) => !o);
-              setSettingsOpen(false);
-            }}
-            title="Colors & Palette Bar"
-            className={`cursor-pointer rounded border p-1 transition ${
-              styleOpen
-                ? 'border-pink-400 bg-pink-500/25 text-pink-200'
-                : 'border-pink-500/40 bg-[#1b0924] text-zinc-200 hover:border-pink-400'
-            }`}
-          >
-            <Palette className="h-3 w-3" />
-          </button>
-          {standaloneWindow && isElectron && (
-            <button
-              type="button"
-              onClick={async () => {
-                const next = !alwaysOnTop;
-                setAlwaysOnTop(next);
-                await window.electronOverlay?.setAlwaysOnTop(next);
-              }}
-              className="cursor-pointer rounded border border-amber-400/50 bg-amber-500/10 p-1 text-amber-300"
-            >
-              {alwaysOnTop ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
-            </button>
-          )}
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="cursor-pointer rounded border border-pink-500/40 bg-[#1b0924] p-1 text-zinc-300 hover:text-red-400"
-            >
-              <X className="h-3 w-3" />
-            </button>
-          )}
-          </div>
-        </div>
-      )}
+      <HudWindowToolbar
+        title="Groups"
+        subtitle={`${groups.length}`}
+        visible={showBar}
+        settingsOpen={settingsOpen}
+        onToggleSettings={() => setSettingsOpen((o) => !o)}
+        onRefresh={onRefresh ? handleRefresh : undefined}
+        refreshing={refreshing}
+        onClose={onClose}
+        standaloneWindow={standaloneWindow}
+        borderColor={theme.borderColor}
+        accentColor={theme.accentColor}
+      />
 
-      {/* Groups Settings Drawer */}
-      {settingsOpen && (
-        <div className="no-drag border-b border-pink-500/35 bg-[#14061b]/96 px-3 py-2 text-[11px] text-zinc-100 space-y-1.5">
-          <label className="flex items-center justify-between gap-2 cursor-pointer">
-            <span>Show Group W/kg</span>
-            <input
-              type="checkbox"
-              checked={groupsSettings.showWkg}
-              onChange={(e) => setGroupsSettings((s) => ({ ...s, showWkg: e.target.checked }))}
-              className="h-4 w-4 accent-pink-500"
-            />
-          </label>
-          <label className="flex items-center justify-between gap-2 cursor-pointer">
-            <span>Show Group Speed</span>
-            <input
-              type="checkbox"
-              checked={groupsSettings.showSpeed}
-              onChange={(e) => setGroupsSettings((s) => ({ ...s, showSpeed: e.target.checked }))}
-              className="h-4 w-4 accent-pink-500"
-            />
-          </label>
-          <div className="flex items-center justify-between gap-2">
+      {/* Unified Groups Settings & Appearance Drawer */}
+      {settingsOpen && !isObs && (
+        <div
+          data-hud-settings="1"
+          className="no-drag border-b border-pink-500/35 bg-[#14061b]/96 p-2.5 text-[11px] text-zinc-100 space-y-2"
+        >
+          <div className="grid grid-cols-2 gap-2">
+            <label className="flex items-center justify-between gap-2 rounded border border-pink-500/20 bg-black/35 px-2 py-1 cursor-pointer">
+              <span>Group W/kg</span>
+              <input
+                type="checkbox"
+                checked={groupsSettings.showWkg}
+                onChange={(e) => setGroupsSettings((s) => ({ ...s, showWkg: e.target.checked }))}
+                className="h-3.5 w-3.5 accent-pink-500"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2 rounded border border-pink-500/20 bg-black/35 px-2 py-1 cursor-pointer">
+              <span>Group Speed</span>
+              <input
+                type="checkbox"
+                checked={groupsSettings.showSpeed}
+                onChange={(e) => setGroupsSettings((s) => ({ ...s, showSpeed: e.target.checked }))}
+                className="h-3.5 w-3.5 accent-pink-500"
+              />
+            </label>
+          </div>
+          <div className="flex items-center justify-between gap-2 px-1">
             <span>Max Groups ({groupsSettings.maxGroups})</span>
             <input
               type="range"
@@ -224,30 +156,31 @@ export const GroupsWindow: React.FC<GroupsWindowProps> = ({
               onChange={(e) =>
                 setGroupsSettings((s) => ({ ...s, maxGroups: Number(e.target.value) }))
               }
-              className="w-24 accent-pink-500"
+              className="w-28 accent-pink-500"
             />
           </div>
-        </div>
-      )}
-
-      {styleOpen && (
-        <div className="p-2 border-b border-pink-500/25">
           <PanelAppearanceBar
             theme={theme}
             onChange={updateTheme}
             onReset={resetTheme}
             borderLabel="Border"
             accentLabel="Your Pack"
+            alwaysOnTop={standaloneWindow && isElectron ? alwaysOnTop : undefined}
+            onTogglePin={
+              standaloneWindow && isElectron
+                ? async () => {
+                    const next = !alwaysOnTop;
+                    setAlwaysOnTop(next);
+                    await window.electronOverlay?.setAlwaysOnTop(next);
+                  }
+                : undefined
+            }
           />
         </div>
       )}
 
       {/* Groups List */}
-      <div
-        className={`flex-1 overflow-y-auto divide-y divide-pink-500/15 ${
-          !showBar && standaloneWindow && isElectron ? 'drag-region' : ''
-        }`}
-      >
+      <div className="flex-1 overflow-y-auto divide-y divide-pink-500/15">
         {groups.length === 0 ? (
           <div
             style={{ textShadow }}

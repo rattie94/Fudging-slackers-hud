@@ -13,7 +13,7 @@ import {
 import type { ChaseTelemetry } from '../types';
 import { FsLogoMark } from './FudgingSlackersDock';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
-import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
+import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
 import {
   getReadableTextShadow,
   hexToRgba,
@@ -120,7 +120,6 @@ export const PowerZonesWindow: React.FC<PowerZonesWindowProps> = ({
 }) => {
   const [settings, setSettings] = useState<PowerZonesSettings>(loadSettings);
   const [settingsOpen, setSettingsOpen] = useState(initialSettingsOpen);
-  const [styleOpen, setStyleOpen] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [zoneSeconds, setZoneSeconds] = useState<number[]>(loadTimeInZones);
@@ -131,7 +130,7 @@ export const PowerZonesWindow: React.FC<PowerZonesWindowProps> = ({
 
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const isObs = isObsBroadcastMode();
-  const { barOpen, onContextMenu } = useRightClickBar();
+  const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
 
   const { theme, updateTheme, resetTheme } = usePanelTheme('powerzones', {
     bgColor: '#120616',
@@ -230,7 +229,7 @@ export const PowerZonesWindow: React.FC<PowerZonesWindowProps> = ({
     if (!standaloneWindow || !isElectron) return;
     if (!didInitResizeRef.current) {
       didInitResizeRef.current = true;
-      if (!settingsOpen && !styleOpen) return;
+      if (!settingsOpen) return;
     }
     const baseH =
       settings.viewMode === 'gauge'
@@ -238,9 +237,9 @@ export const PowerZonesWindow: React.FC<PowerZonesWindowProps> = ({
         : settings.barOrientation === 'rows'
           ? 260
           : 195;
-    const h = settingsOpen ? baseH + 290 : styleOpen ? baseH + 120 : baseH;
+    const h = settingsOpen ? baseH + 340 : baseH;
     void window.electronOverlay?.resizeSelf(null, h);
-  }, [settingsOpen, styleOpen, settings.viewMode, settings.barOrientation, standaloneWindow, isElectron]);
+  }, [settingsOpen, settings.viewMode, settings.barOrientation, standaloneWindow, isElectron]);
 
   const handleRefresh = async () => {
     if (!onRefresh || refreshing) return;
@@ -255,7 +254,7 @@ export const PowerZonesWindow: React.FC<PowerZonesWindowProps> = ({
   const noBg = theme.bgOpacity <= 1;
   const containerBg = noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity);
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const showBar = !isObs && (barOpen || settingsOpen || styleOpen);
+  const showBar = !isObs && (barOpen || settingsOpen);
 
   // Compute watt bounds & needle % across the full segmented gauge (0% .. 170% FTP mapped across 7 equal blocks)
   const zoneRanges = useMemo(() => {
@@ -291,6 +290,7 @@ export const PowerZonesWindow: React.FC<PowerZonesWindowProps> = ({
 
   return (
     <div
+      onClickCapture={onWindowClick}
       onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
@@ -307,123 +307,21 @@ export const PowerZonesWindow: React.FC<PowerZonesWindowProps> = ({
         standaloneWindow ? 'min-h-screen flex flex-col' : ''
       }`}
     >
-      {/* Right-Click Floating Top Bar */}
-      <div
-        style={{
-          backgroundColor: noBg ? 'rgba(18, 7, 24, 0.88)' : 'transparent',
-          borderColor: `${theme.borderColor}35`,
-        }}
-        className={`items-center justify-between border-b px-3 py-1.5 transition-all ${
-          standaloneWindow && isElectron ? 'drag-region' : ''
-        } ${showBar ? 'flex' : 'hidden'}`}
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <FsLogoMark size="sm" />
-          <span
-            style={{ borderColor: `${theme.accentColor}66`, color: theme.accentColor }}
-            className="rounded border bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold tracking-[0.14em] uppercase truncate"
-          >
-            POWER ZONES
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1 no-drag shrink-0">
-          <button
-            type="button"
-            onClick={resetTimeInZones}
-            title="Reset session Time-in-Zone bars"
-            className="cursor-pointer rounded-lg border border-zinc-700 bg-[#1b0b1e] p-1.5 text-zinc-300 hover:border-amber-400 hover:text-amber-300 transition"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => updateTheme({ bgOpacity: noBg ? 82 : 0 })}
-            className={`cursor-pointer rounded-lg border px-2 py-1 text-[10px] font-bold uppercase transition ${
-              noBg
-                ? 'border-amber-400 bg-amber-500/20 text-amber-300'
-                : 'border-zinc-700 bg-[#1b0b1e] text-zinc-300 hover:border-amber-400'
-            }`}
-          >
-            {noBg ? 'No BG' : 'BG'}
-          </button>
-          {onRefresh && (
-            <button
-              type="button"
-              onClick={() => void handleRefresh()}
-              title="Refresh telemetry"
-              className="cursor-pointer rounded-lg border border-zinc-700 bg-[#1b0b1e] p-1.5 text-zinc-300 hover:border-emerald-400 hover:text-emerald-300 transition"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setStyleOpen((o) => !o);
-              if (settingsOpen) setSettingsOpen(false);
-            }}
-            title="Colors & Transparency"
-            className={`cursor-pointer rounded-lg border p-1.5 transition ${
-              styleOpen
-                ? 'border-pink-400 bg-pink-500/20 text-pink-200'
-                : 'border-pink-500/35 bg-[#1b0b1e] text-zinc-200 hover:border-pink-400'
-            }`}
-          >
-            <Palette className="h-3.5 w-3.5" />
-          </button>
-          {standaloneWindow && isElectron && (
-            <button
-              type="button"
-              onClick={async () => {
-                const next = !alwaysOnTop;
-                setAlwaysOnTop(next);
-                await window.electronOverlay?.setAlwaysOnTop(next);
-              }}
-              title="Toggle Always on Top"
-              className={`cursor-pointer rounded-lg border p-1.5 transition ${
-                alwaysOnTop
-                  ? 'border-amber-400/60 bg-amber-500/15 text-amber-300'
-                  : 'border-zinc-700 text-zinc-400'
-              }`}
-            >
-              {alwaysOnTop ? <Pin className="h-3.5 w-3.5" /> : <PinOff className="h-3.5 w-3.5" />}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setSettingsOpen((o) => !o);
-              if (styleOpen) setStyleOpen(false);
-            }}
-            title="Power Zones Settings & FTP"
-            className={`cursor-pointer rounded-lg border p-1.5 transition ${
-              settingsOpen
-                ? 'border-pink-400 bg-pink-500/20 text-pink-300'
-                : 'border-pink-500/35 bg-[#1b0b1e] text-zinc-200 hover:border-pink-400'
-            }`}
-          >
-            <Settings className="h-3.5 w-3.5" />
-          </button>
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              title="Close Power Zones"
-              className="cursor-pointer rounded-lg border border-pink-500/35 bg-[#1b0b1e] p-1.5 text-zinc-300 hover:border-red-500 hover:text-red-400 transition"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-      </div>
+      <HudWindowToolbar
+        title="Power Zones"
+        visible={showBar}
+        settingsOpen={settingsOpen}
+        onToggleSettings={() => setSettingsOpen((o) => !o)}
+        onRefresh={onRefresh ? handleRefresh : undefined}
+        refreshing={refreshing}
+        onClose={onClose}
+        standaloneWindow={standaloneWindow}
+        borderColor={theme.borderColor}
+        accentColor={theme.accentColor}
+      />
 
       {/* Main Content */}
-      <div
-        className={`px-3 py-2.5 space-y-2.5 flex-1 flex flex-col justify-center ${
-          standaloneWindow && isElectron && !showBar ? 'drag-region' : ''
-        }`}
-      >
+      <div className="px-3 py-2.5 space-y-2.5 flex-1 flex flex-col justify-center">
         {/* Top Row: Active Zone Pill + Live Watts / %FTP / W/kg */}
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2 min-w-0">
@@ -632,21 +530,12 @@ export const PowerZonesWindow: React.FC<PowerZonesWindowProps> = ({
           ))}
       </div>
 
-      {styleOpen && (
-        <div className="px-2.5 pb-2.5 no-drag">
-          <PanelAppearanceBar
-            theme={theme}
-            onChange={updateTheme}
-            onReset={resetTheme}
-            borderLabel="Border"
-            accentLabel="Accent"
-          />
-        </div>
-      )}
-
-      {/* Power Zones Settings Drawer */}
+      {/* Unified Power Zones Settings & Appearance Drawer */}
       {settingsOpen && (
-        <div className="border-t border-pink-500/30 bg-[#0d0713]/95 p-3.5 space-y-2.5 text-xs no-drag overflow-y-auto max-h-[320px]">
+        <div
+          data-hud-settings="1"
+          className="border-t border-pink-500/30 bg-[#0d0713]/95 p-3.5 space-y-2.5 text-xs no-drag overflow-y-auto max-h-[380px]"
+        >
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-[11px] font-bold tracking-[0.14em] uppercase text-amber-400">
               <BarChart3 className="h-3.5 w-3.5" />
@@ -660,6 +549,24 @@ export const PowerZonesWindow: React.FC<PowerZonesWindowProps> = ({
               Reset Session Bars
             </button>
           </div>
+
+          <PanelAppearanceBar
+            theme={theme}
+            onChange={updateTheme}
+            onReset={resetTheme}
+            borderLabel="Border"
+            accentLabel="Accent"
+            alwaysOnTop={standaloneWindow && isElectron ? alwaysOnTop : undefined}
+            onTogglePin={
+              standaloneWindow && isElectron
+                ? async () => {
+                    const next = !alwaysOnTop;
+                    setAlwaysOnTop(next);
+                    await window.electronOverlay?.setAlwaysOnTop(next);
+                  }
+                : undefined
+            }
+          />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <label className="flex items-center justify-between gap-2">

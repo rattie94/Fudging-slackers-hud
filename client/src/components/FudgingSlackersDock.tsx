@@ -3,38 +3,30 @@ import {
   Activity,
   ArrowLeftRight,
   BarChart3,
-  Camera,
   ChevronDown,
   Compass,
   Eye,
   EyeOff,
   Flag,
   Gauge,
-  KeyRound,
   Layers,
   LayoutGrid,
   Lock,
   Map as MapIcon,
   MessageSquare,
   Minus,
-  Palette,
   Power,
   Radar,
   RefreshCw,
   RotateCw,
   Settings,
   SlidersHorizontal,
-  Star,
   Unlock,
   Users,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
-import { PanelAppearanceBar } from './PanelAppearanceBar';
 import {
   getReadableTextShadow,
   hexToRgba,
-  useGlobalHudPrefs,
   usePanelTheme,
 } from '../utils/panelTheme';
 
@@ -99,31 +91,23 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
   statusText,
   openPanels,
   panelsHidden,
-  alwaysOnTop,
   clickThrough,
   isElectron,
   onTogglePanel,
   onTogglePanelsHidden,
   onOpenSettingsHub,
-  onOpenAuthModal,
   settingsOpen = false,
   onRefresh,
-  onTogglePin,
   onToggleClickThrough,
   onMinimize,
   onQuit,
-  onExportRaceCard,
   availableUpdateVersion,
   onPanelsMenuChange,
-  onStyleDrawerChange,
 }) => {
   const [panelsOpen, setPanelsOpen] = useState(false);
-  const [styleOpen, setStyleOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [cardExported, setCardExported] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const { prefs, updatePrefs } = useGlobalHudPrefs();
-  const { theme, updateTheme, resetTheme } = usePanelTheme('maindock', {
+  const { theme } = usePanelTheme('maindock', {
     bgColor: '#120616',
     bgOpacity: 92,
     borderColor: '#ff1f8e',
@@ -135,21 +119,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
 
   const setMenuOpen = (next: boolean) => {
     setPanelsOpen(next);
-    if (next && styleOpen) {
-      setStyleOpen(false);
-      onStyleDrawerChange?.(false);
-    }
     onPanelsMenuChange?.(next);
-  };
-
-  const toggleStyleOpen = () => {
-    const next = !styleOpen;
-    setStyleOpen(next);
-    if (next && panelsOpen) {
-      setPanelsOpen(false);
-      onPanelsMenuChange?.(false);
-    }
-    onStyleDrawerChange?.(next);
   };
 
   const handleRefresh = async () => {
@@ -196,7 +166,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
 
   const noBg = theme.bgOpacity <= 1;
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const autoHideActive = theme.autoHideHeader && !panelsOpen && !styleOpen;
+  const autoHideActive = theme.autoHideHeader && !panelsOpen;
 
   return (
     <div
@@ -229,7 +199,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
         </div>
       </div>
 
-      {/* Right: Panels Menu + Compact Controls (single row) */}
+      {/* Right: Panels Menu + Clean Essential Dock Controls */}
       <div className="flex items-center gap-1.5 no-drag shrink-0">
         {availableUpdateVersion && (
           <button
@@ -241,36 +211,6 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
             <span>⬆ v{availableUpdateVersion}</span>
           </button>
         )}
-        {onExportRaceCard && (
-          <button
-            type="button"
-            onClick={async () => {
-              await onExportRaceCard();
-              setCardExported(true);
-              setTimeout(() => setCardExported(false), 2000);
-            }}
-            title="Export Fudging Slackers Discord Race Debrief PNG Card"
-            className={`cursor-pointer inline-flex h-9 w-9 items-center justify-center rounded-xl border transition ${
-              cardExported
-                ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
-                : 'border-pink-500/45 bg-[#1b0924] text-amber-300 hover:border-amber-400'
-            }`}
-          >
-            <Camera className="h-4 w-4" />
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => updatePrefs({ voiceCallouts: !prefs.voiceCallouts })}
-          title={prefs.voiceCallouts ? 'Voice Tactical Callouts: ON' : 'Voice Tactical Callouts: OFF'}
-          className={`cursor-pointer inline-flex h-9 w-9 items-center justify-center rounded-xl border transition ${
-            prefs.voiceCallouts
-              ? 'border-amber-400 bg-amber-500/20 text-amber-300'
-              : 'border-pink-500/45 bg-[#1b0924] text-zinc-400 hover:border-amber-400'
-          }`}
-        >
-          {prefs.voiceCallouts ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-        </button>
         {/* Panels Dropdown */}
         <div className="relative" ref={menuRef}>
           <button
@@ -351,6 +291,21 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
           <span>{panelsHidden ? 'Show' : 'Hide'}</span>
         </button>
 
+        {/* Unified Settings (Zwift Account, Dock Colours, Windows & Profiles) */}
+        <button
+          type="button"
+          onClick={onOpenSettingsHub}
+          title="Settings (Zwift Account, Dock Colours, Windows & Profiles)"
+          className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition ${
+            settingsOpen
+              ? 'border-amber-400 bg-amber-500/20 text-amber-300'
+              : 'border-pink-500/45 bg-[#1b0b1e] text-zinc-100 hover:border-amber-400 hover:text-amber-200'
+          }`}
+        >
+          <Settings className="h-3.5 w-3.5" />
+          <span>Settings</span>
+        </button>
+
         {/* Refresh Live Zwift Data */}
         <button
           type="button"
@@ -360,60 +315,6 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
         >
           <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
         </button>
-
-        {/* Dock Colors / Transparency / Auto-Hide */}
-        <button
-          type="button"
-          onClick={toggleStyleOpen}
-          title="Dock Colors, Transparency & Auto-Hide"
-          className={`flex h-9 w-9 items-center justify-center rounded-xl border transition ${
-            styleOpen
-              ? 'border-pink-400 bg-pink-500/20 text-pink-200'
-              : 'border-pink-500/45 bg-[#1b0b1e] text-zinc-200 hover:border-pink-400'
-          }`}
-        >
-          <Palette className="h-3.5 w-3.5" />
-        </button>
-
-        {/* Unified 5-Tab Settings Control Center */}
-        <button
-          type="button"
-          onClick={onOpenSettingsHub}
-          title="Open Settings, Windows & Profiles"
-          className={`flex h-9 w-9 items-center justify-center rounded-xl border transition ${
-            settingsOpen
-              ? 'border-amber-400 bg-amber-500/15 text-amber-300'
-              : 'border-pink-500/45 bg-[#1b0b1e] text-zinc-200 hover:border-pink-400'
-          }`}
-        >
-          <Settings className="h-3.5 w-3.5" />
-        </button>
-
-        {/* Zwift Auth / BLE / Log Key */}
-        <button
-          type="button"
-          onClick={onOpenAuthModal}
-          title="Zwift Account, BLE Trainer & Log.txt"
-          className="flex h-9 w-9 items-center justify-center rounded-xl border border-pink-500/45 bg-[#1b0b1e] text-amber-400 hover:border-amber-400 transition"
-        >
-          <KeyRound className="h-3.5 w-3.5" />
-        </button>
-
-        {/* Always on Top (Star) */}
-        {isElectron && (
-          <button
-            type="button"
-            onClick={onTogglePin}
-            title={alwaysOnTop ? 'Always on Top: ON' : 'Always on Top: OFF'}
-            className={`flex h-9 w-9 items-center justify-center rounded-xl border transition ${
-              alwaysOnTop
-                ? 'border-amber-400/70 bg-amber-500/15 text-amber-300'
-                : 'border-pink-500/45 bg-[#1b0b1e] text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <Star className={`h-3.5 w-3.5 ${alwaysOnTop ? 'fill-amber-300' : ''}`} />
-          </button>
-        )}
 
         {/* Click-Through Lock */}
         {isElectron && (
@@ -447,23 +348,13 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
         <button
           type="button"
           onClick={onQuit}
-          title={isElectron ? 'Close Fudging Slacker Hud' : 'Connection Settings'}
+          title={isElectron ? 'Close Fudging Slacker Hud' : 'Open Settings'}
           className="flex h-9 w-9 items-center justify-center rounded-xl border border-pink-500/45 bg-[#1b0b1e] text-orange-400 hover:border-red-500 hover:text-red-400 transition"
         >
           <Power className="h-3.5 w-3.5" />
         </button>
       </div>
       </div>
-
-      {styleOpen && (
-        <PanelAppearanceBar
-          theme={theme}
-          onChange={updateTheme}
-          onReset={resetTheme}
-          borderLabel="Border"
-          accentLabel="Status"
-        />
-      )}
     </div>
   );
 };

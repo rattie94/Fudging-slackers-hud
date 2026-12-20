@@ -3,7 +3,7 @@ import { Minus, Palette, Pause, Pin, PinOff, Play, Plus, RefreshCw, X } from 'lu
 import type { ChaseTelemetry } from '../types';
 import { HeroGlowCards } from './HeroGlowCards';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
-import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
+import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
 import {
   formatDistanceGap,
   formatMinSec,
@@ -36,9 +36,9 @@ export const ChaseCardsWindow: React.FC<ChaseCardsWindowProps> = ({
   onClose,
 }) => {
   const isElectron = Boolean(window.electronOverlay?.isElectron);
-  const { barOpen, onContextMenu } = useRightClickBar();
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
-  const [styleOpen, setStyleOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
   const [refreshing, setRefreshing] = useState(false);
   const [scalePct, setScalePct] = useState<number>(() => {
     try {
@@ -72,10 +72,11 @@ export const ChaseCardsWindow: React.FC<ChaseCardsWindowProps> = ({
     const scale = Math.max(0.65, Math.min(1.3, scalePct / 100));
     const heroH = Math.round(92 * scale);
     const statsH = Math.round(94 * scale);
-    const drawerH = styleOpen ? 132 : 0;
-    const targetH = heroH + statsH + drawerH + 30;
+    const drawerH = settingsOpen ? 195 : 0;
+    const barH = barOpen || settingsOpen ? 36 : 0;
+    const targetH = heroH + statsH + drawerH + barH + 26;
     void window.electronOverlay?.resizeSelf(null, targetH);
-  }, [scalePct, styleOpen, standaloneWindow, isElectron]);
+  }, [scalePct, settingsOpen, barOpen, standaloneWindow, isElectron]);
 
   const handleRefresh = async () => {
     if (!onRefresh || refreshing) return;
@@ -139,99 +140,75 @@ export const ChaseCardsWindow: React.FC<ChaseCardsWindowProps> = ({
   };
 
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const showBar = barOpen || styleOpen;
-  const toolbarVisibility = showBar ? 'flex' : 'hidden';
+  const showBar = barOpen || settingsOpen;
 
   return (
     <div
+      onClickCapture={onWindowClick}
       onContextMenu={onContextMenu}
       style={{ opacity: theme.windowOpacity }}
       className={`group relative w-full select-none ${
         standaloneWindow ? 'min-h-screen flex flex-col justify-center px-2 py-2 bg-transparent' : 'py-0.5'
       }`}
     >
-      {/* Right-Click Floating Top Bar */}
-      <div
-        className={`absolute right-2.5 top-1 z-30 items-center gap-1 transition-opacity duration-150 no-drag ${toolbarVisibility}`}
-      >
-        <button
-          type="button"
-          onClick={() => updateTheme({ bgOpacity: noBg ? 85 : 0 })}
-          title={noBg ? 'Restore Card Background' : 'Transparent (No Background)'}
-          className={`rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase transition ${
-            noBg
-              ? 'border-amber-400 bg-amber-500/20 text-amber-300'
-              : 'border-zinc-700/80 bg-[#140a1a]/90 text-zinc-300 hover:border-amber-400 hover:text-amber-300'
-          }`}
-        >
-          {noBg ? 'No BG: ON' : 'No BG'}
-        </button>
-        {onRefresh && (
-          <button
-            type="button"
-            onClick={() => void handleRefresh()}
-            title="Refresh live telemetry"
-            className="rounded border border-zinc-700/80 bg-[#140a1a]/90 p-1 text-zinc-300 hover:border-emerald-400 hover:text-emerald-300"
-          >
-            <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => setStyleOpen((o) => !o)}
-          title="Colors, Opacity & Auto-Hide Settings"
-          className={`rounded border p-1 transition ${
-            styleOpen
-              ? 'border-pink-400 bg-pink-500/20 text-pink-200'
-              : 'border-zinc-700/80 bg-[#140a1a]/90 text-zinc-300 hover:border-pink-400 hover:text-white'
-          }`}
-        >
-          <Palette className="h-3 w-3" />
-        </button>
-        <button
-          type="button"
-          onClick={() => setScalePct((s) => Math.max(65, s - 5))}
-          title="Smaller HUD"
-          className="rounded border border-zinc-700/80 bg-[#140a1a]/90 p-1 text-zinc-300 hover:border-pink-400 hover:text-white"
-        >
-          <Minus className="h-3 w-3" />
-        </button>
-        <span className="rounded border border-zinc-800 bg-[#140a1a]/90 px-1.5 py-0.5 text-[10px] font-mono-tabular text-zinc-300">
-          {scalePct}%
-        </span>
-        <button
-          type="button"
-          onClick={() => setScalePct((s) => Math.min(130, s + 5))}
-          title="Larger HUD"
-          className="rounded border border-zinc-700/80 bg-[#140a1a]/90 p-1 text-zinc-300 hover:border-pink-400 hover:text-white"
-        >
-          <Plus className="h-3 w-3" />
-        </button>
-        {standaloneWindow && isElectron && (
-          <button
-            type="button"
-            onClick={async () => {
-              const next = !alwaysOnTop;
-              setAlwaysOnTop(next);
-              await window.electronOverlay?.setAlwaysOnTop(next);
-            }}
-            title={alwaysOnTop ? 'Always on Top: ON' : 'Always on Top: OFF'}
-            className="rounded border border-zinc-700/80 bg-[#140a1a]/90 p-1 text-amber-300 hover:border-amber-400"
-          >
-            {alwaysOnTop ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
-          </button>
-        )}
-        {onClose && (
-          <button
-            type="button"
-            onClick={onClose}
-            title="Close Chase Gap & Timer"
-            className="rounded border border-zinc-700/80 bg-[#140a1a]/90 p-1 text-zinc-300 hover:border-red-500 hover:text-red-400"
-          >
-            <X className="h-3 w-3" />
-          </button>
-        )}
+      <div className="mb-1.5">
+        <HudWindowToolbar
+          title="Chase Gap & Timer"
+          visible={showBar}
+          settingsOpen={settingsOpen}
+          onToggleSettings={() => setSettingsOpen((o) => !o)}
+          onRefresh={onRefresh ? handleRefresh : undefined}
+          refreshing={refreshing}
+          onClose={onClose}
+          standaloneWindow={standaloneWindow}
+          borderColor={theme.borderColor}
+          accentColor={theme.accentColor}
+        />
       </div>
+
+      {settingsOpen && (
+        <div
+          data-hud-settings="1"
+          className="mb-2 rounded-xl border border-pink-500/40 bg-[#120616]/95 p-2.5 space-y-2 no-drag"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="font-bold uppercase text-amber-300">Card Scale ({scalePct}%):</span>
+            <div className="flex items-center gap-1">
+              {[75, 90, 100, 115, 130].map((pct) => (
+                <button
+                  key={pct}
+                  type="button"
+                  onClick={() => setScalePct(pct)}
+                  className={`cursor-pointer rounded border px-2 py-0.5 text-[10px] font-mono-tabular font-bold ${
+                    scalePct === pct
+                      ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                      : 'border-pink-500/30 bg-black/40 text-zinc-300 hover:border-pink-400'
+                  }`}
+                >
+                  {pct}%
+                </button>
+              ))}
+            </div>
+          </div>
+          <PanelAppearanceBar
+            theme={theme}
+            onChange={updateTheme}
+            onReset={resetTheme}
+            borderLabel="Timer Line"
+            accentLabel="Gap Line"
+            alwaysOnTop={standaloneWindow && isElectron ? alwaysOnTop : undefined}
+            onTogglePin={
+              standaloneWindow && isElectron
+                ? async () => {
+                    const next = !alwaysOnTop;
+                    setAlwaysOnTop(next);
+                    await window.electronOverlay?.setAlwaysOnTop(next);
+                  }
+                : undefined
+            }
+          />
+        </div>
+      )}
 
       <div className="space-y-2">
         {/* Top: 2 Glowing Angled Cards + Neon Crosshair Bar */}
@@ -245,14 +222,28 @@ export const ChaseCardsWindow: React.FC<ChaseCardsWindowProps> = ({
           gapLineColor={theme.accentColor}
           timerLineColor={theme.borderColor}
           textColor={theme.textColor}
-          isCaught={isCaught}
-          isElectron={standaloneWindow && isElectron}
+                    isCaught={isCaught}
+          isElectron={false}
+          powerCard={(() => {
+            const targetDist = Math.max(1, config.courseKm - 1);
+            const reqCloseSpk = Math.max(0, config.gapSec) / targetDist;
+            const tgtSpeed = Math.max(20, telemetry.derived.targetSpeedKmh || 35);
+            const reqSpeedKmh = 3600 / Math.max(25, 3600 / tgtSpeed - reqCloseSpk);
+            const curSpeed = config.speedKmh > 5 ? config.speedKmh : telemetry.watching.state.speed;
+            const curPower = config.powerW > 0 ? config.powerW : telemetry.watching.state.power;
+            const wKg = telemetry.watching.weightKg ?? config.riderWeightKg ?? 75;
+            const watts =
+              curSpeed > 8 && curPower > 20
+                ? Math.round(curPower * Math.pow(reqSpeedKmh / curSpeed, 2.7))
+                : telemetry.derived.powerNeededW ?? Math.round(215 * Math.pow(reqSpeedKmh / 38, 2.7));
+            const wkg = wKg > 0 ? (watts / wKg).toFixed(2) : null;
+            const deltaW = curPower > 0 ? watts - Math.round(curPower) : null;
+            return { watts, wkg, deltaW, reqSpeedKmh };
+          })()}
         />
 
         {/* Bottom: Attached 4-Column Race Stat Cards */}
-        <div
-          className={`grid grid-cols-4 gap-2 ${standaloneWindow && isElectron ? 'drag-region' : ''}`}
-        >
+        <div className="grid grid-cols-4 gap-2">
           {/* TIMER */}
           <button
             type="button"
@@ -374,17 +365,6 @@ export const ChaseCardsWindow: React.FC<ChaseCardsWindowProps> = ({
             </div>
           </div>
         </div>
-
-        {/* Rich Color & Opacity Bar */}
-        {styleOpen && (
-          <PanelAppearanceBar
-            theme={theme}
-            onChange={updateTheme}
-            onReset={resetTheme}
-            borderLabel="Timer Line"
-            accentLabel="Gap Line"
-          />
-        )}
       </div>
 
       <CornerResizeGrip standaloneWindow={standaloneWindow} visible={showBar} />

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import type { ChaseTelemetry, NetSyncRole } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
+import { TttTacticalPanel } from './TttTacticalPanel';
 import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
 import { ZwiftPowerUpBadge, type ZwiftPowerUpId } from './ZwiftPowerUps';
 import { exportDiscordRaceCard } from '../utils/discordCard';
@@ -270,6 +271,7 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
       )}
 
       {/* TTT Pull Rotation Cockpit */}
+      <TttTacticalPanel telemetry={telemetry} apiBase={apiBase} />
       {subTab === 'ttt' && (
         <div className="fs-scroll p-2.5 space-y-2 flex-1 overflow-y-auto">
           {isRotateDue ? (

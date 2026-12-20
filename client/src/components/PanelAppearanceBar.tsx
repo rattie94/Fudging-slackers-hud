@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { RotateCcw } from 'lucide-react';
+import { Pin, PinOff, RotateCcw } from 'lucide-react';
 import { THEME_PRESETS, type PanelTheme } from '../utils/panelTheme';
 
 export const FS_COLOR_SWATCHES = [
@@ -29,56 +29,34 @@ export const ColorPaletteInput: React.FC<{
   onChange: (hex: string) => void;
   label?: string;
   compact?: boolean;
-}> = ({ value, onChange, label, compact = false }) => {
-  const [open, setOpen] = useState(false);
-
+}> = ({ value, onChange, label }) => {
   return (
-    <div className="inline-flex flex-col gap-1">
-      <div className="inline-flex items-center gap-1.5">
-        {label && (
-          <span className="text-[10px] font-semibold uppercase text-zinc-300">{label}</span>
-        )}
-        <input
-          type="color"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          className="h-5 w-7 rounded border border-pink-500/45 bg-transparent cursor-pointer"
-        />
-        <button
-          type="button"
-          onClick={() => setOpen((o) => !o)}
-          title="Toggle color swatch palette bar"
-          className={`cursor-pointer rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase transition ${
-            open
-              ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-              : 'border-pink-500/35 bg-[#1b0924] text-pink-200 hover:border-pink-400'
-          }`}
-        >
-          Palette
-        </button>
-      </div>
-      {open && (
-        <div
-          className={`flex flex-wrap items-center gap-1 rounded-lg border border-pink-500/40 bg-[#120616]/95 p-1.5 shadow-lg ${
-            compact ? 'max-w-[200px]' : 'max-w-[260px]'
-          }`}
-        >
-          {FS_COLOR_SWATCHES.map((hex) => (
-            <button
-              key={hex}
-              type="button"
-              onClick={() => onChange(hex)}
-              title={hex}
-              style={{ backgroundColor: hex }}
-              className={`cursor-pointer h-4 w-4 rounded-full border transition hover:scale-115 ${
-                value.toLowerCase() === hex.toLowerCase()
-                  ? 'border-white ring-2 ring-amber-400'
-                  : 'border-white/30'
-              }`}
-            />
-          ))}
-        </div>
+    <div className="inline-flex flex-wrap items-center gap-1.5">
+      {label && (
+        <span className="text-[10px] font-semibold uppercase text-zinc-300">{label}</span>
       )}
+      <input
+        type="color"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="h-5 w-6 rounded border border-pink-500/45 bg-transparent cursor-pointer shrink-0"
+      />
+      <div className="inline-flex flex-wrap items-center gap-1">
+        {FS_COLOR_SWATCHES.slice(0, 10).map((hex) => (
+          <button
+            key={hex}
+            type="button"
+            onClick={() => onChange(hex)}
+            title={hex}
+            style={{ backgroundColor: hex }}
+            className={`cursor-pointer h-3.5 w-3.5 rounded-full border transition hover:scale-115 ${
+              value.toLowerCase() === hex.toLowerCase()
+                ? 'border-white ring-2 ring-amber-400'
+                : 'border-white/30'
+            }`}
+          />
+        ))}
+      </div>
     </div>
   );
 };
@@ -91,6 +69,8 @@ interface PanelAppearanceBarProps {
   accentLabel?: string;
   showAutoHideToggle?: boolean;
   showBordersToggle?: boolean;
+  alwaysOnTop?: boolean;
+  onTogglePin?: () => void;
 }
 
 export const PanelAppearanceBar: React.FC<PanelAppearanceBarProps> = ({
@@ -99,8 +79,10 @@ export const PanelAppearanceBar: React.FC<PanelAppearanceBarProps> = ({
   onReset,
   borderLabel = 'Line',
   accentLabel = 'Accent',
-  showAutoHideToggle = true,
+  showAutoHideToggle = false,
   showBordersToggle = true,
+  alwaysOnTop,
+  onTogglePin,
 }) => {
   const [activeSlot, setActiveSlot] = useState<'bgColor' | 'borderColor' | 'accentColor' | 'textColor'>(
     'borderColor'
@@ -150,6 +132,21 @@ export const PanelAppearanceBar: React.FC<PanelAppearanceBarProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5">
+          {onTogglePin && (
+            <button
+              type="button"
+              onClick={onTogglePin}
+              title={alwaysOnTop ? 'Always on Top: ON' : 'Always on Top: OFF'}
+              className={`cursor-pointer inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase transition ${
+                alwaysOnTop
+                  ? 'border-amber-400 bg-amber-500/20 text-amber-300'
+                  : 'border-pink-500/35 bg-[#1b0924] text-zinc-300 hover:border-amber-400'
+              }`}
+            >
+              {alwaysOnTop ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
+              {alwaysOnTop ? 'Pinned' : 'Unpinned'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onChange({ bgOpacity: noBg ? 85 : 0 })}

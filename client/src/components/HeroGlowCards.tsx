@@ -12,6 +12,7 @@ interface HeroGlowCardsProps {
   textColor?: string;
   isCaught?: boolean;
   isElectron?: boolean;
+  powerCard?: { watts: number; wkg: string | null; deltaW: number | null; reqSpeedKmh: number };
 }
 
 export const HeroGlowCards: React.FC<HeroGlowCardsProps> = ({
@@ -26,6 +27,7 @@ export const HeroGlowCards: React.FC<HeroGlowCardsProps> = ({
   textColor = '#ffffff',
   isCaught = false,
   isElectron = false,
+  powerCard,
 }) => {
   const scale = Math.max(0.6, Math.min(1.3, scalePct / 100));
   const heightPx = Math.round(92 * scale);
@@ -97,20 +99,83 @@ export const HeroGlowCards: React.FC<HeroGlowCardsProps> = ({
       {/* Center Laser Beam + Crosshair */}
       <div className="relative flex-1 flex items-center justify-center h-full -mx-3">
         <div
-          className="w-full h-[2.5px] rounded-full"
+          className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-[2.5px] rounded-full"
           style={{
             background: `linear-gradient(90deg, ${leftStroke} 0%, ${leftStroke} 30%, ${rightStroke} 70%, ${rightStroke} 100%)`,
             boxShadow: `0 0 14px ${rightStroke}99, 0 0 12px ${leftStroke}88`,
           }}
         />
-        {/* Vertical center crosshair */}
-        <div
-          className="absolute h-10 w-[2.5px] rounded-full"
-          style={{
-            background: `linear-gradient(180deg, transparent 0%, ${leftStroke} 45%, ${rightStroke} 65%, transparent 100%)`,
-            boxShadow: `0 0 10px ${leftStroke}bf`,
-          }}
-        />
+        {powerCard ? (
+          <div
+            style={{
+              backgroundColor: noBg ? 'rgba(14, 8, 22, 0.88)' : bgColor,
+              borderColor:
+                powerCard.deltaW !== null && powerCard.deltaW <= 5
+                  ? '#34d399'
+                  : rightStroke,
+              boxShadow:
+                powerCard.deltaW !== null && powerCard.deltaW <= 5
+                  ? '0 0 14px rgba(52,211,153,0.55)'
+                  : `0 0 14px ${rightStroke}66`,
+            }}
+            className="relative z-10 mx-auto rounded-xl border px-3.5 py-1.5 text-center backdrop-blur-sm"
+          >
+            <div
+              className="font-extrabold tracking-[0.14em] uppercase whitespace-nowrap"
+              style={{
+                fontSize: `${Math.max(9, Math.round(10 * scale))}px`,
+                color:
+                  powerCard.deltaW !== null && powerCard.deltaW <= 5
+                    ? '#6ee7b7'
+                    : leftStroke,
+              }}
+            >
+              CATCH @ -1KM
+            </div>
+            <div
+              className="font-mono-tabular font-black leading-tight whitespace-nowrap"
+              style={{
+                fontSize: `${Math.max(15, Math.round(20 * scale))}px`,
+                color: textColor,
+                textShadow: valueShadow,
+              }}
+            >
+              {powerCard.watts}W
+              {powerCard.wkg && (
+                <span
+                  className="ml-1 font-bold text-zinc-300"
+                  style={{ fontSize: `${Math.max(10, Math.round(12 * scale))}px` }}
+                >
+                  ({powerCard.wkg})
+                </span>
+              )}
+            </div>
+            <div
+              className="font-mono-tabular font-bold uppercase whitespace-nowrap"
+              style={{
+                fontSize: `${Math.max(8, Math.round(9.5 * scale))}px`,
+                color:
+                  powerCard.deltaW !== null && powerCard.deltaW <= 5
+                    ? '#34d399'
+                    : '#fcd34d',
+              }}
+            >
+              {powerCard.deltaW !== null
+                ? powerCard.deltaW <= 0
+                  ? `ON PACE (-${Math.abs(powerCard.deltaW)}W)`
+                  : `PUSH +${powerCard.deltaW}W`
+                : `${powerCard.reqSpeedKmh.toFixed(1)} KM/H`}
+            </div>
+          </div>
+        ) : (
+          <div
+            className="absolute h-10 w-[2.5px] rounded-full"
+            style={{
+              background: `linear-gradient(180deg, transparent 0%, ${leftStroke} 45%, ${rightStroke} 65%, transparent 100%)`,
+              boxShadow: `0 0 10px ${leftStroke}bf`,
+            }}
+          />
+        )}
       </div>
 
       {/* Right Angled Card: CHASE TIMER */}

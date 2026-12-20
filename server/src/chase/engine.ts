@@ -33,7 +33,8 @@ export const DEFAULT_CHASE_CONFIG: ChaseConfig = {
   startDelayMin: 9,
   closingSecPerKm: 15,
   courseKm: 37.42,
-  courseTotalKm: 40.0,
+  courseTotalKm: 100.0,
+  courseKmLocked: false,
   speedKmh: 38,
   powerW: 230,
   riderWeightKg: null,
@@ -826,6 +827,7 @@ export class ChaseEngine {
     }
     next.gapSec = Math.max(-600, next.gapSec);
     next.courseKm = Math.max(0, next.courseKm);
+    if (patch.courseKm !== undefined && next.courseKmLocked) { next.courseTotalKm = Math.max(1, next.courseKm); }
     next.speedKmh = Math.max(0, Math.min(95, next.speedKmh));
     next.powerW = Math.max(0, Math.min(2000, next.powerW));
     this.config = next;
@@ -1642,7 +1644,7 @@ export class ChaseEngine {
         this.routeMeta.elevationProfile = built.elevationProfile;
         const customSegs = this.store?.getCustomRouteSegments(resolved.name);
         this.routeMeta.segments = customSegs ?? built.segments;
-        if (!sameRoute || isManualOverride) {
+        if (!this.config.courseKmLocked && (!sameRoute || isManualOverride)) {
           this.lastAltSample = null;
           this.altTrackHistory = [];
           this.lapPhaseOffsetKm = null;
@@ -1651,8 +1653,8 @@ export class ChaseEngine {
         }
       }
       const newTotalKm = Number((resolved.totalKm + effectiveLeadIn).toFixed(2));
-      this.config.courseTotalKm = newTotalKm;
-      if (!sameRoute || isManualOverride) {
+      if (!this.config.courseKmLocked) { this.config.courseTotalKm = newTotalKm; }
+      if (!this.config.courseKmLocked && (!sameRoute || isManualOverride)) {
         const liveRiddenKm = Math.max(0, this.watching.state.distanceKm || 0);
         this.config.courseKm = Number(Math.max(0, newTotalKm - liveRiddenKm).toFixed(2));
       }
@@ -1694,7 +1696,7 @@ export class ChaseEngine {
         const liveRiddenKm = Math.max(0, this.watching.state.distanceKm || 0);
         if (liveRiddenKm >= 0.3) {
           const inferredTotalKm = Number((liveRiddenKm / frac).toFixed(2));
-          if (inferredTotalKm >= 1 && inferredTotalKm <= 250) {
+          if (!this.config.courseKmLocked && inferredTotalKm >= 1 && inferredTotalKm <= 250) {
             this.config.courseTotalKm = inferredTotalKm;
           }
         }
@@ -1711,7 +1713,7 @@ export class ChaseEngine {
           (liveOdoKm > this.config.courseTotalKm + 1.2 ||
             Math.abs(liveOdoKm - cpRiddenKm) > 2.2));
 
-      if (needsOffset) {
+      if (!this.config.courseKmLocked && needsOffset) {
         const remaining = Math.max(0, this.config.courseTotalKm * (1 - frac));
         this.config.courseKm = Number(remaining.toFixed(2));
         if (liveOdoKm > 0) {

@@ -224,6 +224,7 @@ export interface ChaseConfig {
   closingSecPerKm: number;
   courseKm: number;
   courseTotalKm: number;
+  courseKmLocked?: boolean;
   speedKmh: number;
   powerW: number;
   riderWeightKg: number | null;

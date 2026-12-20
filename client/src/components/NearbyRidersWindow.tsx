@@ -3,7 +3,7 @@ import { Heart, Palette, Pin, PinOff, RefreshCw, X } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
 import { ZWIFT_POWERUPS, ZwiftPowerUpBadge } from './ZwiftPowerUps';
-import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
+import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
 import { formatMinSecSigned } from '../utils/format';
 import {
   getReadableTextShadow,
@@ -50,11 +50,11 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
   onClose,
 }) => {
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
-  const [styleOpen, setStyleOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const isObs = isObsBroadcastMode();
-  const { barOpen, onContextMenu } = useRightClickBar();
+  const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
 
   const { theme, updateTheme, resetTheme } = usePanelTheme('nearby', {
     bgColor: '#120616',
@@ -185,10 +185,11 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
 
   const noBg = theme.bgOpacity <= 1;
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const showActions = !isObs && (barOpen || styleOpen);
+  const showBar = !isObs && (barOpen || settingsOpen);
 
   return (
     <div
+      onClickCapture={onWindowClick}
       onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
@@ -200,110 +201,59 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
         standaloneWindow ? 'h-screen flex flex-col' : 'flex flex-col'
       }`}
     >
-      <div
-        style={{
-          backgroundColor: noBg
-            ? 'rgba(20, 6, 27, 0.82)'
-            : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 14)),
-          borderColor: `${theme.borderColor}55`,
-        }}
-        className={`flex items-center justify-between border-b px-2.5 py-1.5 transition-all ${
-          standaloneWindow && isElectron ? 'drag-region' : ''
-        }`}
-      >
-        <div className="flex items-center gap-1.5 min-w-0">
-          <img
-            src="/fs-logo.png"
-            alt="FS"
-            className="h-3.5 w-3.5 object-contain shrink-0"
-            draggable={false}
-          />
-          <span
-            style={{ color: theme.accentColor, textShadow }}
-            className="text-[11px] font-black tracking-wider uppercase truncate"
-          >
-            Zwifters Nearby
-          </span>
-        </div>
+      <HudWindowToolbar
+        title="Zwifters Nearby"
+        visible={showBar}
+        settingsOpen={settingsOpen}
+        onToggleSettings={() => setSettingsOpen((o) => !o)}
+        onRefresh={onRefresh ? handleRefresh : undefined}
+        refreshing={refreshing}
+        onClose={onClose}
+        standaloneWindow={standaloneWindow}
+        borderColor={theme.borderColor}
+        accentColor={theme.accentColor}
+      />
 
-        {showActions && (
-          <div className="flex items-center gap-1 no-drag shrink-0">
-            {onWatchRider && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => onWatchRider('auto')}
-                  title="Auto-follow who you watch in Zwift"
-                  className="cursor-pointer rounded border border-pink-500/40 bg-[#1b0924] px-1.5 py-0.5 text-[10px] font-bold text-amber-300 hover:border-amber-400"
-                >
-                  Auto
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onWatchRider('self')}
-                  title="Watch yourself"
-                  className="cursor-pointer rounded border border-pink-500/40 bg-[#1b0924] px-1.5 py-0.5 text-[10px] font-bold text-pink-300 hover:border-pink-400"
-                >
-                  Me
-                </button>
-              </>
-            )}
-            {onRefresh && (
+      {settingsOpen && !isObs && (
+        <div
+          data-hud-settings="1"
+          className="p-2 border-b border-pink-500/30 bg-[#120616]/95 space-y-2 no-drag"
+        >
+          {onWatchRider && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+              <span className="font-bold uppercase text-pink-300">Watch Target:</span>
               <button
                 type="button"
-                onClick={() => void handleRefresh()}
-                title="Refresh nearby riders"
-                className="cursor-pointer rounded border border-pink-500/40 bg-[#1b0924] p-1 text-zinc-200 hover:border-emerald-400 hover:text-emerald-300"
+                onClick={() => onWatchRider('auto')}
+                className="cursor-pointer rounded border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 font-bold text-amber-200 hover:border-amber-400"
               >
-                <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
+                Auto (Follow Zwift View)
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setStyleOpen((o) => !o)}
-              title="Colors, Palette Bar & Transparency"
-              className={`cursor-pointer rounded border p-1 transition ${
-                styleOpen
-                  ? 'border-pink-400 bg-pink-500/25 text-pink-200'
-                  : 'border-pink-500/40 bg-[#1b0924] text-zinc-200 hover:border-pink-400'
-              }`}
-            >
-              <Palette className="h-3 w-3" />
-            </button>
-            {standaloneWindow && isElectron && (
               <button
                 type="button"
-                onClick={async () => {
-                  const next = !alwaysOnTop;
-                  setAlwaysOnTop(next);
-                  await window.electronOverlay?.setAlwaysOnTop(next);
-                }}
-                className="cursor-pointer rounded border border-amber-400/50 bg-amber-500/10 p-1 text-amber-300"
+                onClick={() => onWatchRider('self')}
+                className="cursor-pointer rounded border border-pink-400/50 bg-pink-500/15 px-2 py-0.5 font-bold text-pink-200 hover:border-pink-400"
               >
-                {alwaysOnTop ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
+                Watch Me
               </button>
-            )}
-            {onClose && (
-              <button
-                type="button"
-                onClick={onClose}
-                className="cursor-pointer rounded border border-pink-500/40 bg-[#1b0924] p-1 text-zinc-300 hover:border-red-500 hover:text-red-400"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-
-      {styleOpen && (
-        <div className="p-2 border-b border-pink-500/20">
+            </div>
+          )}
           <PanelAppearanceBar
             theme={theme}
             onChange={updateTheme}
             onReset={resetTheme}
             borderLabel="Border"
             accentLabel="Highlight"
+            alwaysOnTop={standaloneWindow && isElectron ? alwaysOnTop : undefined}
+            onTogglePin={
+              standaloneWindow && isElectron
+                ? async () => {
+                    const next = !alwaysOnTop;
+                    setAlwaysOnTop(next);
+                    await window.electronOverlay?.setAlwaysOnTop(next);
+                  }
+                : undefined
+            }
           />
         </div>
       )}
@@ -486,7 +436,7 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
         })()}
       </div>
 
-      <CornerResizeGrip standaloneWindow={standaloneWindow} visible={showActions} />
+      <CornerResizeGrip standaloneWindow={standaloneWindow} visible={showBar} />
     </div>
   );
 };

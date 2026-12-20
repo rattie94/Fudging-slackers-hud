@@ -23,12 +23,14 @@ import {
 } from 'lucide-react';
 import type { ChaseConfig, ChaseTelemetry, ZwiftEventInfo } from '../types';
 import { exportDiscordRaceCard } from '../utils/discordCard';
+import { PanelAppearanceBar } from './PanelAppearanceBar';
 import {
   applyThemeToAllPanels,
   DEFAULT_PANEL_THEME,
   resetAllPanelThemes,
   THEME_PRESETS,
   useGlobalHudPrefs,
+  usePanelTheme,
   type PanelTheme,
 } from '../utils/panelTheme';
 
@@ -196,6 +198,19 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
 
   // General / Sensors / Race Config state
   const { prefs, updatePrefs, resetPrefs } = useGlobalHudPrefs();
+  const {
+    theme: dockTheme,
+    updateTheme: updateDockTheme,
+    resetTheme: resetDockTheme,
+  } = usePanelTheme('maindock', {
+    bgColor: '#120616',
+    bgOpacity: 92,
+    borderColor: '#ff1f8e',
+    accentColor: '#f5b700',
+    textColor: '#ffffff',
+    showBorders: true,
+    autoHideHeader: false,
+  });
   const [lanUrl, setLanUrl] = useState<string | null>(null);
   const [logStatus, setLogStatus] = useState<ZwiftLogStatus | null>(null);
   const [customLogPath, setCustomLogPath] = useState('');
@@ -1143,6 +1158,44 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                     Restart
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setTab('appearance')}
+                  className="rounded border border-pink-400/60 bg-pink-500/20 px-3 py-1.5 text-xs font-bold text-pink-200 hover:bg-pink-500/30 transition"
+                >
+                  Dock &amp; HUD Colours
+                </button>
+                <button
+                  type="button"
+                  onClick={() => (ble.connected ? ble.disconnect() : void ble.connect())}
+                  disabled={!ble.supported && !ble.connected}
+                  className="inline-flex items-center gap-1.5 rounded border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40 transition"
+                >
+                  <Bluetooth className="h-3.5 w-3.5" />
+                  {ble.connected ? `BLE: ${ble.deviceName}` : 'Pair BLE Trainer'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updatePrefs({ voiceCallouts: !prefs.voiceCallouts })}
+                  className={`rounded border px-3 py-1.5 text-xs font-bold transition ${
+                    prefs.voiceCallouts
+                      ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                      : 'border-white/20 bg-white/10 text-zinc-300 hover:bg-white/20'
+                  }`}
+                >
+                  Voice: {prefs.voiceCallouts ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await exportDiscordRaceCard(telemetry);
+                    flash(true, 'Exported Discord Race Card PNG.');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/25 transition"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  Race Card
+                </button>
               </div>
             </div>
           </div>
@@ -1590,6 +1643,28 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
         {/* ================= APPEARANCE TAB ================= */}
         {tab === 'appearance' && (
           <div className="space-y-4 text-xs">
+            <div className="space-y-2">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
+                MAIN HUD DOCK COLOURS &amp; TRANSPARENCY:
+              </div>
+              <PanelAppearanceBar
+                theme={dockTheme}
+                onChange={(patch) => {
+                  updateDockTheme(patch);
+                  void window.electronOverlay?.broadcastThemeUpdated?.();
+                }}
+                onReset={() => {
+                  resetDockTheme();
+                  void window.electronOverlay?.broadcastThemeUpdated?.();
+                }}
+                borderLabel="Border"
+                accentLabel="Status"
+                showAutoHideToggle
+              />
+            </div>
+
+            <hr className="border-white/15" />
+
             <div className="text-xs font-extrabold uppercase tracking-wider text-white/90">
               ALL WINDOWS:
             </div>

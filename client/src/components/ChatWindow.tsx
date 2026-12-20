@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { MessageSquare, Palette, Pin, PinOff, RefreshCw, Settings, X } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
-import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
+import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
 import {
   getReadableTextShadow,
   hexToRgba,
@@ -59,7 +59,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   onClose,
 }) => {
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
-  const [styleOpen, setStyleOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [chatSettings, setChatSettings] = useState<ChatSettings>(loadChatSettings);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -67,7 +66,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const listRef = useRef<HTMLDivElement | null>(null);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const isObs = isObsBroadcastMode();
-  const { barOpen, onContextMenu } = useRightClickBar();
+  const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
 
   const { theme, updateTheme, resetTheme } = usePanelTheme('chat', {
     bgColor: '#120616',
@@ -119,10 +118,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
   const noBg = theme.bgOpacity <= 1;
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const showBar = !isObs && (barOpen || styleOpen || settingsOpen);
+  const showBar = !isObs && (barOpen || settingsOpen);
 
   return (
     <div
+      onClickCapture={onWindowClick}
       onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
@@ -134,103 +134,30 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         standaloneWindow ? 'h-screen flex flex-col' : 'flex flex-col'
       }`}
     >
-      {/* FS Floating Top Bar — hidden until Right-Click */}
-      {showBar && (
-        <div
-          style={{
-            backgroundColor: noBg
-              ? 'rgba(20, 6, 27, 0.92)'
-              : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 14)),
-            borderColor: `${theme.borderColor}55`,
-          }}
-          className={`flex items-center justify-between border-b px-2.5 py-1.5 ${
-            standaloneWindow && isElectron ? 'drag-region' : ''
-          }`}
-        >
-          <div className="flex items-center gap-1.5 min-w-0">
-            <MessageSquare className="h-3.5 w-3.5 text-amber-300 shrink-0" />
-            <span
-              style={{ color: theme.accentColor, textShadow }}
-              className="text-[11px] font-black tracking-wider uppercase truncate"
-            >
-              Live Chat
-            </span>
-            {chatSettings.onlyNewMessages && chatSettings.messageLifetimeSec > 0 && (
-              <span className="rounded bg-pink-500/25 border border-pink-400/40 px-1 py-0.5 text-[9px] font-mono-tabular font-bold text-pink-200 shrink-0">
-                {chatSettings.messageLifetimeSec}s
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-1 no-drag shrink-0">
-          {onRefresh && (
-            <button
-              type="button"
-              onClick={() => void handleRefresh()}
-              title="Refresh chat"
-              className="cursor-pointer rounded border border-pink-500/40 bg-[#1b0924] p-1 text-zinc-200 hover:border-emerald-400"
-            >
-              <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setSettingsOpen((o) => !o);
-              setStyleOpen(false);
-            }}
-            title="Chat Options (Auto-fade & Duration)"
-            className={`cursor-pointer rounded border p-1 transition ${
-              settingsOpen
-                ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                : 'border-pink-500/40 bg-[#1b0924] text-zinc-200 hover:border-amber-400'
-            }`}
-          >
-            <Settings className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setStyleOpen((o) => !o);
-              setSettingsOpen(false);
-            }}
-            title="Colors & Palette Bar"
-            className={`cursor-pointer rounded border p-1 transition ${
-              styleOpen
-                ? 'border-pink-400 bg-pink-500/25 text-pink-200'
-                : 'border-pink-500/40 bg-[#1b0924] text-zinc-200 hover:border-pink-400'
-            }`}
-          >
-            <Palette className="h-3 w-3" />
-          </button>
-          {standaloneWindow && isElectron && (
-            <button
-              type="button"
-              onClick={async () => {
-                const next = !alwaysOnTop;
-                setAlwaysOnTop(next);
-                await window.electronOverlay?.setAlwaysOnTop(next);
-              }}
-              className="cursor-pointer rounded border border-amber-400/50 bg-amber-500/10 p-1 text-amber-300"
-            >
-              {alwaysOnTop ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
-            </button>
-          )}
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="cursor-pointer rounded border border-pink-500/40 bg-[#1b0924] p-1 text-zinc-300 hover:text-red-400"
-            >
-              <X className="h-3 w-3" />
-            </button>
-          )}
-          </div>
-        </div>
-      )}
+      <HudWindowToolbar
+        title="Live Chat"
+        subtitle={
+          chatSettings.onlyNewMessages && chatSettings.messageLifetimeSec > 0
+            ? `${chatSettings.messageLifetimeSec}s fade`
+            : undefined
+        }
+        visible={showBar}
+        settingsOpen={settingsOpen}
+        onToggleSettings={() => setSettingsOpen((o) => !o)}
+        onRefresh={onRefresh ? handleRefresh : undefined}
+        refreshing={refreshing}
+        onClose={onClose}
+        standaloneWindow={standaloneWindow}
+        borderColor={theme.borderColor}
+        accentColor={theme.accentColor}
+      />
 
-      {/* Chat Options Drawer */}
-      {settingsOpen && (
-        <div className="no-drag border-b border-pink-500/35 bg-[#14061b]/96 px-3 py-2 text-[11px] text-zinc-100 space-y-2">
+      {/* Unified Chat Options & Appearance Drawer */}
+      {settingsOpen && !isObs && (
+        <div
+          data-hud-settings="1"
+          className="no-drag border-b border-pink-500/35 bg-[#14061b]/96 p-2.5 text-[11px] text-zinc-100 space-y-2 overflow-y-auto max-h-[340px]"
+        >
           <label className="flex items-center justify-between gap-2 cursor-pointer">
             <span className="font-semibold text-pink-100">Only keep new messages in view</span>
             <input
@@ -299,17 +226,23 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               className="h-4 w-4 accent-pink-500"
             />
           </label>
-        </div>
-      )}
 
-      {styleOpen && (
-        <div className="p-2 border-b border-pink-500/25">
           <PanelAppearanceBar
             theme={theme}
             onChange={updateTheme}
             onReset={resetTheme}
             borderLabel="Border"
             accentLabel="Sender"
+            alwaysOnTop={standaloneWindow && isElectron ? alwaysOnTop : undefined}
+            onTogglePin={
+              standaloneWindow && isElectron
+                ? async () => {
+                    const next = !alwaysOnTop;
+                    setAlwaysOnTop(next);
+                    await window.electronOverlay?.setAlwaysOnTop(next);
+                  }
+                : undefined
+            }
           />
         </div>
       )}
@@ -317,9 +250,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       {/* Chat Messages Stream */}
       <div
         ref={listRef}
-        className={`flex-1 overflow-y-auto px-2.5 py-2 space-y-1.5 ${
-          !showBar && standaloneWindow && isElectron ? 'drag-region' : ''
-        }`}
+        className="flex-1 overflow-y-auto px-2.5 py-2 space-y-1.5"
       >
         {visibleMessages.length === 0 ? (
           <div

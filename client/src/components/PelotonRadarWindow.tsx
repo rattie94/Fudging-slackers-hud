@@ -1,8 +1,7 @@
-import React, { useMemo, useState } from 'react';
-import { Palette, Pin, PinOff, RefreshCw, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { ChaseTelemetry, FsNearbyRider } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
-import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
+import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
 import { getReadableTextShadow, hexToRgba, useGlobalHudPrefs, usePanelTheme } from '../utils/panelTheme';
 
 interface PelotonRadarWindowProps {
@@ -61,10 +60,10 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
   telemetry, standaloneWindow = false, onWatchRider, onRefresh, onClose,
 }) => {
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
-  const [styleOpen, setStyleOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
-  const { barOpen, onContextMenu } = useRightClickBar();
+  const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const { prefs } = useGlobalHudPrefs();
   const isImp = prefs.units === 'imperial';
@@ -72,6 +71,13 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
     bgColor: '#120616', bgOpacity: 0, borderColor: '#ff1f8e',
     accentColor: '#f5b700', textColor: '#ffffff', showBorders: false, autoHideHeader: true,
   });
+
+  useEffect(() => {
+    if (!standaloneWindow || !isElectron) return;
+    if (settingsOpen) {
+      void window.electronOverlay?.resizeSelf(null, 245);
+    }
+  }, [settingsOpen, standaloneWindow, isElectron]);
 
   const handleRefresh = async () => {
     if (!onRefresh || refreshing) return;
@@ -103,7 +109,7 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
   const refSpeedMps = Math.max(5, (telemetry.watching.state.speed || 32) / 3.6);
   const noBg = theme.bgOpacity <= 1;
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const hideHeader = theme.autoHideHeader && !styleOpen;
+  const showBar = barOpen || settingsOpen;
 
   const positionedRiders = useMemo(() => {
     const MIN_GAP_PX = 62, MAX_SPAN_PX = 285, PX_PER_METER = 18;
@@ -161,28 +167,52 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
   };
 
   return e('div', {
+    onClickCapture: onWindowClick,
     onContextMenu,
     style: { opacity: theme.windowOpacity, backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity), borderColor: theme.showBorders ? `${theme.borderColor}88` : 'transparent' },
     className: 'group relative rounded-xl border overflow-hidden select-none ' + (standaloneWindow ? 'h-screen flex flex-col justify-center' : 'flex flex-col'),
   },
-    e('div', {
-      style: { backgroundColor: noBg ? 'rgba(18, 7, 24, 0.78)' : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 10)), borderColor: `${theme.borderColor}40` },
-      className: 'absolute top-0 left-0 right-0 z-20 items-center justify-between border-b px-2.5 py-0.5 ' + (standaloneWindow && isElectron ? 'drag-region ' : '') + (barOpen || styleOpen ? 'flex' : 'hidden'),
-    },
-      e('span', { style: { color: theme.textColor }, className: 'text-[10px] font-extrabold tracking-wider uppercase' }, `Peloton Strip - ${telemetry.peloton?.totalNearby ?? nearby.length} live`),
-      e('div', { className: 'flex items-center gap-1 no-drag' },
-        onWatchRider ? e(React.Fragment, null,
-          e('button', { type: 'button', onClick: () => onWatchRider('auto'), className: 'rounded border border-zinc-700 bg-[#1b0b1e] px-1.5 py-0.5 text-[9px] font-bold text-amber-300' }, 'Auto'),
-e('button', { type: 'button', onClick: () => onWatchRider('self'), className: 'rounded border border-zinc-700 bg-[#1b0b1e] px-1.5 py-0.5 text-[9px] font-bold text-pink-300' }, 'Me')
-) : null,
-onRefresh ? e('button', { type: 'button', onClick: () => void handleRefresh(), className: 'rounded border border-zinc-700 bg-[#1b0b1e] p-0.5 text-zinc-300' }, e(RefreshCw, { className: `h-2.5 w-2.5 ${refreshing ? 'animate-spin' : ''}` })) : null,
-e('button', { type: 'button', onClick: () => setStyleOpen((o) => !o), className: 'rounded border border-zinc-700 bg-[#1b0b1e] p-0.5 text-zinc-300' }, e(Palette, { className: 'h-2.5 w-2.5' })),
-standaloneWindow && isElectron ? e('button', { type: 'button', onClick: async () => { const next = !alwaysOnTop; setAlwaysOnTop(next); await window.electronOverlay?.setAlwaysOnTop(next); }, className: 'rounded border border-amber-400/50 bg-amber-500/10 p-0.5 text-amber-300' }, e(alwaysOnTop ? Pin : PinOff, { className: 'h-2.5 w-2.5' })) : null,
-onClose ? e('button', { type: 'button', onClick: onClose, className: 'rounded border border-pink-500/35 bg-[#1b0b1e] p-0.5 text-zinc-300' }, e(X, { className: 'h-2.5 w-2.5' })) : null
-)
-),
-styleOpen ? e('div', { className: 'mt-6 px-2 pb-1 z-20' }, e(PanelAppearanceBar, { theme, onChange: updateTheme, onReset: resetTheme, borderLabel: 'Border', accentLabel: 'Center' })) : null,
-e('div', { className: 'relative w-full h-[76px] overflow-hidden select-none ' + (hideHeader && standaloneWindow && isElectron ? 'drag-region' : '') },
+    e(HudWindowToolbar, {
+      title: 'Peloton Strip',
+      subtitle: `${telemetry.peloton?.totalNearby ?? nearby.length} live`,
+      visible: showBar,
+      settingsOpen,
+      onToggleSettings: () => setSettingsOpen((o) => !o),
+      onRefresh: onRefresh ? handleRefresh : undefined,
+      refreshing,
+      onClose,
+      standaloneWindow,
+      floating: !settingsOpen,
+      borderColor: theme.borderColor,
+      accentColor: theme.accentColor,
+    }),
+    settingsOpen
+      ? e('div', { 'data-hud-settings': '1', className: 'px-2 py-1.5 z-20 space-y-1.5 bg-[#120616]/95 border-b border-pink-500/35 no-drag' },
+          onWatchRider
+            ? e('div', { className: 'flex items-center gap-1.5 text-[10px]' },
+                e('span', { className: 'font-bold uppercase text-pink-300' }, 'Watch Target:'),
+                e('button', { type: 'button', onClick: () => onWatchRider('auto'), className: 'cursor-pointer rounded border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 font-bold text-amber-200' }, 'Auto (Zwift View)'),
+                e('button', { type: 'button', onClick: () => onWatchRider('self'), className: 'cursor-pointer rounded border border-pink-400/50 bg-pink-500/15 px-2 py-0.5 font-bold text-pink-200' }, 'Watch Me')
+              )
+            : null,
+          e(PanelAppearanceBar, {
+            theme,
+            onChange: updateTheme,
+            onReset: resetTheme,
+            borderLabel: 'Border',
+            accentLabel: 'Center',
+            alwaysOnTop: standaloneWindow && isElectron ? alwaysOnTop : undefined,
+            onTogglePin: standaloneWindow && isElectron
+              ? async () => {
+                  const next = !alwaysOnTop;
+                  setAlwaysOnTop(next);
+                  await window.electronOverlay?.setAlwaysOnTop(next);
+                }
+              : undefined,
+          })
+        )
+      : null,
+    e('div', { className: 'relative w-full h-[76px] overflow-hidden select-none' },
 e('div', { className: 'pointer-events-none absolute left-16 right-16 top-1/2 -translate-y-1/2 h-[1.5px] bg-white/25 rounded-full' }),
 e('div', { style: { textShadow, background: noBg ? 'linear-gradient(90deg, rgba(18,7,24,0.82) 70%, transparent 100%)' : undefined }, className: 'pointer-events-none absolute left-0 inset-y-0 z-20 flex items-center pl-2.5 pr-4 font-mono-tabular text-[10px] font-black tracking-wider text-zinc-100 uppercase' }, `+${behindCount} BEHIND`),
 e('div', { style: { textShadow, background: noBg ? 'linear-gradient(270deg, rgba(18,7,24,0.82) 70%, transparent 100%)' : undefined }, className: 'pointer-events-none absolute right-0 inset-y-0 z-20 flex items-center pr-2.5 pl-4 font-mono-tabular text-[10px] font-black tracking-wider text-amber-300 uppercase' }, `+${aheadCount} AHEAD`),
@@ -198,6 +228,6 @@ renderBubble(rider, isCenter),
 )
 )
 ),
-e(CornerResizeGrip, { standaloneWindow, visible: barOpen || styleOpen })
+e(CornerResizeGrip, { standaloneWindow, visible: showBar })
 );
 };

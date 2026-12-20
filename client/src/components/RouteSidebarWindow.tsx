@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Flag, Mountain, Palette, Pin, PinOff, RefreshCw, X } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
-import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
+import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
 import {
   getReadableTextShadow,
   hexToRgba,
@@ -34,11 +34,11 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
   onClose,
 }) => {
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
-  const [styleOpen, setStyleOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const isObs = isObsBroadcastMode();
-  const { barOpen, onContextMenu } = useRightClickBar();
+  const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
   const { prefs } = useGlobalHudPrefs();
   const isImp = prefs.units === 'imperial';
 
@@ -76,84 +76,50 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
     ? 'rgba(24, 7, 32, 0.78)'
     : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 18));
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const showBar = !isObs && (barOpen || styleOpen);
+  const showBar = !isObs && (barOpen || settingsOpen);
 
   return (
     <div
+      onClickCapture={onWindowClick}
       onContextMenu={onContextMenu}
       style={{ opacity: theme.windowOpacity }}
       className={`group relative select-none space-y-2 ${
         standaloneWindow ? 'h-screen overflow-y-auto p-1.5' : ''
       }`}
     >
-      {/* Floating Top Bar — hidden until Right-Click */}
-      {showBar && (
-        <div
-          style={{
-            backgroundColor: 'rgba(20, 6, 27, 0.92)',
-            borderColor: `${theme.borderColor}66`,
-          }}
-          className={`flex items-center justify-between rounded-lg border px-2.5 py-1 ${
-            standaloneWindow && isElectron ? 'drag-region' : ''
-          }`}
-        >
-          <div className="flex items-center gap-1.5 min-w-0">
-            <img src="/fs-logo.png" alt="FS" className="h-3.5 w-3.5 object-contain shrink-0" draggable={false} />
-            <span className="text-[10px] font-black uppercase tracking-wider text-pink-300 shrink-0">
-              Overview
-            </span>
-          </div>
-          <div className="flex items-center gap-1 no-drag shrink-0">
-            {onRefresh && (
-              <button
-                type="button"
-                onClick={() => void handleRefresh()}
-                className="cursor-pointer rounded border border-pink-500/40 bg-[#1b0924] p-0.5 text-zinc-200 hover:border-emerald-400"
-              >
-                <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setStyleOpen((o) => !o)}
-              className="cursor-pointer rounded border border-pink-500/40 bg-[#1b0924] p-0.5 text-zinc-200 hover:border-pink-400"
-            >
-              <Palette className="h-3 w-3" />
-            </button>
-            {standaloneWindow && isElectron && (
-              <button
-                type="button"
-                onClick={async () => {
-                  const next = !alwaysOnTop;
-                  setAlwaysOnTop(next);
-                  await window.electronOverlay?.setAlwaysOnTop(next);
-                }}
-                className="cursor-pointer rounded border border-amber-400/50 bg-amber-500/10 p-0.5 text-amber-300"
-              >
-                {alwaysOnTop ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
-              </button>
-            )}
-            {onClose && (
-              <button
-                type="button"
-                onClick={onClose}
-                className="cursor-pointer rounded border border-pink-500/40 bg-[#1b0924] p-0.5 text-zinc-300 hover:text-red-400"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            )}
-          </div>
-        </div>
-      )}
+      <HudWindowToolbar
+        title="Overview"
+        visible={showBar}
+        settingsOpen={settingsOpen}
+        onToggleSettings={() => setSettingsOpen((o) => !o)}
+        onRefresh={onRefresh ? handleRefresh : undefined}
+        refreshing={refreshing}
+        onClose={onClose}
+        standaloneWindow={standaloneWindow}
+        borderColor={theme.borderColor}
+        accentColor={theme.accentColor}
+      />
 
-      {styleOpen && (
-        <PanelAppearanceBar
-          theme={theme}
-          onChange={updateTheme}
-          onReset={resetTheme}
-          borderLabel="Border"
-          accentLabel="Accent"
-        />
+      {settingsOpen && !isObs && (
+        <div data-hud-settings="1">
+          <PanelAppearanceBar
+            theme={theme}
+            onChange={updateTheme}
+            onReset={resetTheme}
+            borderLabel="Border"
+            accentLabel="Accent"
+            alwaysOnTop={standaloneWindow && isElectron ? alwaysOnTop : undefined}
+            onTogglePin={
+              standaloneWindow && isElectron
+                ? async () => {
+                    const next = !alwaysOnTop;
+                    setAlwaysOnTop(next);
+                    await window.electronOverlay?.setAlwaysOnTop(next);
+                  }
+                : undefined
+            }
+          />
+        </div>
       )}
 
       {/* Card 1: Rider Summary (NO Pen badge — shows current route name instead!) */}

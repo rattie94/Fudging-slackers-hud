@@ -19,7 +19,7 @@ import {
 import type { ChaseTelemetry } from '../types';
 import { FsLogoMark } from './FudgingSlackersDock';
 import { ColorPaletteInput, PanelAppearanceBar } from './PanelAppearanceBar';
-import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
+import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
 import {
   getReadableTextShadow,
   hexToRgba,
@@ -103,14 +103,13 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
 }) => {
   const [settings, setSettings] = useState<LiveDataSettings>(loadLiveDataSettings);
   const [settingsOpen, setSettingsOpen] = useState(initialSettingsOpen);
-  const [styleOpen, setStyleOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const didInitResizeRef = useRef(false);
   const powerHistoryRef = useRef<number[]>([]);
   const { prefs, updatePrefs } = useGlobalHudPrefs();
   const isObs = isObsBroadcastMode();
-  const { barOpen, onContextMenu } = useRightClickBar();
+  const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
   const { theme, updateTheme, resetTheme } = usePanelTheme('livedata', {
     bgColor: '#120616',
     bgOpacity: 0,
@@ -345,16 +344,17 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
     if (!standaloneWindow || !isElectron) return;
     if (!didInitResizeRef.current) {
       didInitResizeRef.current = true;
-      if (!settingsOpen && !styleOpen) return;
+      if (!settingsOpen) return;
     }
-    const h = settingsOpen ? 540 : styleOpen ? 265 : 145;
+    const h = settingsOpen ? 580 : 145;
     void window.electronOverlay?.resizeSelf(null, h);
-  }, [settingsOpen, styleOpen, standaloneWindow, isElectron]);
+  }, [settingsOpen, standaloneWindow, isElectron]);
   const isCompactMode = settings.compactStrip || settings.theme === 'FS Compact';
-  const showBar = !isObs && (barOpen || settingsOpen || styleOpen);
+  const showBar = !isObs && (barOpen || settingsOpen);
 
   return (
     <div
+      onClickCapture={onWindowClick}
       onContextMenu={onContextMenu}
       className={`group relative rounded-2xl border overflow-hidden ${
         standaloneWindow ? 'min-h-screen flex flex-col' : ''
@@ -366,120 +366,18 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
         boxShadow: noBg ? 'none' : `0 0 20px ${theme.borderColor}35`,
       }}
     >
-      {/* Auto-Hiding Header Bar */}
-      <div
-        style={{
-          backgroundColor: noBg ? 'rgba(18, 7, 24, 0.86)' : 'transparent',
-          borderColor: `${theme.borderColor}35`,
-        }}
-        className={`items-center justify-between border-b px-3.5 py-1.5 transition-all ${
-          standaloneWindow && isElectron ? 'drag-region' : ''
-        } ${showBar ? 'flex' : 'hidden'}`}
-      >
-        <div className="flex items-center gap-2.5">
-          <FsLogoMark size="sm" />
-          <span
-            style={{ borderColor: `${theme.accentColor}66`, color: theme.accentColor }}
-            className="rounded border bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold tracking-[0.14em] uppercase"
-          >
-            LIVE DATA
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1.5 no-drag">
-          <button
-            type="button"
-            onClick={() => updatePrefs({ voiceCallouts: !prefs.voiceCallouts })}
-            title={prefs.voiceCallouts ? 'Voice Tactical Callouts: ON' : 'Voice Tactical Callouts: OFF'}
-            className={`rounded-lg border p-1.5 transition ${
-              prefs.voiceCallouts
-                ? 'border-amber-400 bg-amber-500/20 text-amber-300'
-                : 'border-pink-500/35 bg-[#1b0b1e] text-zinc-400 hover:border-amber-400'
-            }`}
-          >
-            {prefs.voiceCallouts ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
-          </button>
-          <button
-            type="button"
-            onClick={() => updateTheme({ bgOpacity: noBg ? 85 : 0 })}
-            className={`rounded-lg border px-2 py-1 text-[10px] font-bold uppercase transition ${
-              noBg
-                ? 'border-amber-400 bg-amber-500/20 text-amber-300'
-                : 'border-zinc-700 bg-[#1b0b1e] text-zinc-300 hover:border-amber-400'
-            }`}
-          >
-            {noBg ? 'No BG' : 'BG'}
-          </button>
-          {onRefresh && (
-            <button
-              type="button"
-              onClick={() => void handleRefresh()}
-              title="Refresh live telemetry"
-              className="rounded-lg border border-zinc-700 bg-[#1b0b1e] p-1.5 text-zinc-300 hover:border-emerald-400 hover:text-emerald-300 transition"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setStyleOpen((o) => !o);
-              if (settingsOpen) setSettingsOpen(false);
-            }}
-            title="Colors, Transparency & Auto-Hide"
-            className={`rounded-lg border p-1.5 transition ${
-              styleOpen
-                ? 'border-pink-400 bg-pink-500/20 text-pink-200'
-                : 'border-pink-500/35 bg-[#1b0b1e] text-zinc-200 hover:border-pink-400'
-            }`}
-          >
-            <Palette className="h-3.5 w-3.5" />
-          </button>
-          {standaloneWindow && isElectron && (
-            <button
-              type="button"
-              onClick={async () => {
-                const next = !alwaysOnTop;
-                setAlwaysOnTop(next);
-                await window.electronOverlay?.setAlwaysOnTop(next);
-              }}
-              title="Toggle Always on Top"
-              className={`rounded-lg border p-1.5 transition ${
-                alwaysOnTop
-                  ? 'border-amber-400/60 bg-amber-500/15 text-amber-300'
-                  : 'border-zinc-700 text-zinc-400'
-              }`}
-            >
-              {alwaysOnTop ? <Pin className="h-3.5 w-3.5" /> : <PinOff className="h-3.5 w-3.5" />}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setSettingsOpen((o) => !o);
-              if (styleOpen) setStyleOpen(false);
-            }}
-            title="Live Data Metrics Settings"
-            className={`rounded-lg border p-1.5 transition ${
-              settingsOpen
-                ? 'border-pink-400 bg-pink-500/20 text-pink-300'
-                : 'border-pink-500/35 bg-[#1b0b1e] text-zinc-200 hover:border-pink-400'
-            }`}
-          >
-            <Settings className="h-3.5 w-3.5" />
-          </button>
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              title="Close Live Data"
-              className="rounded-lg border border-pink-500/35 bg-[#1b0b1e] p-1.5 text-zinc-300 hover:border-red-500 hover:text-red-400 transition"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-      </div>
+      <HudWindowToolbar
+        title="Live Data"
+        visible={showBar}
+        settingsOpen={settingsOpen}
+        onToggleSettings={() => setSettingsOpen((o) => !o)}
+        onRefresh={onRefresh ? handleRefresh : undefined}
+        refreshing={refreshing}
+        onClose={onClose}
+        standaloneWindow={standaloneWindow}
+        borderColor={theme.borderColor}
+        accentColor={theme.accentColor}
+      />
 
       {/* Live Tactical Attack / Split Alert Banner */}
       {topAlert && (
@@ -576,24 +474,47 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
         })}
       </div>
 
-      {styleOpen && (
-        <div className="px-2.5 pb-2.5">
+      {/* Unified Window Settings & Appearance Drawer */}
+      {settingsOpen && (
+        <div
+          data-hud-settings="1"
+          className="border-t border-pink-500/30 bg-[#0d0713]/95 p-3.5 space-y-3 text-xs overflow-y-auto max-h-[430px] no-drag"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-bold tracking-[0.16em] uppercase text-amber-400">
+              LIVE DATA SETTINGS
+            </span>
+            <button
+              type="button"
+              onClick={() => updatePrefs({ voiceCallouts: !prefs.voiceCallouts })}
+              className={`cursor-pointer inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase transition ${
+                prefs.voiceCallouts
+                  ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                  : 'border-pink-500/35 bg-[#1b0924] text-zinc-300'
+              }`}
+            >
+              {prefs.voiceCallouts ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
+              <span>Voice: {prefs.voiceCallouts ? 'ON' : 'OFF'}</span>
+            </button>
+          </div>
+
           <PanelAppearanceBar
             theme={theme}
             onChange={updateTheme}
             onReset={resetTheme}
             borderLabel="Border"
             accentLabel="Accent"
+            alwaysOnTop={standaloneWindow && isElectron ? alwaysOnTop : undefined}
+            onTogglePin={
+              standaloneWindow && isElectron
+                ? async () => {
+                    const next = !alwaysOnTop;
+                    setAlwaysOnTop(next);
+                    await window.electronOverlay?.setAlwaysOnTop(next);
+                  }
+                : undefined
+            }
           />
-        </div>
-      )}
-
-      {/* Window Settings Drawer (matches O101: Livedata - Settings) */}
-      {settingsOpen && (
-        <div className="border-t border-pink-500/30 bg-[#0d0713]/95 p-4 space-y-3 text-xs overflow-y-auto max-h-[420px]">
-          <div className="text-[11px] font-bold tracking-[0.16em] uppercase text-amber-400">
-            WINDOW SETTINGS
-          </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <label className="flex items-center justify-between gap-2">

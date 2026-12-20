@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Compass, Palette, Pin, PinOff, RefreshCw, X } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
-import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
+import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
 import {
   getReadableTextShadow,
   hexToRgba,
@@ -33,10 +33,10 @@ export const PackMapWindow: React.FC<PackMapWindowProps> = ({
   onClose,
 }) => {
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
-  const [styleOpen, setStyleOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [zoomIdx, setZoomIdx] = useState(1); // default 120m radius
-  const { barOpen, onContextMenu } = useRightClickBar();
+  const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
 
   const { theme, updateTheme, resetTheme } = usePanelTheme('map', {
@@ -64,8 +64,7 @@ export const PackMapWindow: React.FC<PackMapWindowProps> = ({
   const trail = telemetry.peloton?.trail ?? [];
   const noBg = theme.bgOpacity <= 1;
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const showBar = !isObsBroadcastMode() && (barOpen || styleOpen);
-  const hideHeader = !showBar;
+  const showBar = !isObsBroadcastMode() && (barOpen || settingsOpen);
 
   // Map meters (dxM = right, dzM = forward/up) into SVG 200x200 space centered at (100,100)
   const scale = 88 / rangeM;
@@ -78,6 +77,7 @@ export const PackMapWindow: React.FC<PackMapWindowProps> = ({
 
   return (
     <div
+      onClickCapture={onWindowClick}
       onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
@@ -89,93 +89,66 @@ export const PackMapWindow: React.FC<PackMapWindowProps> = ({
         standaloneWindow ? 'h-screen flex flex-col' : 'flex flex-col'
       }`}
     >
-      {/* Top Bar */}
-      <div
-        style={{
-          backgroundColor: noBg
-            ? 'rgba(11, 18, 26, 0.78)'
-            : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 15)),
-          borderColor: `${theme.borderColor}40`,
-        }}
-        className={`items-center justify-between border-b px-2.5 py-1 ${
-          standaloneWindow && isElectron ? 'drag-region' : ''
-        } ${showBar ? 'flex' : 'hidden'}`}
-      >
-        <span
-          style={{ color: theme.textColor, textShadow }}
-          className="inline-flex items-center gap-1 text-[10px] font-extrabold tracking-wider uppercase"
-        >
-          <Compass className="h-3 w-3 text-cyan-300" />
-          Pack Map · {rangeM}m
-        </span>
-        <div className="flex items-center gap-1 no-drag">
-          <button
-            type="button"
-            onClick={() => setZoomIdx((i) => (i + 1) % ZOOM_RANGES_M.length)}
-            title="Cycle radar zoom (60m / 120m / 240m)"
-            className="rounded border border-zinc-700 bg-[#1b0b1e] px-1.5 py-0.5 text-[9px] font-mono-tabular font-bold text-cyan-300 hover:border-cyan-400"
-          >
-            {rangeM}m
-          </button>
-          {onRefresh && (
-            <button
-              type="button"
-              onClick={() => void handleRefresh()}
-              className="rounded border border-zinc-700 bg-[#1b0b1e] p-0.5 text-zinc-300 hover:border-emerald-400"
-            >
-              <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setStyleOpen((o) => !o)}
-            className="rounded border border-zinc-700 bg-[#1b0b1e] p-0.5 text-zinc-300 hover:border-pink-400"
-          >
-            <Palette className="h-3 w-3" />
-          </button>
-          {standaloneWindow && isElectron && (
-            <button
-              type="button"
-              onClick={async () => {
-                const next = !alwaysOnTop;
-                setAlwaysOnTop(next);
-                await window.electronOverlay?.setAlwaysOnTop(next);
-              }}
-              className="rounded border border-amber-400/50 bg-amber-500/10 p-0.5 text-amber-300"
-            >
-              {alwaysOnTop ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
-            </button>
-          )}
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded border border-pink-500/35 bg-[#1b0b1e] p-0.5 text-zinc-300 hover:text-red-400"
-            >
-              <X className="h-3 w-3" />
-            </button>
-          )}
-        </div>
-      </div>
+      <HudWindowToolbar
+        title="Pack Map"
+        subtitle={`${rangeM}m`}
+        visible={showBar}
+        settingsOpen={settingsOpen}
+        onToggleSettings={() => setSettingsOpen((o) => !o)}
+        onRefresh={onRefresh ? handleRefresh : undefined}
+        refreshing={refreshing}
+        onClose={onClose}
+        standaloneWindow={standaloneWindow}
+        borderColor={theme.borderColor}
+        accentColor={theme.accentColor}
+      />
 
-      {styleOpen && (
-        <div className="p-2 border-b border-pink-500/20">
+      {settingsOpen && (
+        <div
+          data-hud-settings="1"
+          className="p-2 border-b border-pink-500/30 bg-[#120616]/95 space-y-2 no-drag"
+        >
+          <div className="flex items-center justify-between text-[10px]">
+            <span className="font-bold uppercase text-pink-300">Radar Radius:</span>
+            <div className="flex items-center gap-1">
+              {ZOOM_RANGES_M.map((rVal, idx) => (
+                <button
+                  key={rVal}
+                  type="button"
+                  onClick={() => setZoomIdx(idx)}
+                  className={`cursor-pointer rounded border px-2 py-0.5 font-mono-tabular font-bold ${
+                    zoomIdx === idx
+                      ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                      : 'border-pink-500/30 bg-black/40 text-zinc-300 hover:border-pink-400'
+                  }`}
+                >
+                  {rVal}m
+                </button>
+              ))}
+            </div>
+          </div>
           <PanelAppearanceBar
             theme={theme}
             onChange={updateTheme}
             onReset={resetTheme}
             borderLabel="Ring"
             accentLabel="You"
+            alwaysOnTop={standaloneWindow && isElectron ? alwaysOnTop : undefined}
+            onTogglePin={
+              standaloneWindow && isElectron
+                ? async () => {
+                    const next = !alwaysOnTop;
+                    setAlwaysOnTop(next);
+                    await window.electronOverlay?.setAlwaysOnTop(next);
+                  }
+                : undefined
+            }
           />
         </div>
       )}
 
       {/* Live 2D SVG Radar Canvas */}
-      <div
-        className={`relative flex-1 min-h-[160px] flex items-center justify-center p-1.5 ${
-          hideHeader && standaloneWindow && isElectron ? 'drag-region' : ''
-        }`}
-      >
+      <div className="relative flex-1 min-h-[160px] flex items-center justify-center p-1.5">
         <svg viewBox="0 0 200 200" className="h-full w-full max-h-[240px] max-w-[240px]">
           {/* Concentric Range Rings */}
           <circle
