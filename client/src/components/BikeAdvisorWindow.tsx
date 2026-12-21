@@ -21,6 +21,7 @@ interface SetupPick {
   frame: string;
   wheels: string;
   level: string;
+  minLevel: number;
   drops: string;
   note: string;
 }
@@ -37,60 +38,60 @@ const CATALOG: Record<Exclude<CourseProfile, 'auto'>, CourseRecommendation> = {
     categoryLabel: 'FLAT / SPRINT (< 10 m/km)',
     badgeColor: '#38bdf8',
     stock: [
-      { rank: '#1 OVERALL', frame: 'Canyon Aeroad 2024', wheels: 'DT Swiss ARC 1100 80/85 (or Zipp 858)', level: 'Lvl 10+', drops: '1.11M + 675k', note: 'Fastest non-upgraded aero road frame + deep wheels on flat/draft routes.' },
-      { rank: '#2 ALT', frame: 'Specialized Venge S-Works', wheels: 'ENVE SES 7.8', level: 'Lvl 33+', drops: '1.05M + 603k', note: 'Close #2 on pure flat finishes with high draft speed.' },
+      { rank: '#1 OVERALL', frame: 'Canyon Aeroad 2024', wheels: 'DT Swiss ARC 1100 80/85 (or Zipp 858)', level: 'Lvl 10+', minLevel: 10, drops: '1.11M + 675k', note: 'Fastest non-upgraded aero road frame + deep wheels on flat/draft routes.' },
+      { rank: '#2 ALT', frame: 'Specialized Venge S-Works', wheels: 'ENVE SES 7.8', level: 'Lvl 33+', minLevel: 33, drops: '1.05M + 603k', note: 'Close #2 on pure flat finishes with high draft speed.' },
     ],
     upgraded: [
-      { rank: '#1 HALO / STAGE 5', frame: 'Specialized Project 74 (or S-Works Tarmac SL8)', wheels: 'DT Swiss ARC 1100 DICUT Disc', level: 'Halo / Lvl 40+', drops: '10M / Stage 5', note: 'Stage 5 aero + weight bonuses dominate flat & sprint finishes.' },
-      { rank: '#2 STAGE 5', frame: 'Pinarello Dogma F 2024 (Stage 5)', wheels: 'ENVE SES 4.5 Pro', level: 'Lvl 40+', drops: '1.15M + Upgrades', note: 'Best all-round speed if the flat course has short kickers.' },
+      { rank: '#1 HALO / STAGE 5', frame: 'Specialized Project 74 (or S-Works Tarmac SL8)', wheels: 'DT Swiss ARC 1100 DICUT Disc', level: 'Halo / Lvl 40+', minLevel: 40, drops: '10M / Stage 5', note: 'Stage 5 aero + weight bonuses dominate flat & sprint finishes.' },
+      { rank: '#2 STAGE 5', frame: 'Pinarello Dogma F 2024 (Stage 5)', wheels: 'ENVE SES 4.5 Pro', level: 'Lvl 40+', minLevel: 40, drops: '1.15M + Upgrades', note: 'Best all-round speed if the flat course has short kickers.' },
     ],
   },
   rolling: {
     categoryLabel: 'ROLLING / PUNCHY (10-24 m/km)',
     badgeColor: '#f5b700',
     stock: [
-      { rank: '#1 OVERALL', frame: 'S-Works Tarmac SL8 (or Pinarello Dogma F 2024)', wheels: 'ENVE SES 4.5 Pro', level: 'Lvl 40+', drops: '1.10M + 850k', note: 'Best balance of aero speed on flats and low mass on punchy climbs.' },
-      { rank: '#2 MID-LEVEL', frame: 'Canyon Aeroad 2024', wheels: 'Zipp 454 NSW', level: 'Lvl 10+', drops: '1.11M + 585k', note: 'Strongest choice before unlocking Level 40+ frames.' },
+      { rank: '#1 OVERALL', frame: 'S-Works Tarmac SL8 (or Pinarello Dogma F 2024)', wheels: 'ENVE SES 4.5 Pro', level: 'Lvl 40+', minLevel: 40, drops: '1.10M + 850k', note: 'Best balance of aero speed on flats and low mass on punchy climbs.' },
+      { rank: '#2 MID-LEVEL', frame: 'Canyon Aeroad 2024', wheels: 'Zipp 454 NSW', level: 'Lvl 10+', minLevel: 10, drops: '1.11M + 585k', note: 'Strongest choice before unlocking Level 40+ frames.' },
     ],
     upgraded: [
-      { rank: '#1 STAGE 5', frame: 'Pinarello Dogma F 2024 (Stage 5)', wheels: 'ENVE SES 4.5 Pro', level: 'Lvl 40+', drops: '1.15M + Stage 5', note: 'Stage 5 upgrades make Dogma F 2024 / SL8 unbeatable on mixed courses.' },
-      { rank: '#2 HALO', frame: 'Pinarello Espada / Cannondale R4000 (Halo)', wheels: 'Zipp 353 NSW', level: 'Halo', drops: '10M Drops', note: 'Top-tier aero-to-weight efficiency across undulating terrain.' },
+      { rank: '#1 STAGE 5', frame: 'Pinarello Dogma F 2024 (Stage 5)', wheels: 'ENVE SES 4.5 Pro', level: 'Lvl 40+', minLevel: 40, drops: '1.15M + Stage 5', note: 'Stage 5 upgrades make Dogma F 2024 / SL8 unbeatable on mixed courses.' },
+      { rank: '#2 HALO', frame: 'Pinarello Espada / Cannondale R4000 (Halo)', wheels: 'Zipp 353 NSW', level: 'Halo', minLevel: 40, drops: '10M Drops', note: 'Top-tier aero-to-weight efficiency across undulating terrain.' },
     ],
   },
   climb: {
     categoryLabel: 'MOUNTAIN / STEEP CLIMB (25+ m/km)',
     badgeColor: '#ff1f8e',
     stock: [
-      { rank: '#1 CLIMBER', frame: 'Specialized S-Works Aethos', wheels: 'Lightweight Meilenstein', level: 'Lvl 25+ / Alpe', drops: '1.08M + Prize', note: 'Lightest stock climbing combo for Alpe du Zwift, Ven-Top & Epic KOM.' },
-      { rank: '#2 ALL-ROUND', frame: 'S-Works Tarmac SL8', wheels: 'Roval Alpinist CLX', level: 'Lvl 40+', drops: '1.10M + 590k', note: 'Faster on flat lead-ins before the base of the climb.' },
+      { rank: '#1 CLIMBER', frame: 'Specialized S-Works Aethos', wheels: 'Lightweight Meilenstein', level: 'Lvl 25+ / Alpe', minLevel: 25, drops: '1.08M + Prize', note: 'Lightest stock climbing combo for Alpe du Zwift, Ven-Top & Epic KOM.' },
+      { rank: '#2 ALL-ROUND', frame: 'S-Works Tarmac SL8', wheels: 'Roval Alpinist CLX', level: 'Lvl 40+', minLevel: 40, drops: '1.10M + 590k', note: 'Faster on flat lead-ins before the base of the climb.' },
     ],
     upgraded: [
-      { rank: '#1 STAGE 5', frame: 'Specialized S-Works Aethos (Stage 5)', wheels: 'Lightweight Meilenstein', level: 'Lvl 25+', drops: '1.08M + Stage 5', note: 'Stage 5 weight reductions push Aethos + Meilenstein clear on sustained 7%+ grades.' },
-      { rank: '#2 LEAD-IN + CLIMB', frame: 'S-Works Tarmac SL8 (Stage 5)', wheels: 'ENVE SES 4.5 Pro', level: 'Lvl 40+', drops: '1.10M + Stage 5', note: 'Wins routes with a long flat approach (Road to Sky / Four Horsemen).' },
+      { rank: '#1 STAGE 5', frame: 'Specialized S-Works Aethos (Stage 5)', wheels: 'Lightweight Meilenstein', level: 'Lvl 25+', minLevel: 25, drops: '1.08M + Stage 5', note: 'Stage 5 weight reductions push Aethos + Meilenstein clear on sustained 7%+ grades.' },
+      { rank: '#2 LEAD-IN + CLIMB', frame: 'S-Works Tarmac SL8 (Stage 5)', wheels: 'ENVE SES 4.5 Pro', level: 'Lvl 40+', minLevel: 40, drops: '1.10M + Stage 5', note: 'Wins routes with a long flat approach (Road to Sky / Four Horsemen).' },
     ],
   },
   gravel: {
     categoryLabel: 'GRAVEL / JUNGLE DIRT',
     badgeColor: '#22c55e',
     stock: [
-      { rank: '#1 DIRT / JUNGLE', frame: 'Specialized Crux (or Canyon Grail)', wheels: 'Zipp 303 Firecrest (or ENVE G23)', level: 'Lvl 12+', drops: '650k + 450k', note: 'Gravel frame + gravel wheels massively outperform road bikes on Jungle & dirt sectors.' },
-      { rank: '#2 MTB OPTION', frame: 'Scott Spark RC (or Specialized Epic)', wheels: 'MTB Stock Wheels', level: 'Lvl 6+', drops: '530k', note: 'Fastest on pure dirt loops like Jungle Circuit & Serpentine 8.' },
+      { rank: '#1 DIRT / JUNGLE', frame: 'Specialized Crux (or Canyon Grail)', wheels: 'Zipp 303 Firecrest (or ENVE G23)', level: 'Lvl 12+', minLevel: 12, drops: '650k + 450k', note: 'Gravel frame + gravel wheels massively outperform road bikes on Jungle & dirt sectors.' },
+      { rank: '#2 MTB OPTION', frame: 'Scott Spark RC (or Specialized Epic)', wheels: 'MTB Stock Wheels', level: 'Lvl 6+', minLevel: 6, drops: '530k', note: 'Fastest on pure dirt loops like Jungle Circuit & Serpentine 8.' },
     ],
     upgraded: [
-      { rank: '#1 STAGE 5 GRAVEL', frame: 'Specialized Crux (Stage 5)', wheels: 'ENVE G23', level: 'Lvl 20+', drops: '650k + Stage 5', note: 'Stage 5 Crux dominates mixed tarmac + dirt routes (Dust in the Wind / Mayan).' },
-      { rank: '#2 PURE DIRT', frame: 'Specialized Epic S-Works (Stage 5)', wheels: 'Roval Control SL', level: 'Lvl 15+', drops: '850k + Stage 5', note: 'Fastest possible setup when 70%+ of the route is dirt.' },
+      { rank: '#1 STAGE 5 GRAVEL', frame: 'Specialized Crux (Stage 5)', wheels: 'ENVE G23', level: 'Lvl 20+', minLevel: 20, drops: '650k + Stage 5', note: 'Stage 5 Crux dominates mixed tarmac + dirt routes (Dust in the Wind / Mayan).' },
+      { rank: '#2 PURE DIRT', frame: 'Specialized Epic S-Works (Stage 5)', wheels: 'Roval Control SL', level: 'Lvl 15+', minLevel: 15, drops: '850k + Stage 5', note: 'Fastest possible setup when 70%+ of the route is dirt.' },
     ],
   },
   tt: {
     categoryLabel: 'TIME TRIAL (NO DRAFT)',
     badgeColor: '#a855f7',
     stock: [
-      { rank: '#1 TT FRAME', frame: 'Cadex Tri (or Canyon Speedmax CF SLX Disc)', wheels: 'DT Swiss ARC 1100 DICUT Disc', level: 'Lvl 35+', drops: '1.35M + 1.05M', note: 'Fastest pure solo aero setup when drafting is disabled.' },
-      { rank: '#2 CLIMBING TT', frame: 'Pinarello Bolide F TT', wheels: 'Zipp 858 / Super9 Disc', level: 'Lvl 30+', drops: '1.20M + 950k', note: 'Best TT frame when the time trial includes rolling hills.' },
+      { rank: '#1 TT FRAME', frame: 'Cadex Tri (or Canyon Speedmax CF SLX Disc)', wheels: 'DT Swiss ARC 1100 DICUT Disc', level: 'Lvl 35+', minLevel: 35, drops: '1.35M + 1.05M', note: 'Fastest pure solo aero setup when drafting is disabled.' },
+      { rank: '#2 CLIMBING TT', frame: 'Pinarello Bolide F TT', wheels: 'Zipp 858 / Super9 Disc', level: 'Lvl 30+', minLevel: 30, drops: '1.20M + 950k', note: 'Best TT frame when the time trial includes rolling hills.' },
     ],
     upgraded: [
-      { rank: '#1 STAGE 5 TT', frame: 'Cadex Tri (Stage 5)', wheels: 'DT Swiss ARC 1100 DICUT Disc', level: 'Lvl 35+', drops: '1.35M + Stage 5', note: 'Maximum aero watts saved for flat/rolling iTT events.' },
-      { rank: '#2 HILLY TT', frame: 'Specialized Shiv S-Works Disc (Stage 5)', wheels: 'ENVE SES 7.8 / Disc', level: 'Lvl 32+', drops: '1.25M + Stage 5', note: 'Lower weight penalty on punchy TT courses.' },
+      { rank: '#1 STAGE 5 TT', frame: 'Cadex Tri (Stage 5)', wheels: 'DT Swiss ARC 1100 DICUT Disc', level: 'Lvl 35+', minLevel: 35, drops: '1.35M + Stage 5', note: 'Maximum aero watts saved for flat/rolling iTT events.' },
+      { rank: '#2 HILLY TT', frame: 'Specialized Shiv S-Works Disc (Stage 5)', wheels: 'ENVE SES 7.8 / Disc', level: 'Lvl 32+', minLevel: 32, drops: '1.25M + Stage 5', note: 'Lower weight penalty on punchy TT courses.' },
     ],
   },
 };
@@ -106,6 +107,19 @@ export const BikeAdvisorWindow: React.FC<BikeAdvisorWindowProps> = ({
   const [eventSearch, setEventSearch] = useState('');
   const [selectedEventName, setSelectedEventName] = useState<string | null>(null);
   const [previewRoute, setPreviewRoute] = useState<ChaseTelemetry['route'] | null>(null);
+  const [riderLevel, setRiderLevel] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('fs_advisor_level'));
+    return Number.isFinite(saved) && saved >= 1 ? Math.min(999, Math.round(saved)) : 45;
+  });
+  const [customWeightKg, setCustomWeightKg] = useState<string>(() => localStorage.getItem('fs_advisor_weight') || '');
+
+  const liveWeightKg = telemetry.watching?.weightKg ?? telemetry.config?.riderWeightKg ?? 0;
+  const effectiveWeightKg = useMemo(() => {
+    const parsed = Number(customWeightKg);
+    if (Number.isFinite(parsed) && parsed >= 35 && parsed <= 160) return parsed;
+    if (liveWeightKg > 30) return Math.round(liveWeightKg * 10) / 10;
+    return 75;
+  }, [customWeightKg, liveWeightKg]);
 
   const apiBase = useMemo(() => {
     const port = new URLSearchParams(window.location.search).get('port');
@@ -169,7 +183,7 @@ export const BikeAdvisorWindow: React.FC<BikeAdvisorWindowProps> = ({
   const isObs = isObsBroadcastMode();
   const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
   const { theme, updateTheme, resetTheme } = usePanelTheme('bikeadvisor', {
-    bgColor: '#120616', bgOpacity: 88, borderColor: '#ff1f8e', accentColor: '#f5b700', textColor: '#ffffff', showBorders: true, autoHideHeader: true,
+    bgColor: '#120616', bgOpacity: 96, borderColor: '#ff1f8e', accentColor: '#f5b700', textColor: '#ffffff', showBorders: true, autoHideHeader: true,
   });
 
   const routeAnalysis = useMemo(() => {
@@ -189,10 +203,10 @@ export const BikeAdvisorWindow: React.FC<BikeAdvisorWindowProps> = ({
     const isGravelName = /jungle|serpentine|dust in the wind|mayan|gravel|dirt/i.test(name);
     let detected: Exclude<CourseProfile, 'auto'> = 'rolling';
     if (isGravelName) detected = 'gravel';
-    else if (mPerKm >= 22 || (gainM >= 500 && mPerKm >= 16)) detected = 'climb';
+    else if (mPerKm >= (effectiveWeightKg >= 80 ? 19 : effectiveWeightKg <= 62 ? 25 : 22) || (gainM >= 500 && mPerKm >= 16)) detected = 'climb';
     else if (mPerKm > 0 && mPerKm < 10.5) detected = 'flat';
     return { name, world, distKm, gainM: Math.round(gainM), mPerKm: Math.round(mPerKm), detected };
-  }, [previewRoute, telemetry.route]);
+  }, [previewRoute, telemetry.route, effectiveWeightKg]);
 
   const activeProfile: Exclude<CourseProfile, 'auto'> = overrideProfile === 'auto' ? routeAnalysis.detected : overrideProfile;
   const rec = CATALOG[activeProfile];
@@ -228,14 +242,47 @@ export const BikeAdvisorWindow: React.FC<BikeAdvisorWindowProps> = ({
               <button key={id} type="button" onClick={() => setOverrideProfile(id)} className={`cursor-pointer rounded px-2 py-0.5 text-[10px] font-black uppercase border transition ${overrideProfile === id ? 'border-amber-400 bg-amber-400/20 text-amber-200' : 'border-white/10 bg-black/40 text-zinc-400 hover:text-zinc-200'}`}>{label}</button>
             ))}
           </div>
-          <button
-            type="button"
-            onClick={() => (eventsOpen ? setEventsOpen(false) : void handleLoadEvents())}
+          <div className="flex items-center gap-1.5">
+            <label className="inline-flex items-center gap-1 rounded border border-white/15 bg-black/55 px-1.5 py-0.5 text-[10px] font-bold text-zinc-300" title="Your Zwift Level">
+              <span className="text-amber-300">LVL</span>
+              <input
+                type="number"
+                min={1}
+                max={999}
+                value={riderLevel}
+                onChange={(e) => {
+                  const v = Math.max(1, Math.min(999, Number(e.target.value) || 1));
+                  setRiderLevel(v);
+                  localStorage.setItem('fs_advisor_level', String(v));
+                }}
+                className="w-10 bg-transparent text-right font-mono-tabular font-black text-white focus:outline-none"
+              />
+            </label>
+            <label className="inline-flex items-center gap-1 rounded border border-white/15 bg-black/55 px-1.5 py-0.5 text-[10px] font-bold text-zinc-300" title="Rider Weight in kg (auto-uses live Zwift weight when blank)">
+              <span className="text-pink-300">KG</span>
+              <input
+                type="number"
+                min={35}
+                max={160}
+                step={0.5}
+                placeholder={liveWeightKg > 30 ? String(Math.round(liveWeightKg)) : '75'}
+                value={customWeightKg}
+                onChange={(e) => {
+                  setCustomWeightKg(e.target.value);
+                  localStorage.setItem('fs_advisor_weight', e.target.value);
+                }}
+                className="w-11 bg-transparent text-right font-mono-tabular font-black text-white placeholder:text-zinc-500 focus:outline-none"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => (eventsOpen ? setEventsOpen(false) : void handleLoadEvents())}
             className="cursor-pointer inline-flex items-center gap-1 rounded border border-cyan-400/50 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-black uppercase text-cyan-200 hover:bg-cyan-500/25 transition"
           >
             <Calendar className="h-3 w-3" />
             <span>{eventsOpen ? 'Hide Events' : 'Pull Events'}</span>
-          </button>
+            </button>
+          </div>
         </div>
 
         {selectedEventName && (
@@ -307,7 +354,7 @@ export const BikeAdvisorWindow: React.FC<BikeAdvisorWindowProps> = ({
                     {p.rank.includes('#1') ? <Trophy className="h-3 w-3" /> : <Award className="h-3 w-3" />}
                     <span>{p.rank}</span>
                   </span>
-                  <span className="text-[9.5px] font-mono-tabular font-bold text-zinc-300">{p.level} | {p.drops}</span>
+                  <span className={`text-[9.5px] font-mono-tabular font-bold ${riderLevel >= p.minLevel ? 'text-emerald-300' : 'text-amber-300'}`}>{riderLevel >= p.minLevel ? '✓ UNLOCKED' : `🔒 ${p.level}`} | {p.drops}</span>
                 </div>
                 <div className="text-xs font-black text-white leading-snug">
                   <span>{p.frame}</span>
@@ -335,7 +382,7 @@ export const BikeAdvisorWindow: React.FC<BikeAdvisorWindowProps> = ({
                     {p.rank.includes('#1') ? <Trophy className="h-3 w-3" /> : <Award className="h-3 w-3" />}
                     <span>{p.rank}</span>
                   </span>
-                  <span className="text-[9.5px] font-mono-tabular font-bold text-zinc-300">{p.level} | {p.drops}</span>
+                  <span className={`text-[9.5px] font-mono-tabular font-bold ${riderLevel >= p.minLevel ? 'text-emerald-300' : 'text-amber-300'}`}>{riderLevel >= p.minLevel ? '✓ UNLOCKED' : `🔒 ${p.level}`} | {p.drops}</span>
                 </div>
                 <div className="text-xs font-black text-white leading-snug">
                   <span>{p.frame}</span>
