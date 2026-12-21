@@ -13,6 +13,7 @@ import {
 import type { ChaseTelemetry } from '../types';
 import { FsLogoMark } from './FudgingSlackersDock';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
+import { HudInstructionsButton, HudTooltip } from './HudTooltip';
 import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
 import {
   getReadableTextShadow,
@@ -30,6 +31,14 @@ export interface PowerZoneDef {
   color: string;
   glow: string;
 }
+
+export const ZWIFT_5_ZONES: PowerZoneDef[] = [
+  { id: 1, short: 'Z1', name: 'RECOVERY', minPct: 0, maxPct: 59, color: '#94a3b8', glow: 'rgba(148,163,184,0.55)' },
+  { id: 2, short: 'Z2', name: 'ENDURANCE', minPct: 60, maxPct: 75, color: '#38bdf8', glow: 'rgba(56,189,248,0.65)' },
+  { id: 3, short: 'Z3', name: 'TEMPO', minPct: 76, maxPct: 89, color: '#22c55e', glow: 'rgba(34,197,94,0.65)' },
+  { id: 4, short: 'Z4', name: 'THRESHOLD', minPct: 90, maxPct: 104, color: '#facc15', glow: 'rgba(250,204,21,0.7)' },
+  { id: 5, short: 'Z5', name: 'VO2 MAX+', minPct: 105, maxPct: Infinity, color: '#f43f5e', glow: 'rgba(244,63,94,0.75)' },
+];
 
 export const POWER_ZONES: PowerZoneDef[] = [
   { id: 1, short: 'Z1', name: 'RECOVERY', minPct: 0, maxPct: 59, color: '#94a3b8', glow: 'rgba(148,163,184,0.55)' },
@@ -49,6 +58,7 @@ export interface PowerZonesSettings {
   showZoneWatts: boolean;
   showPctFtp: boolean;
   showWkg: boolean;
+  zoneSystem: 'zwift5' | 'coggan7';
   showZ7: boolean;
   fontScale: number;
 }
@@ -61,6 +71,7 @@ const DEFAULT_SETTINGS: PowerZonesSettings = {
   showZoneWatts: true,
   showPctFtp: true,
   showWkg: true,
+  zoneSystem: 'zwift5',
   showZ7: true,
   fontScale: 1.0,
 };
@@ -180,20 +191,26 @@ export const PowerZonesWindow: React.FC<PowerZonesWindowProps> = ({
   const pctFtp = ftp > 0 ? (activePower / ftp) * 100 : 0;
 
   const visibleZones = useMemo(
-    () => (settings.showZ7 ? POWER_ZONES : POWER_ZONES.slice(0, 6)),
-    [settings.showZ7]
+    () => (settings.zoneSystem === 'zwift5' ? ZWIFT_5_ZONES : settings.showZ7 ? POWER_ZONES : POWER_ZONES.slice(0, 6)),
+    [settings.zoneSystem, settings.showZ7]
   );
 
   const currentZone: PowerZoneDef | null = useMemo(() => {
     if (activePower <= 0) return null;
+    if (settings.zoneSystem === 'zwift5') {
+      for (let i = ZWIFT_5_ZONES.length - 1; i >= 0; i--) {
+        if (pctFtp >= ZWIFT_5_ZONES[i].minPct) return ZWIFT_5_ZONES[i];
+      }
+      return ZWIFT_5_ZONES[0];
+    }
     if (!settings.showZ7 && pctFtp >= 119) {
-      return POWER_ZONES[5]; // Z6 cap when 6-zone mode selected
+      return POWER_ZONES[5];
     }
     for (let i = POWER_ZONES.length - 1; i >= 0; i--) {
       if (pctFtp >= POWER_ZONES[i].minPct) return POWER_ZONES[i];
     }
     return POWER_ZONES[0];
-  }, [activePower, pctFtp, settings.showZ7]);
+  }, [activePower, pctFtp, settings.zoneSystem, settings.showZ7]);
 
   // Accumulate live time-in-zone whenever pedaling / moving
   useEffect(() => {
@@ -352,6 +369,26 @@ export const PowerZonesWindow: React.FC<PowerZonesWindowProps> = ({
             )}
           </div>
 
+          <div className="flex items-center gap-1.5 no-drag">
+            <HudTooltip tip="Switch between Zwift's 5-Zone scale (Z1-Z5) and Coggan's 7-Zone scale (Z1-Z7)" position="bottom">
+              <button
+                type="button"
+                onClick={() => update('zoneSystem', settings.zoneSystem === 'zwift5' ? 'coggan7' : 'zwift5')}
+                className="cursor-pointer rounded border border-amber-400/60 bg-amber-500/15 px-2 py-0.5 text-[10px] font-black uppercase text-amber-200 hover:bg-amber-500/25 transition"
+              >
+                {settings.zoneSystem === 'zwift5' ? '5Z ZWIFT' : '7Z PRO'}
+              </button>
+            </HudTooltip>
+            <HudInstructionsButton
+              title="Power Zone Bars"
+              summary="Live FTP zone gauge and session time-in-zone power distribution."
+              steps={[
+                { title: 'Switch 5-Zone Zwift vs 7-Zone Mode', detail: 'Click 5Z ZWIFT / 7Z PRO to toggle between Zwift’s 5-zone color model (Z1–Z5) and the 7-zone Coggan model (Z1–Z7).', actionLabel: settings.zoneSystem === 'zwift5' ? 'Switch to 7 Zones' : 'Switch to 5 Zones (Zwift)', onAction: () => update('zoneSystem', settings.zoneSystem === 'zwift5' ? 'coggan7' : 'zwift5') },
+                { title: 'Set Custom FTP Watts', detail: 'Open Settings to override your FTP watts or switch between vertical columns and horizontal bars.', actionLabel: 'Open Power Zone Settings', onAction: () => setSettingsOpen(true) },
+                { title: 'Reset Session Time-in-Zone Bars', detail: 'Click Reset Session Bars inside Settings whenever you start a new race or interval session.', actionLabel: 'Reset Session Bars', onAction: resetTimeInZones },
+              ]}
+            />
+          </div>
           <div className="flex items-baseline gap-2.5 font-mono-tabular">
             <div className="flex items-baseline gap-0.5">
               <span

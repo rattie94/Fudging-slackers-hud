@@ -20,16 +20,15 @@ export interface InstalledHudMod {
 }
 
 const MODS_KEY = 'fs_hud_installed_mods_v1';
-const VOICE_CMD_KEY = 'fs_hud_voiceattack_v1';
 
-export const VOICEATTACK_MOD_PACKAGE: Omit<InstalledHudMod, 'enabled' | 'installedAt'> = {
+export const BEACON_CHAT_MOD_PACKAGE: Omit<InstalledHudMod, 'enabled' | 'installedAt'> = {
   manifestVersion: 1,
-  id: 'voiceattack-quickchat',
+  id: 'beacon-chat',
   panelId: 'voice',
-  name: 'VoiceAttack & Ride-Leader Quick Chat',
+  name: 'Beacon Chat',
   version: '1.0.0',
   author: 'Fudging Slackers',
-  description: 'Voice-activated commands + 1-click & hotkey Zwift group chat soundboard (M -> sentence -> Enter) with Sunride presets.',
+  description: 'Voice-activated commands + 1-click & hotkey Zwift group chat soundboard (M -> message -> Enter) with custom profiles.',
   category: 'Social & Voice',
 };
 
@@ -53,18 +52,23 @@ export function saveInstalledMods(mods: InstalledHudMod[]): void {
 }
 
 export function isModEnabled(modId: string): boolean {
-  return loadInstalledMods().some((m) => m.id === modId && m.enabled);
+  const mods = loadInstalledMods();
+  if (modId === 'beacon-chat' || modId === 'voiceattack-quickchat') {
+    return mods.some((m) => (m.id === 'beacon-chat' || m.id === 'voiceattack-quickchat') && m.enabled);
+  }
+  return mods.some((m) => m.id === modId && m.enabled);
 }
 
 export function installModFromManifest(rawObj: unknown): { ok: boolean; error?: string; mod?: InstalledHudMod } {
   if (!rawObj || typeof rawObj !== 'object') return { ok: false, error: 'Invalid .fshud-mod.json file' };
   const p = rawObj as Partial<InstalledHudMod>;
   if (!p.id || !p.name || !p.panelId) return { ok: false, error: 'Missing required mod fields (id, name, panelId)' };
+  const normalizedId = p.id === 'voiceattack-quickchat' ? 'beacon-chat' : String(p.id);
   const nextMod: InstalledHudMod = {
     manifestVersion: Number(p.manifestVersion || 1),
-    id: String(p.id),
+    id: normalizedId,
     panelId: String(p.panelId),
-    name: String(p.name),
+    name: normalizedId === 'beacon-chat' ? 'Beacon Chat' : String(p.name),
     version: String(p.version || '1.0.0'),
     author: String(p.author || 'Community'),
     description: String(p.description || ''),
@@ -73,23 +77,24 @@ export function installModFromManifest(rawObj: unknown): { ok: boolean; error?: 
     installedAt: Date.now(),
     commands: Array.isArray(p.commands) ? p.commands : undefined,
   };
-  if (nextMod.id === 'voiceattack-quickchat' && Array.isArray(nextMod.commands) && nextMod.commands.length > 0) {
-    try { localStorage.setItem(VOICE_CMD_KEY, JSON.stringify(nextMod.commands)); } catch {}
-  }
-  const existing = loadInstalledMods().filter((m) => m.id !== nextMod.id);
+  const existing = loadInstalledMods().filter((m) => m.id !== nextMod.id && m.id !== 'voiceattack-quickchat');
   saveInstalledMods([nextMod, ...existing]);
   return { ok: true, mod: nextMod };
 }
 
 export function toggleInstalledMod(modId: string): void {
-  const mods = loadInstalledMods().map((m) => (m.id === modId ? { ...m, enabled: !m.enabled } : m));
+  const mods = loadInstalledMods().map((m) =>
+    m.id === modId || (modId === 'beacon-chat' && m.id === 'voiceattack-quickchat')
+      ? { ...m, id: modId === 'beacon-chat' ? 'beacon-chat' : m.id, enabled: !m.enabled }
+      : m
+  );
   saveInstalledMods(mods);
 }
 
 export function uninstallInstalledMod(modId: string): void {
-  const mods = loadInstalledMods().filter((m) => m.id !== modId);
+  const mods = loadInstalledMods().filter((m) => m.id !== modId && !(modId === 'beacon-chat' && m.id === 'voiceattack-quickchat'));
   saveInstalledMods(mods);
-  if (modId === 'voiceattack-quickchat') {
+  if (modId === 'beacon-chat' || modId === 'voiceattack-quickchat') {
     void window.electronOverlay?.closePanel?.('voice');
   }
 }

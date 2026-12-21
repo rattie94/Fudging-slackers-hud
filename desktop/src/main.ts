@@ -99,7 +99,7 @@ const PANEL_DEFAULTS: Record<
   map: { title: 'Fudging Slacker Hud - Live Pack Map', width: 280, height: 260, minW: 200, minH: 190 },
   chat: { title: 'Fudging Slacker Hud - Live Chat', width: 330, height: 240, minW: 230, minH: 150 },
   ttt: { title: 'Fudging Slacker Hud - TTT & Squad', width: 340, height: 320, minW: 280, minH: 220 },
-  voice: { title: 'Fudging Slacker VoiceAttack & Quick Chat', width: 560, height: 500, minW: 360, minH: 300 },
+  voice: { title: 'Fudging Slacker Beacon Chat', width: 560, height: 500, minW: 360, minH: 300 },
 };
 
 function getAppPaths() {
@@ -437,7 +437,7 @@ async function createStandaloneVoiceModWindow(port: number) {
   const saved = loadAllBounds().voice;
   const { iconPath } = getAppPaths();
   const win = new BrowserWindow({
-    title: 'Fudging Slacker VoiceAttack & Quick Chat',
+    title: 'Fudging Slacker Beacon Chat',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     width: saved?.width ?? 560,
     height: saved?.height ?? 500,

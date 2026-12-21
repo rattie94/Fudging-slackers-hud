@@ -1,4 +1,5 @@
 import { isModEnabled } from '../utils/modRegistry';
+import { HudInstructionsButton, HudTooltip } from './HudTooltip';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
@@ -111,9 +112,9 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
   onPanelsMenuChange,
 }) => {
   const [panelsOpen, setPanelsOpen] = useState(false);
-  useEffect(() => { setVoiceModActive(isModEnabled('voiceattack-quickchat')); }, [panelsOpen]);
-  const [voiceModActive, setVoiceModActive] = useState(() => isModEnabled('voiceattack-quickchat'));
-  useEffect(() => { const sync = () => setVoiceModActive(isModEnabled('voiceattack-quickchat')); window.addEventListener('fs-mods-updated', sync); window.addEventListener('storage', sync); const off = window.electronOverlay?.onThemeUpdated?.(sync); return () => { window.removeEventListener('fs-mods-updated', sync); window.removeEventListener('storage', sync); off?.(); }; }, []);
+  useEffect(() => { setVoiceModActive(isModEnabled('beacon-chat')); }, [panelsOpen]);
+  const [voiceModActive, setVoiceModActive] = useState(() => isModEnabled('beacon-chat'));
+  useEffect(() => { const sync = () => setVoiceModActive(isModEnabled('beacon-chat')); window.addEventListener('fs-mods-updated', sync); window.addEventListener('storage', sync); const off = window.electronOverlay?.onThemeUpdated?.(sync); return () => { window.removeEventListener('fs-mods-updated', sync); window.removeEventListener('storage', sync); off?.(); }; }, []);
   const [refreshing, setRefreshing] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const { prefs, updatePrefs } = useGlobalHudPrefs();
@@ -160,7 +161,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
     color: string;
   }> = [
     { id: 'livedata', label: 'Live Data Strip', icon: Activity, color: 'text-pink-300' },
-    { id: 'powerzones', label: 'Power Zone Bars (Z1–Z7)', icon: BarChart3, color: 'text-amber-300' },
+    { id: 'powerzones', label: 'Power Zone Bars (5Z / 7Z)', icon: BarChart3, color: 'text-amber-300' },
     { id: 'packradar', label: 'Peloton Rider Strip', icon: Radar, color: 'text-sky-300' },
     { id: 'nearby', label: 'Zwifters Nearby', icon: Users, color: 'text-emerald-400' },
     { id: 'routecard', label: 'Overview (Route & Rider)', icon: Flag, color: 'text-amber-300' },
@@ -172,7 +173,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
     { id: 'chasecards', label: 'Chase Gap & Timer', icon: Gauge, color: 'text-amber-400' },
     { id: 'chasehud', label: 'Chase Control & Roster', icon: SlidersHorizontal, color: 'text-pink-400' },
     { id: 'vs', label: 'VS Head-to-Head Pill', icon: ArrowLeftRight, color: 'text-amber-300' },
-    ...(voiceModActive ? [{ id: 'voice' as ModPanelId, label: 'VoiceAttack & Quick Chat [MOD]', icon: Mic, color: 'text-emerald-300' }] : []),
+    ...(voiceModActive ? [{ id: 'voice' as ModPanelId, label: 'Beacon Chat [MOD]', icon: Mic, color: 'text-emerald-300' }] : []),
   ];
 
   const noBg = theme.bgOpacity <= 1;

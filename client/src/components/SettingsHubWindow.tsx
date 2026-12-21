@@ -1,4 +1,5 @@
-import { installModFromManifest, isModEnabled, loadInstalledMods, toggleInstalledMod, uninstallInstalledMod, VOICEATTACK_MOD_PACKAGE, type InstalledHudMod } from '../utils/modRegistry';
+import { HudInstructionsButton, HudTooltip } from './HudTooltip';
+import { installModFromManifest, isModEnabled, loadInstalledMods, toggleInstalledMod, uninstallInstalledMod, BEACON_CHAT_MOD_PACKAGE, type InstalledHudMod } from '../utils/modRegistry';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -115,7 +116,7 @@ const HUD_WINDOW_CATALOG: Array<{ id: string; label: string; category: string }>
   { id: 'map', label: 'Live Pack Map (2D Radar)', category: 'Peloton' },
   { id: 'chat', label: 'Live Chat Feed', category: 'Social' },
   { id: 'ttt', label: 'TTT Rotation & FS Squad', category: 'Team' },
-  ...(isModEnabled('voiceattack-quickchat') ? [{ id: 'voice', label: 'VoiceAttack & Quick Chat [MOD]', category: 'Mod' }] : []),
+  ...(isModEnabled('beacon-chat') ? [{ id: 'voice', label: 'Beacon Chat [MOD]', category: 'Mod' }] : []),
   { id: 'chasecards', label: 'Chase Gap & Timer Cards', category: 'Chase' },
   { id: 'chasehud', label: 'Chase Control & Roster', category: 'Chase' },
   { id: 'vs', label: 'VS Head-to-Head Pill', category: 'Chase' },
@@ -2194,29 +2195,29 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="text-sm font-black text-white">{VOICEATTACK_MOD_PACKAGE.name}</span>
+                    <span className="text-sm font-black text-white">{BEACON_CHAT_MOD_PACKAGE.name}</span>
                     <span className="rounded border border-pink-400/50 bg-pink-500/20 px-1.5 py-0.5 text-[10px] font-mono-tabular text-pink-200">
-                      v{VOICEATTACK_MOD_PACKAGE.version}
+                      v{BEACON_CHAT_MOD_PACKAGE.version}
                     </span>
                   </div>
-                  <div className="text-[11px] text-zinc-300 mt-0.5">{VOICEATTACK_MOD_PACKAGE.description}</div>
+                  <div className="text-[11px] text-zinc-300 mt-0.5">{BEACON_CHAT_MOD_PACKAGE.description}</div>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  {installedMods.some((m) => m.id === VOICEATTACK_MOD_PACKAGE.id) ? (
+                  {installedMods.some((m) => m.id === BEACON_CHAT_MOD_PACKAGE.id) ? (
                     <>
                       <button
                         type="button"
                         onClick={() => {
-                          toggleInstalledMod(VOICEATTACK_MOD_PACKAGE.id);
+                          toggleInstalledMod(BEACON_CHAT_MOD_PACKAGE.id);
                           setInstalledMods(loadInstalledMods());
                         }}
                         className={`cursor-pointer rounded px-2.5 py-1.5 text-xs font-black ${
-                          installedMods.find((m) => m.id === VOICEATTACK_MOD_PACKAGE.id)?.enabled
+                          installedMods.find((m) => m.id === BEACON_CHAT_MOD_PACKAGE.id)?.enabled
                             ? 'bg-emerald-500/25 border border-emerald-400 text-emerald-200'
                             : 'bg-zinc-800 border border-zinc-600 text-zinc-300'
                         }`}
                       >
-                        {installedMods.find((m) => m.id === VOICEATTACK_MOD_PACKAGE.id)?.enabled ? 'ENABLED' : 'DISABLED'}
+                        {installedMods.find((m) => m.id === BEACON_CHAT_MOD_PACKAGE.id)?.enabled ? 'ENABLED' : 'DISABLED'}
                       </button>
                       <button
                         type="button"
@@ -2228,7 +2229,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          uninstallInstalledMod(VOICEATTACK_MOD_PACKAGE.id);
+                          uninstallInstalledMod(BEACON_CHAT_MOD_PACKAGE.id);
                           setInstalledMods(loadInstalledMods());
                           flash(true, 'Mod uninstalled.');
                         }}
@@ -2241,9 +2242,9 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        installModFromManifest(VOICEATTACK_MOD_PACKAGE);
+                        installModFromManifest(BEACON_CHAT_MOD_PACKAGE);
                         setInstalledMods(loadInstalledMods());
-                        flash(true, 'VoiceAttack & Quick Chat Mod installed! Open it from Panels -> VoiceAttack & Quick Chat.');
+                        flash(true, 'Beacon Chat Mod installed! Open it from Panels -> Beacon Chat.');
                       }}
                       className="cursor-pointer rounded bg-emerald-400 px-3 py-1.5 text-xs font-black text-zinc-950 hover:bg-emerald-300 transition"
                     >
@@ -2254,7 +2255,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
               </div>
             </div>
 
-            {installedMods.filter((m) => m.id !== VOICEATTACK_MOD_PACKAGE.id).map((m) => (
+            {installedMods.filter((m) => m.id !== BEACON_CHAT_MOD_PACKAGE.id).map((m) => (
               <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-white/15 bg-black/35 p-3">
                 <div>
                   <div className="font-bold text-white">{m.name} <span className="text-zinc-400">v{m.version}</span></div>
