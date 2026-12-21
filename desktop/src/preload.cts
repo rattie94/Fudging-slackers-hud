@@ -63,5 +63,6 @@ contextBridge.exposeInMainWorld('electronOverlay', {
     ipcRenderer.on('overlay:panelClosed', handler);
     return () => ipcRenderer.removeListener('overlay:panelClosed', handler);
   },
+  sendZwiftChat: (text: string, openChatKey = 'm') => ipcRenderer.invoke('overlay:sendZwiftChat', text, openChatKey),
   closeApp: () => ipcRenderer.send('overlay:close'),
 });

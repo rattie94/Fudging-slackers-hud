@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { app, BrowserWindow, globalShortcut, ipcMain, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, globalShortcut, ipcMain, screen, shell } from 'electron';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
@@ -37,7 +37,8 @@ type PanelId =
   | 'groups'
   | 'map'
   | 'chat'
-  | 'ttt';
+  | 'ttt'
+  | 'voice';
 
 const ALL_PANEL_IDS: PanelId[] = [
   'settings',
@@ -51,6 +52,7 @@ const ALL_PANEL_IDS: PanelId[] = [
   'map',
   'chat',
   'ttt',
+  'voice',
   'chasecards',
   'chasehud',
   'vs',
@@ -97,6 +99,7 @@ const PANEL_DEFAULTS: Record<
   map: { title: 'Fudging Slacker Hud - Live Pack Map', width: 280, height: 260, minW: 200, minH: 190 },
   chat: { title: 'Fudging Slacker Hud - Live Chat', width: 330, height: 240, minW: 230, minH: 150 },
   ttt: { title: 'Fudging Slacker Hud - TTT & Squad', width: 340, height: 320, minW: 280, minH: 220 },
+  voice: { title: 'Fudging Slacker VoiceAttack & Quick Chat', width: 560, height: 500, minW: 360, minH: 300 },
 };
 
 function getAppPaths() {
@@ -427,6 +430,45 @@ function setClickThrough(locked: boolean) {
 
 function getBaseUrl(): string {
   return process.env.ELECTRON_DEV_URL || `http://localhost:${activePort}`;
+}
+
+async function createStandaloneVoiceModWindow(port: number) {
+  activePort = port;
+  const saved = loadAllBounds().voice;
+  const { iconPath } = getAppPaths();
+  const win = new BrowserWindow({
+    title: 'Fudging Slacker VoiceAttack & Quick Chat',
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
+    width: saved?.width ?? 560,
+    height: saved?.height ?? 500,
+    ...(saved?.x !== undefined && saved?.y !== undefined ? { x: saved.x, y: saved.y } : { center: true }),
+    minWidth: 360,
+    minHeight: 300,
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    roundedCorners: false,
+    alwaysOnTop: true,
+    hasShadow: false,
+    resizable: true,
+    fullscreenable: false,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  mainWindow = win;
+  win.removeMenu();
+  win.setAlwaysOnTop(true, 'screen-saver');
+  try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch {}
+  win.on('moved', () => saveWindowBounds('voice', win));
+  win.on('resized', () => saveWindowBounds('voice', win));
+  win.once('ready-to-show', () => { win.show(); win.focus(); });
+  await win.loadURL(`${getBaseUrl()}/?panel=voice`);
+  win.on('closed', () => app.quit());
 }
 
 async function createOverlayWindow(port: number) {
@@ -956,6 +998,52 @@ ipcMain.handle(
   }
 );
 
+ipcMain.handle('overlay:sendZwiftChat', async (evt, text: string, openChatKey = 'm') => {
+  const msg = String(text || '').trim();
+  if (!msg) return { ok: false, error: 'Empty message' };
+  const senderWin = BrowserWindow.fromWebContents(evt.sender);
+  try {
+    clipboard.writeText(msg);
+    if (process.platform === 'win32') {
+      if (senderWin && !senderWin.isDestroyed()) {
+        senderWin.hide();
+        await new Promise((r) => setTimeout(r, 120));
+      }
+      const keyChar = /^[a-z0-9]$/i.test(openChatKey) ? openChatKey.toUpperCase() : 'M';
+      const b64Msg = Buffer.from(msg, 'utf8').toString('base64');
+      const psScriptPath = app.isPackaged
+        ? path.join(process.resourcesPath, 'zwift-chat.ps1')
+        : path.join(ROOT_DIR, 'desktop', 'scripts', 'zwift-chat.ps1');
+      const result = await new Promise<string>((resolve) => {
+        let out = '';
+        let errOut = '';
+        const child = spawn(
+          'powershell.exe',
+          ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', psScriptPath, '-OpenKey', keyChar, '-B64Msg', b64Msg],
+          { windowsHide: true }
+        );
+        child.stdout?.on('data', (d) => { out += String(d); });
+        child.stderr?.on('data', (d) => { errOut += String(d); });
+        child.on('close', () => resolve((out || errOut).trim()));
+        child.on('error', (e) => resolve(`ERR:${e.message}`));
+      });
+      if (senderWin && !senderWin.isDestroyed()) {
+        senderWin.showInactive();
+        senderWin.setAlwaysOnTop(true, 'screen-saver');
+      }
+      if (!result.startsWith('OK')) return { ok: false, error: result.replace(/^ERR:/, '') || 'Macro failed' };
+      return { ok: true };
+    }
+    return { ok: true, copiedOnly: true };
+  } catch (err) {
+    if (senderWin && !senderWin.isDestroyed()) {
+      senderWin.showInactive();
+      senderWin.setAlwaysOnTop(true, 'screen-saver');
+    }
+    return { ok: false, error: err instanceof Error ? err.message : 'Send failed' };
+  }
+});
+
 ipcMain.on('overlay:minimize', (evt) => {
   BrowserWindow.fromWebContents(evt.sender)?.minimize();
 });
@@ -972,7 +1060,9 @@ app
     if (process.platform === 'linux') {
       await new Promise((r) => setTimeout(r, 150));
     }
-    const port = await startEmbeddedApi();
+    const isVoiceMod = process.argv.some((a) => a === '--mod=voice' || a === '--voice-mod');
+    let port = 1080;
+    try { const probe = await fetch('http://127.0.0'); if (!probe.ok) port = await startEmbeddedApi(); } catch { port = await startEmbeddedApi(); } if (isVoiceMod) { await createStandaloneVoiceModWindow(port); return; }
     await createOverlayWindow(port);
 
     globalShortcut.register('CommandOrControl+Shift+L', () => {

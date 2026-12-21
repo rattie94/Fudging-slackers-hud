@@ -16,6 +16,7 @@ import { GroupsWindow } from './components/GroupsWindow';
 import { PackMapWindow } from './components/PackMapWindow';
 import { ChatWindow } from './components/ChatWindow';
 import { TttSquadWindow } from './components/TttSquadWindow';
+import { VoiceAttackWindow } from './components/VoiceAttackWindow';
 import { SettingsHubWindow, type ProfileStoreSnapshot } from './components/SettingsHubWindow';
 import { useGlobalHudPrefs } from './utils/panelTheme';
 import { useVoiceTacticalCallouts } from './utils/voiceAlerts';
@@ -78,6 +79,7 @@ interface ElectronOverlayBridge {
   onAudioMutedChanged?: (cb: (muted: boolean) => void) => () => void;
   onPanelOpened?: (cb: (panel: string) => void) => () => void;
   onPanelClosed: (cb: (panel: string) => void) => () => void;
+  sendZwiftChat?: (text: string, openChatKey?: string) => Promise<{ ok: boolean; error?: string }>;
   closeApp: () => void;
 }
 
@@ -149,6 +151,7 @@ export function App() {
     map: false,
     chat: false,
     ttt: false,
+    voice: false,
   });
   const [inlineSettingsPanel, setInlineSettingsPanel] = useState<ModPanelId | null>(null);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
@@ -200,7 +203,7 @@ export function App() {
     if (modalOpen) {
       void window.electronOverlay?.resizeSelf(840, 640);
     } else if (panelsMenuOpen) {
-      void window.electronOverlay?.resizeSelf(null, 505);
+      void window.electronOverlay?.resizeSelf(null, 565);
     } else if (dockStyleOpen) {
       void window.electronOverlay?.resizeSelf(null, 225);
     } else if (clickThrough) {
@@ -444,6 +447,18 @@ export function App() {
         telemetry={telemetry}
         standaloneWindow
         onRefresh={forceRefresh}
+        onClose={() => window.electronOverlay?.closeApp()}
+      />
+    );
+  }
+
+  if (panelParam === 'voice') {
+    return (
+      <VoiceAttackWindow
+        telemetry={telemetry}
+        apiBase={apiBase || window.location.origin}
+        standaloneWindow
+        onSendAction={sendAction}
         onClose={() => window.electronOverlay?.closeApp()}
       />
     );

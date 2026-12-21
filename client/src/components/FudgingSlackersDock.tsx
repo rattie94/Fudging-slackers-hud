@@ -1,3 +1,4 @@
+import { isModEnabled } from '../utils/modRegistry';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
@@ -46,7 +47,8 @@ export type ModPanelId =
   | 'groups'
   | 'map'
   | 'chat'
-  | 'ttt';
+  | 'ttt'
+  | 'voice';
 
 interface FudgingSlackersDockProps {
   statusText: string;
@@ -108,6 +110,8 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
   onPanelsMenuChange,
 }) => {
   const [panelsOpen, setPanelsOpen] = useState(false);
+  const [voiceModActive, setVoiceModActive] = useState(() => isModEnabled('voiceattack-quickchat'));
+  useEffect(() => { const sync = () => setVoiceModActive(isModEnabled('voiceattack-quickchat')); window.addEventListener('fs-mods-updated', sync); window.addEventListener('storage', sync); const off = window.electronOverlay?.onThemeUpdated?.(sync); return () => { window.removeEventListener('fs-mods-updated', sync); window.removeEventListener('storage', sync); off?.(); }; }, []);
   const [refreshing, setRefreshing] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const { prefs, updatePrefs } = useGlobalHudPrefs();

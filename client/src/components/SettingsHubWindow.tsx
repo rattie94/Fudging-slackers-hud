@@ -1,3 +1,4 @@
+import { installModFromManifest, loadInstalledMods, toggleInstalledMod, uninstallInstalledMod, VOICEATTACK_MOD_PACKAGE, type InstalledHudMod } from '../utils/modRegistry';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -94,7 +95,7 @@ export interface SettingsHubWindowProps {
   wsConnected: boolean;
   apiBase: string;
   ble: BleStatus;
-  initialTab?: 'about' | 'general' | 'appearance' | 'windows' | 'hotkeys';
+  initialTab?: 'about' | 'general' | 'appearance' | 'windows' | 'mods' | 'hotkeys';
   standaloneWindow?: boolean;
   openPanelsFallback?: Record<string, boolean>;
   onTogglePanelFallback?: (panel: string) => void;
@@ -141,7 +142,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
   onClose,
 }) => {
   const isElectron = Boolean(window.electronOverlay?.isElectron);
-  const [tab, setTab] = useState<'about' | 'general' | 'appearance' | 'windows' | 'hotkeys'>(
+  const [tab, setTab] = useState<'about' | 'general' | 'appearance' | 'windows' | 'mods' | 'hotkeys'>(
     initialTab
   );
   const [statusBanner, setStatusBanner] = useState<{ ok: boolean; text: string } | null>(null);
@@ -236,6 +237,8 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
   // Hotkey quick states
   const [clickThrough, setClickThrough] = useState(false);
   const [panelsHidden, setPanelsHidden] = useState(false);
+  const [installedMods, setInstalledMods] = useState<InstalledHudMod[]>(() => loadInstalledMods());
+  const modFileRef = useRef<HTMLInputElement | null>(null);
 
   const flash = (ok: boolean, text: string) => {
     setStatusBanner({ ok, text });
@@ -555,13 +558,14 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
   };
 
   const TABS: Array<{
-    id: 'about' | 'general' | 'appearance' | 'windows' | 'hotkeys';
+    id: 'about' | 'general' | 'appearance' | 'windows' | 'mods' | 'hotkeys';
     label: string;
   }> = [
     { id: 'about', label: 'ABOUT' },
     { id: 'general', label: 'GENERAL' },
     { id: 'appearance', label: 'APPEARANCE' },
     { id: 'windows', label: 'WINDOWS' },
+    { id: 'mods', label: 'MODS' },
     { id: 'hotkeys', label: 'HOTKEYS' },
   ];
 
@@ -2140,6 +2144,130 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {/* ================= MODS TAB (SAUCE-STYLE PLUGINS) ================= */}
+        {tab === 'mods' && (
+          <div className="space-y-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-extrabold uppercase tracking-wider text-amber-300">
+                INSTALLABLE HUD MODS (.FSHUD-MOD.JSON):
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  ref={modFileRef}
+                  type="file"
+                  accept=".json,.fshud-mod.json"
+                  className="hidden"
+                  onChange={async (ev) => {
+                    const file = ev.target.files?.[0];
+                    ev.target.value = '';
+                    if (!file) return;
+                    try {
+                      const parsed = JSON.parse(await file.text());
+                      const res = installModFromManifest(parsed);
+                      if (res.ok) {
+                        setInstalledMods(loadInstalledMods());
+                        flash(true, `Installed mod: ${res.mod?.name}`);
+                      } else {
+                        flash(false, res.error || 'Invalid mod package');
+                      }
+                    } catch {
+                      flash(false, 'Could not parse .fshud-mod.json file');
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => modFileRef.current?.click()}
+                  className="cursor-pointer rounded bg-amber-400 px-3 py-1.5 text-xs font-black text-zinc-950 hover:bg-amber-300 transition"
+                >
+                  Install Mod File (.fshud-mod.json)
+                </button>
+              </div>
+            </div>
+
+            {/* Official Featured Mod Card */}
+            <div className="rounded-xl border border-pink-500/45 bg-black/40 p-3.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-black text-white">{VOICEATTACK_MOD_PACKAGE.name}</span>
+                    <span className="rounded border border-pink-400/50 bg-pink-500/20 px-1.5 py-0.5 text-[10px] font-mono-tabular text-pink-200">
+                      v{VOICEATTACK_MOD_PACKAGE.version}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-zinc-300 mt-0.5">{VOICEATTACK_MOD_PACKAGE.description}</div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {installedMods.some((m) => m.id === VOICEATTACK_MOD_PACKAGE.id) ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          toggleInstalledMod(VOICEATTACK_MOD_PACKAGE.id);
+                          setInstalledMods(loadInstalledMods());
+                        }}
+                        className={`cursor-pointer rounded px-2.5 py-1.5 text-xs font-black ${
+                          installedMods.find((m) => m.id === VOICEATTACK_MOD_PACKAGE.id)?.enabled
+                            ? 'bg-emerald-500/25 border border-emerald-400 text-emerald-200'
+                            : 'bg-zinc-800 border border-zinc-600 text-zinc-300'
+                        }`}
+                      >
+                        {installedMods.find((m) => m.id === VOICEATTACK_MOD_PACKAGE.id)?.enabled ? 'ENABLED' : 'DISABLED'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { if (window.electronOverlay?.openPanel) { void window.electronOverlay.openPanel('voice', false); } else { onTogglePanelFallback?.('voice'); } }}
+                        className="cursor-pointer rounded bg-pink-600 px-2.5 py-1.5 text-xs font-black text-white hover:bg-pink-500"
+                      >
+                        Open Mod
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          uninstallInstalledMod(VOICEATTACK_MOD_PACKAGE.id);
+                          setInstalledMods(loadInstalledMods());
+                          flash(true, 'Mod uninstalled.');
+                        }}
+                        className="cursor-pointer rounded border border-red-500/50 bg-red-950/50 px-2.5 py-1.5 text-xs font-bold text-red-300 hover:bg-red-900/60"
+                      >
+                        Uninstall
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        installModFromManifest(VOICEATTACK_MOD_PACKAGE);
+                        setInstalledMods(loadInstalledMods());
+                        flash(true, 'VoiceAttack & Quick Chat Mod installed! Open it from Panels -> VoiceAttack & Quick Chat.');
+                      }}
+                      className="cursor-pointer rounded bg-emerald-400 px-3 py-1.5 text-xs font-black text-zinc-950 hover:bg-emerald-300 transition"
+                    >
+                      + Install Mod
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {installedMods.filter((m) => m.id !== VOICEATTACK_MOD_PACKAGE.id).map((m) => (
+              <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-white/15 bg-black/35 p-3">
+                <div>
+                  <div className="font-bold text-white">{m.name} <span className="text-zinc-400">v{m.version}</span></div>
+                  <div className="text-[11px] text-zinc-400">{m.description}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { uninstallInstalledMod(m.id); setInstalledMods(loadInstalledMods()); }}
+                  className="rounded border border-red-500/50 px-2.5 py-1 text-xs font-bold text-red-300"
+                >
+                  Uninstall
+                </button>
+              </div>
+            ))}
           </div>
         )}
 
