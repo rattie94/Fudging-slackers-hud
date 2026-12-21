@@ -87,3 +87,6 @@
 .fs-attack-glow {
   animation: fs-attack-pulse 0.85s ease-in-out infinite;
 }
+
+/* fs-hit-surface: ensure transparent Electron windows capture mouse clicks across full bounds when unlocked */
+html, body, #root { min-height: 100%; }

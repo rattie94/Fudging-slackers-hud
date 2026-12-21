@@ -131,7 +131,7 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
           textShadow,
         }}
         className={`rounded-xl border overflow-hidden ${
-          !showBar && standaloneWindow && isElectron ? 'drag-region' : ''
+          ''
         }`}
       >
         <div

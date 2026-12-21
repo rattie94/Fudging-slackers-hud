@@ -182,7 +182,7 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
           borderColor: `${theme.borderColor}45`,
         }}
         className={`items-center justify-between border-b px-2.5 py-1.5 ${
-          standaloneWindow && isElectron ? 'drag-region' : ''
+          ''
         } ${showBar ? 'flex' : 'hidden'}`}
       >
         <div className="flex items-center gap-1.5 min-w-0">

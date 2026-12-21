@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld('electronOverlay', {
   getSelfBounds: () => ipcRenderer.invoke('overlay:getSelfBounds'),
   setSelfBounds: (bounds: { x: number; y: number; width: number; height: number }) =>
     ipcRenderer.invoke('overlay:setSelfBounds', bounds),
+  moveSelfBy: (dx: number, dy: number) => ipcRenderer.send('overlay:moveSelfBy', dx, dy),
   minimizeApp: () => ipcRenderer.send('overlay:minimize'),
   onClickThroughChanged: (cb: (locked: boolean) => void) => {
     const handler = (_evt: unknown, locked: boolean) => cb(locked);

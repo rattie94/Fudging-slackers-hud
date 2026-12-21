@@ -269,7 +269,7 @@ export const PowerZonesWindow: React.FC<PowerZonesWindowProps> = ({
   };
 
   const noBg = theme.bgOpacity <= 1;
-  const containerBg = noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity);
+  const containerBg = noBg ? 'rgba(18, 6, 22, 0.02)' : hexToRgba(theme.bgColor, theme.bgOpacity);
   const textShadow = getReadableTextShadow(theme.bgOpacity);
   const showBar = !isObs && (barOpen || settingsOpen);
 

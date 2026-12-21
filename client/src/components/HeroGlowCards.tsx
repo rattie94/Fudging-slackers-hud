@@ -49,7 +49,7 @@ export const HeroGlowCards: React.FC<HeroGlowCardsProps> = ({
   return (
     <div
       className={`relative flex items-center justify-between w-full select-none ${
-        isElectron ? 'drag-region' : ''
+        ''
       }`}
       style={{ height: `${heightPx}px` }}
     >

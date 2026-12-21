@@ -11,6 +11,15 @@ import { RefreshCw, Settings, X } from 'lucide-react';
 export function useRightClickBar(keepOpen = false) {
   const [barOpen, setBarOpen] = useState(false);
   const lastActivityRef = useRef<number>(Date.now());
+  const lastRightClickRef = useRef<number>(0);
+
+  const triggerRightClickToggle = useCallback(() => {
+    const now = Date.now();
+    if (now - lastRightClickRef.current < 250) return;
+    lastRightClickRef.current = now;
+    lastActivityRef.current = now;
+    setBarOpen((o) => (keepOpen ? true : !o));
+  }, [keepOpen]);
 
   useEffect(() => {
     if (keepOpen) {
@@ -38,12 +47,107 @@ export function useRightClickBar(keepOpen = false) {
     return () => window.clearInterval(id);
   }, [barOpen, keepOpen]);
 
+  useEffect(() => {
+    const onGlobalContext = (e: MouseEvent) => {
+      e.preventDefault();
+      lastActivityRef.current = Date.now();
+      setBarOpen((o) => (keepOpen ? true : !o));
+    };
+    const onNativeRightClick = () => {
+      lastActivityRef.current = Date.now();
+      setBarOpen((o) => (keepOpen ? true : !o));
+    };
+    const onGlobalPointer = (e: PointerEvent) => { if (e.button === 2) triggerRightClickToggle(); };
+    window.addEventListener('pointerdown', onGlobalPointer, true);
+    window.addEventListener('contextmenu', onGlobalContext, true);
+    window.addEventListener('fs-toggle-topbar', onNativeRightClick);
+    return () => {
+      window.removeEventListener('pointerdown', onGlobalPointer, true);
+      window.removeEventListener('contextmenu', onGlobalContext, true);
+      window.removeEventListener('fs-toggle-topbar', onNativeRightClick);
+    };
+  }, [keepOpen]);
+
+  useEffect(() => {
+    const onGlobalContext = (e: MouseEvent) => {
+      e.preventDefault();
+      triggerRightClickToggle();
+    };
+    const onNativeRightClick = () => {
+      triggerRightClickToggle();
+    };
+    const onGlobalPointer = (e: PointerEvent) => { if (e.button === 2) triggerRightClickToggle(); };
+    window.addEventListener('pointerdown', onGlobalPointer, true);
+    window.addEventListener('contextmenu', onGlobalContext, true);
+    window.addEventListener('fs-toggle-topbar', onNativeRightClick);
+    return () => {
+      window.removeEventListener('pointerdown', onGlobalPointer, true);
+      window.removeEventListener('contextmenu', onGlobalContext, true);
+      window.removeEventListener('fs-toggle-topbar', onNativeRightClick);
+    };
+  }, [triggerRightClickToggle]);
+
+  useEffect(() => {
+    const api = (window as unknown as {
+      electronOverlay?: {
+        getSelfBounds?: () => Promise<{ x: number; y: number; width: number; height: number } | null>;
+        setSelfBounds?: (b: { x: number; y: number; width: number; height: number }) => Promise<void>;
+      };
+    }).electronOverlay;
+    if (!api?.getSelfBounds || !api?.setSelfBounds) return;
+    let dragging = false;
+    let moved = false;
+    let startMouseX = 0;
+    let startMouseY = 0;
+    let startBounds: { x: number; y: number; width: number; height: number } | null = null;
+
+    const onMouseDown = async (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('button, input, select, textarea, label, a, [role="button"], [data-resize-grip="1"], [data-hud-settings="1"], .no-drag')) {
+        return;
+      }
+      dragging = true;
+      moved = false;
+      startMouseX = e.screenX;
+      startMouseY = e.screenY;
+      startBounds = await api.getSelfBounds!();
+    };
+
+    const onMouseMove = (e: MouseEvent) => {
+      if (!dragging || !startBounds) return;
+      const totalDx = e.screenX - startMouseX;
+      const totalDy = e.screenY - startMouseY;
+      if (!moved && Math.abs(totalDx) + Math.abs(totalDy) < 4) return;
+      moved = true;
+      void api.setSelfBounds!({
+        x: Math.round(startBounds.x + totalDx),
+        y: Math.round(startBounds.y + totalDy),
+        width: startBounds.width,
+        height: startBounds.height,
+      });
+    };
+
+    const onMouseUp = () => {
+      dragging = false;
+      startBounds = null;
+    };
+
+    window.addEventListener('mousedown', onMouseDown, true);
+    window.addEventListener('mousemove', onMouseMove, true);
+    window.addEventListener('mouseup', onMouseUp, true);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown, true);
+      window.removeEventListener('mousemove', onMouseMove, true);
+      window.removeEventListener('mouseup', onMouseUp, true);
+    };
+  }, []);
+
   const onContextMenu = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    lastActivityRef.current = Date.now();
-    setBarOpen((o) => (keepOpen ? true : !o));
-  }, [keepOpen]);
+    triggerRightClickToggle();
+  }, [triggerRightClickToggle]);
 
   const onWindowClick = useCallback(
     (e: React.MouseEvent) => {
@@ -145,7 +249,7 @@ export const HudWindowToolbar: React.FC<HudWindowToolbarProps> = ({
         </span>
         {subtitle && (
           <span className="text-[10px] font-mono-tabular font-semibold text-pink-200/80 truncate">
-            · {subtitle}
+            Â· {subtitle}
           </span>
         )}
       </div>

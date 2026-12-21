@@ -9,7 +9,7 @@ import {
   Palette,
   Pin,
   PinOff,
-  RefreshCw,
+  RefreshCw, RotateCcw,
   Settings,
   Volume2,
   VolumeX,
@@ -46,6 +46,8 @@ export interface LiveDataSettings {
   showHeartrate: boolean;
   showGrade: boolean;
   showWPrime: boolean;
+  showKjBurned: boolean;
+  showKjPerHour: boolean;
   solidBackground: boolean;
   bgColor: string;
   bgOpacity: number;
@@ -69,12 +71,43 @@ export const DEFAULT_LIVEDATA_SETTINGS: LiveDataSettings = {
   showHeartrate: true,
   showGrade: true,
   showWPrime: true,
+  showKjBurned: false,
+  showKjPerHour: false,
   solidBackground: true,
   bgColor: '#120616',
   bgOpacity: 92,
 };
 
 const STORAGE_KEY = 'fs-livedata-settings-v1';
+const KJ_TRACKER_KEY = 'fs-session-kj-tracker-v1';
+
+interface PersistentKjState {
+  totalKj: number;
+  activeSeconds: number;
+  lastTickMs: number;
+}
+
+function loadPersistentKj(): PersistentKjState {
+  try {
+    const raw = localStorage.getItem(KJ_TRACKER_KEY);
+    if (!raw) return { totalKj: 0, activeSeconds: 0, lastTickMs: 0 };
+    const p = JSON.parse(raw) as Partial<PersistentKjState>;
+    return {
+      totalKj: typeof p.totalKj === 'number' && Number.isFinite(p.totalKj) ? p.totalKj : 0,
+      activeSeconds: typeof p.activeSeconds === 'number' && Number.isFinite(p.activeSeconds) ? p.activeSeconds : 0,
+      lastTickMs: typeof p.lastTickMs === 'number' && Number.isFinite(p.lastTickMs) ? p.lastTickMs : 0,
+    };
+  } catch {
+    return { totalKj: 0, activeSeconds: 0, lastTickMs: 0 };
+  }
+}
+
+function savePersistentKj(state: PersistentKjState): void {
+  try {
+    localStorage.setItem(KJ_TRACKER_KEY, JSON.stringify(state));
+    window.dispatchEvent(new Event('fs-kj-tracker-updated'));
+  } catch {}
+}
 
 export function loadLiveDataSettings(): LiveDataSettings {
   try {
@@ -107,6 +140,7 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const didInitResizeRef = useRef(false);
   const powerHistoryRef = useRef<number[]>([]);
+  const [kjState, setKjState] = useState<PersistentKjState>(loadPersistentKj);
   const { prefs, updatePrefs } = useGlobalHudPrefs();
   const isObs = isObsBroadcastMode();
   const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
@@ -189,7 +223,7 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
   };
 
   const noBg = theme.bgOpacity <= 1;
-  const containerBg = noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity);
+  const containerBg = noBg ? 'rgba(18, 6, 22, 0.02)' : hexToRgba(theme.bgColor, theme.bgOpacity);
   const tileBg = noBg ? 'transparent' : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 8));
   const textShadow = getReadableTextShadow(theme.bgOpacity);
 
@@ -206,6 +240,16 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
   const wPrimePct = Math.round(tac?.wPrimePct ?? 100);
   const matchesBurned = tac?.matchesBurned ?? 0;
   const topAlert = prefs.attackAlerts ? tac?.activeAlerts?.[0] ?? null : null;
+
+  const handleResetKj = () => {
+    const zero: PersistentKjState = { totalKj: 0, activeSeconds: 0, lastTickMs: 0 };
+    savePersistentKj(zero);
+    setKjState(zero);
+  };
+
+  const kjPerHour = kjState.activeSeconds >= 10
+    ? Math.round(kjState.totalKj / (kjState.activeSeconds / 3600))
+    : 0;
 
   const metrics = [
     settings.showPower && {
@@ -318,14 +362,32 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
       border: 'border-emerald-400/35',
       icon: Wind,
     },
-    settings.showGrade && {
+        settings.showGrade && {
       key: 'grade',
       label: 'GRADE',
-      value: `${telemetry.watching.state.grade >= 0 ? '+' : ''}${telemetry.watching.state.grade.toFixed(1)}`,
+      value: ``,
       unit: '%',
       color: 'text-amber-300',
       border: 'border-amber-400/35',
       icon: Mountain,
+    },
+    settings.showKjBurned && {
+      key: 'kjBurned',
+      label: 'KJ BURNED',
+      value: ``,
+      unit: 'KJ',
+      color: 'text-orange-400',
+      border: 'border-orange-400/45',
+      icon: Flame,
+    },
+    settings.showKjPerHour && {
+      key: 'kjPerHour',
+      label: 'KJ / HOUR',
+      value: ``,
+      unit: 'KJ/HR',
+      color: 'text-amber-300',
+      border: 'border-amber-400/45',
+      icon: Flame,
     },
   ].filter(Boolean) as Array<{
     key: string;
@@ -398,7 +460,7 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
       <div
         className={`${isCompactMode ? 'px-2.5 py-2' : 'p-2.5'} flex ${
           settings.direction === 'vertical' ? 'flex-col gap-2' : 'flex-wrap gap-2'
-        } ${alignCls} ${standaloneWindow && isElectron ? 'drag-region' : ''}`}
+        } ${alignCls} ${''}`}
       >
         {metrics.map((m) => {
           const Icon = m.icon;
@@ -496,6 +558,7 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
               {prefs.voiceCallouts ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
               <span>Voice: {prefs.voiceCallouts ? 'ON' : 'OFF'}</span>
             </button>
+            <button type="button" onClick={handleResetKj} title="Reset persistent kJ counter to 0" className="cursor-pointer inline-flex items-center gap-1 rounded-md border border-orange-400/50 bg-orange-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-orange-200 hover:bg-orange-500/25 transition"><RotateCcw className="h-3 w-3" /><span>Reset kJ ({Math.round(kjState.totalKj)})</span></button>
           </div>
 
           <PanelAppearanceBar
@@ -595,6 +658,8 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
               { key: 'showCadence', label: 'Show cadence' },
               { key: 'showHeartrate', label: 'Show heartrate' },
               { key: 'showGrade', label: 'Show grade' },
+              { key: 'showKjBurned', label: 'Show kJ burned' },
+              { key: 'showKjPerHour', label: 'Show kJ/hr' },
             ].map((opt) => (
               <label
                 key={opt.key}

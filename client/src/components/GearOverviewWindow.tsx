@@ -102,7 +102,7 @@ export const GearOverviewWindow: React.FC<GearOverviewWindowProps> = ({
     saveKickrGearing(next); setGearing(next);
   };
 
-  const noBg = theme.bgOpacity <= 1; const containerBg = noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity);
+  const noBg = theme.bgOpacity <= 1; const containerBg = noBg ? 'rgba(18, 6, 22, 0.02)' : hexToRgba(theme.bgColor, theme.bgOpacity);
   const pillFill = pillOpacity <= 1 ? 'transparent' : hexToRgba(pillBg, pillOpacity);
   const textShadow = getReadableTextShadow(Math.max(theme.bgOpacity, pillOpacity));
   const showBar = !isObs && (barOpen || settingsOpen);

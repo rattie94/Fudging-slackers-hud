@@ -1,4 +1,4 @@
-﻿import { spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -464,6 +464,17 @@ async function createStandaloneVoiceModWindow(port: number) {
   });
   mainWindow = win;
   win.removeMenu();
+  win.webContents.on('context-menu', (e) => {
+    e.preventDefault();
+    void win.webContents.executeJavaScript("window.dispatchEvent(new Event('fs-toggle-topbar'))").catch(() => {});
+  });
+  if (process.platform === 'win32') {
+    for (const msg of [0x00A4, 0x00A5, 0x0205]) {
+      win.hookWindowMessage(msg, () => {
+        void win.webContents.executeJavaScript("window.dispatchEvent(new Event('fs-toggle-topbar'))").catch(() => {});
+      });
+    }
+  }
   win.webContents.on('select-bluetooth-device', (event, devices, callback) => {
     event.preventDefault();
     const kickr = devices.find((d) => /kickr\s*bike/i.test(d.deviceName || ''));
@@ -625,6 +636,17 @@ async function openPanelWindow(
   });
 
   win.removeMenu();
+  win.webContents.on('context-menu', (e) => {
+    e.preventDefault();
+    void win.webContents.executeJavaScript("window.dispatchEvent(new Event('fs-toggle-topbar'))").catch(() => {});
+  });
+  if (process.platform === 'win32') {
+    for (const msg of [0x00A4, 0x00A5, 0x0205]) {
+      win.hookWindowMessage(msg, () => {
+        void win.webContents.executeJavaScript("window.dispatchEvent(new Event('fs-toggle-topbar'))").catch(() => {});
+      });
+    }
+  }
   win.webContents.on('select-bluetooth-device', (event, devices, callback) => {
     event.preventDefault();
     const kickr = devices.find((d) => /kickr\s*bike/i.test(d.deviceName || ''));
@@ -955,6 +977,14 @@ ipcMain.handle('overlay:setClickThrough', (_evt, locked: boolean) => {
 });
 
 const preExpandY = new WeakMap<BrowserWindow, number>();
+
+ipcMain.on('overlay:moveSelfBy', (evt, dx: number, dy: number) => {
+  if (positionsLocked) return;
+  const win = BrowserWindow.fromWebContents(evt.sender);
+  if (!win || win.isDestroyed() || win === mainWindow) return;
+  const b = win.getBounds();
+  win.setBounds({ x: Math.round(b.x + dx), y: Math.round(b.y + dy), width: b.width, height: b.height });
+});
 
 ipcMain.handle('overlay:resizeSelf', (evt, width: number | null, height: number) => {
   const win = BrowserWindow.fromWebContents(evt.sender);

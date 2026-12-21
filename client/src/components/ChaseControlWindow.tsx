@@ -219,7 +219,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
           borderColor: `${theme.borderColor}35`,
         }}
         className={`items-center justify-between gap-2 border-b px-3.5 py-2 ${
-          standaloneWindow && isElectron ? 'drag-region' : ''
+          ''
         } ${hideHeader ? 'hidden group-hover:flex' : 'flex'}`}
       >
         <div className="flex items-center gap-2.5 min-w-0">
