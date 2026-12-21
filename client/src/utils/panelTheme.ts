@@ -214,6 +214,20 @@ export function saveGlobalHudPrefs(patch: Partial<GlobalHudPrefs>): GlobalHudPre
   } catch {
     // ignore
   }
+  if (patch.voiceCallouts !== undefined) {
+    if (!next.voiceCallouts) {
+      try {
+        window.speechSynthesis?.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    try {
+      void window.electronOverlay?.setAudioMuted?.(!next.voiceCallouts);
+    } catch {
+      // ignore
+    }
+  }
   broadcastThemeSync();
   return next;
 }
@@ -226,12 +240,40 @@ export function useGlobalHudPrefs(): {
   const [prefs, setPrefs] = useState<GlobalHudPrefs>(() => readGlobalHudPrefs());
 
   useEffect(() => {
-    const sync = () => setPrefs(readGlobalHudPrefs());
+    const initial = readGlobalHudPrefs();
+    try {
+      void window.electronOverlay?.setAudioMuted?.(!initial.voiceCallouts);
+      if (!initial.voiceCallouts) window.speechSynthesis?.cancel();
+    } catch {
+      // ignore
+    }
+    const sync = () => {
+      const latest = readGlobalHudPrefs();
+      if (!latest.voiceCallouts) {
+        try {
+          window.speechSynthesis?.cancel();
+        } catch {
+          // ignore
+        }
+      }
+      setPrefs(latest);
+    };
     const offElectron = window.electronOverlay?.onThemeUpdated?.(sync);
+    const offAudio = window.electronOverlay?.onAudioMutedChanged?.((muted) => {
+      if (muted) {
+        try {
+          window.speechSynthesis?.cancel();
+        } catch {
+          // ignore
+        }
+      }
+      sync();
+    });
     window.addEventListener('fs-theme-updated', sync);
     window.addEventListener('storage', sync);
     return () => {
       offElectron?.();
+      offAudio?.();
       window.removeEventListener('fs-theme-updated', sync);
       window.removeEventListener('storage', sync);
     };

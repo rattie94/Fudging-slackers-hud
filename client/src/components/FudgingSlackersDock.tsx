@@ -23,10 +23,13 @@ import {
   SlidersHorizontal,
   Unlock,
   Users,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {
   getReadableTextShadow,
   hexToRgba,
+  useGlobalHudPrefs,
   usePanelTheme,
 } from '../utils/panelTheme';
 
@@ -107,6 +110,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
   const [panelsOpen, setPanelsOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const { prefs, updatePrefs } = useGlobalHudPrefs();
   const { theme } = usePanelTheme('maindock', {
     bgColor: '#120616',
     bgOpacity: 92,
@@ -304,6 +308,28 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
         >
           <Settings className="h-3.5 w-3.5" />
           <span>Settings</span>
+        </button>
+
+        {/* Mute / Unmute Tactical Voice & Audio Callouts */}
+        <button
+          type="button"
+          onClick={() => updatePrefs({ voiceCallouts: !prefs.voiceCallouts })}
+          title={
+            prefs.voiceCallouts
+              ? 'Voice & Audio Callouts: ON (Click to Mute)'
+              : 'Voice & Audio Callouts: MUTED (Click to Unmute)'
+          }
+          className={`flex h-9 w-9 items-center justify-center rounded-xl border transition ${
+            prefs.voiceCallouts
+              ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
+              : 'border-pink-500/45 bg-[#1b0b1e] text-zinc-400 hover:border-pink-400 hover:text-zinc-200'
+          }`}
+        >
+          {prefs.voiceCallouts ? (
+            <Volume2 className="h-3.5 w-3.5" />
+          ) : (
+            <VolumeX className="h-3.5 w-3.5" />
+          )}
         </button>
 
         {/* Refresh Live Zwift Data */}

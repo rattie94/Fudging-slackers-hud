@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChaseTelemetry, TttPacelineRider } from '../types';
+import { readGlobalHudPrefs, useGlobalHudPrefs } from '../utils/panelTheme';
 
 const e = React.createElement;
 
@@ -26,7 +27,8 @@ export const TttTacticalPanel: React.FC<{ telemetry: ChaseTelemetry; apiBase: st
   const myName = telemetry.watching.fullName;
 
   const [openCfg, setOpenCfg] = useState(false);
-  const [voiceOn, setVoiceOn] = useState(true);
+  const { prefs, updatePrefs } = useGlobalHudPrefs();
+  const voiceOn = prefs.voiceCallouts;
   const [filterMode, setFilterMode] = useState<'tag' | 'netsync' | 'all'>('tag');
   const [clubTag, setClubTag] = useState('(FS)');
   const [excluded, setExcluded] = useState<Record<string, boolean>>({});
@@ -40,8 +42,13 @@ export const TttTacticalPanel: React.FC<{ telemetry: ChaseTelemetry; apiBase: st
   const [gateTime, setGateTime] = useState('');
 
   const spokenRef = useRef({ txt: '', ts: 0 });
+  useEffect(() => {
+    if (!voiceOn) {
+      try { window.speechSynthesis?.cancel(); } catch {}
+    }
+  }, [voiceOn]);
   const speak = useCallback((txt: string, force = false) => {
-    if (!voiceOn || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (!voiceOn || !readGlobalHudPrefs().voiceCallouts || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     const now = Date.now();
     if (!force && spokenRef.current.txt === txt && now - spokenRef.current.ts < 6500) return;
     spokenRef.current = { txt, ts: now };
@@ -142,14 +149,14 @@ export const TttTacticalPanel: React.FC<{ telemetry: ChaseTelemetry; apiBase: st
   }, [postTtt, speak, myName, broadcastSync, order]);
 
   let bannerCls = 'border-emerald-400/70 bg-emerald-500/20 text-emerald-100';
-  let bannerTxt = myPos === 1 ? `#1 FRONT â€” HOLD ${effWkg.toFixed(1)} W/KG (${remSec}s)` : `${wheelLabel(myPos, true)} â€” IN DRAFT (${myDraft}W)`;
-  if (gateSec !== null && gateSec >= -1 && gateSec <= 15) { bannerCls = gateSec <= 5 ? 'border-red-300 bg-red-600/85 text-white animate-pulse' : 'border-amber-300 bg-amber-500/30 text-amber-100'; bannerTxt = gateSec <= 0 ? 'GO! LAUNCH â€” SMOOTH ACCELERATION!' : `WTRL START GATE IN ${gateSec}s â€” GET READY!`; }
-  else if (isHot) { bannerCls = 'border-red-300 bg-red-600/85 text-white animate-pulse'; bannerTxt = `TOO HOT â€” EASE ${(myWkg - effWkg).toFixed(1)} W/KG NOW!`; }
-  else if (isClimb) { bannerCls = 'border-sky-400 bg-sky-500/25 text-sky-100'; bannerTxt = `CLIMB BLOB (${grade.toFixed(1)}%) â€” HOLD STEADY W/KG TOGETHER`; }
-  else if (myPos === 1 && (remSec <= 3 || isDue)) { bannerCls = 'border-amber-300 bg-amber-500/30 text-amber-100'; bannerTxt = `EASE -0.6 W/KG â€” LET ${nextWheel} THROUGH`; }
-  else if ((myPos === 2 || myPos === 3) && isPre) { bannerCls = 'border-amber-300 bg-amber-500/30 text-amber-100'; bannerTxt = `${wheelLabel(myPos, true)} â€” SMOOTH TAKEOVER: HOLD ${effWkg.toFixed(1)} W/KG (NO SURGE!)`; }
-  else if (isLast && myDraft < 18 && myW > 80) { bannerCls = 'border-red-300 bg-red-600/85 text-white animate-pulse'; bannerTxt = 'SWEEP â€” DRAFT DROPPING, CLOSE 2M NOW!'; }
-  else if (sitIn[myName]) { bannerCls = 'border-sky-400 bg-sky-500/25 text-sky-100'; bannerTxt = 'SITTING IN â€” RECOVER IN DRAFT (CTRL+SHIFT+S)'; }
+  let bannerTxt = myPos === 1 ? `1ST WHEEL (FRONT) — HOLD ${effWkg.toFixed(1)} W/KG (${remSec}s)` : `${wheelLabel(myPos, true)} — IN DRAFT (${myDraft}W)`;
+  if (gateSec !== null && gateSec >= -1 && gateSec <= 15) { bannerCls = gateSec <= 5 ? 'border-red-300 bg-red-600/85 text-white animate-pulse' : 'border-amber-300 bg-amber-500/30 text-amber-100'; bannerTxt = gateSec <= 0 ? 'GO! LAUNCH — SMOOTH ACCELERATION!' : `WTRL START GATE IN ${gateSec}s — GET READY!`; }
+  else if (isHot) { bannerCls = 'border-red-300 bg-red-600/85 text-white animate-pulse'; bannerTxt = `TOO HOT — EASE ${(myWkg - effWkg).toFixed(1)} W/KG NOW!`; }
+  else if (isClimb) { bannerCls = 'border-sky-400 bg-sky-500/25 text-sky-100'; bannerTxt = `CLIMB BLOB (${grade.toFixed(1)}%) — HOLD STEADY W/KG TOGETHER`; }
+  else if (myPos === 1 && (remSec <= 3 || isDue)) { bannerCls = 'border-amber-300 bg-amber-500/30 text-amber-100'; bannerTxt = `EASE -0.6 W/KG — LET ${nextWheel} THROUGH`; }
+  else if ((myPos === 2 || myPos === 3) && isPre) { bannerCls = 'border-amber-300 bg-amber-500/30 text-amber-100'; bannerTxt = `${wheelLabel(myPos, true)} — SMOOTH TAKEOVER: HOLD ${effWkg.toFixed(1)} W/KG (NO SURGE!)`; }
+  else if (isLast && myDraft < 18 && myW > 80) { bannerCls = 'border-red-300 bg-red-600/85 text-white animate-pulse'; bannerTxt = 'SWEEP — DRAFT DROPPING, CLOSE 2M NOW!'; }
+  else if (sitIn[myName]) { bannerCls = 'border-sky-400 bg-sky-500/25 text-sky-100'; bannerTxt = 'SITTING IN — RECOVER IN DRAFT (CTRL+SHIFT+S)'; }
 
   const avgSpd = ttt?.blobSpeedKmh || telemetry.watching.state.speed || 0;
   const remKm = telemetry.route?.remainingKm ?? telemetry.config.courseKm ?? 0;
@@ -164,13 +171,14 @@ export const TttTacticalPanel: React.FC<{ telemetry: ChaseTelemetry; apiBase: st
       e('div', { className: 'flex items-center justify-between text-[10px] font-mono-tabular font-bold' },
         e('span', { className: 'text-zinc-300' }, `PACE: ${myWkg.toFixed(2)} / ${effWkg.toFixed(2)} w/kg`),
         e('div', { className: 'flex items-center gap-1.5' },
-          e('span', { className: 'text-pink-300' }, `${nextWheel}: ${nextRider ? nextRider.name.split(' ').at(0) : 'â€”'}`),
+          e('span', { className: 'text-pink-300' }, `${nextWheel}: ${nextRider ? nextRider.name.split(' ').at(0) : '—'}`),
+          e('button', { type: 'button', onClick: () => updatePrefs({ voiceCallouts: !voiceOn }), title: voiceOn ? 'Mute Voice Callouts' : 'Enable Voice Callouts', className: `cursor-pointer rounded border px-1.5 py-0.5 text-[9px] font-black ${voiceOn ? 'border-emerald-400/80 bg-emerald-500/20 text-emerald-200' : 'border-zinc-600 bg-black/50 text-zinc-400'}` }, voiceOn ? 'VOICE ON' : 'MUTED'),
           e('button', { type: 'button', onClick: () => setOpenCfg((o) => !o), className: 'cursor-pointer rounded border border-amber-400/70 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black text-amber-200' }, openCfg ? 'HIDE TTT' : 'TTT CFG')
         )
       ),
       e('div', { className: 'h-2 w-full rounded-full bg-black/70 overflow-hidden border border-white/10' }, e('div', { className: `h-full rounded-full transition-all duration-200 ${meterCol}`, style: { width: `${meterPct}%` } })),
       e('div', { className: 'grid grid-cols-2 gap-1.5 text-[10px] font-mono-tabular' },
-        e('div', { className: `rounded-lg border px-2 py-1 ${scLoss ? 'border-red-400 bg-red-950/70 text-red-100 animate-pulse' : 'border-emerald-400/35 bg-emerald-950/25 text-emerald-200'}` }, e('div', { className: 'text-[8.5px] font-black uppercase' }, `${scLabel} (SCORING)`), e('div', { className: 'font-bold truncate' }, scRider ? `${scRider.name.split(' ').at(0)} Â· -${scRider.gapFromFrontM}m` : 'Waiting')),
+        e('div', { className: `rounded-lg border px-2 py-1 ${scLoss ? 'border-red-400 bg-red-950/70 text-red-100 animate-pulse' : 'border-emerald-400/35 bg-emerald-950/25 text-emerald-200'}` }, e('div', { className: 'text-[8.5px] font-black uppercase' }, `${scLabel} (SCORING)`), e('div', { className: 'font-bold truncate' }, scRider ? `${scRider.name.split(' ').at(0)} · -${scRider.gapFromFrontM}m` : 'Waiting')),
         e('div', { className: 'rounded-lg border border-pink-500/25 bg-black/35 px-2 py-1 text-white' }, e('div', { className: 'text-[8.5px] font-black uppercase text-pink-300' }, `ETA VS ${targetMin}M TGT`), e('div', { className: 'font-bold' }, etaSec !== null ? `${fmtMMSS(etaSec)} (${deltaSec !== null && deltaSec > 0 ? `+${deltaSec}s` : `${deltaSec}s`})` : '--:--'))
       ),
       openCfg ? e('div', { className: 'pt-1.5 border-t border-pink-500/25 grid grid-cols-2 gap-1.5 text-[10px]' },
@@ -182,7 +190,7 @@ export const TttTacticalPanel: React.FC<{ telemetry: ChaseTelemetry; apiBase: st
         e('label', { className: 'flex flex-col text-zinc-300 font-bold' }, 'GATE (HH:MM:SS)', e('input', { value: gateTime, placeholder: '19:34:00', onChange: (ev: React.ChangeEvent<HTMLInputElement>) => setGateTime(ev.target.value), className: 'rounded border border-pink-500/35 bg-black/60 px-1.5 py-0.5 text-white' })),
         e('div', { className: 'col-span-2 flex gap-1.5 pt-1' },
           e('button', { type: 'button', onClick: () => setGradeScale((g) => !g), className: `flex-1 cursor-pointer rounded border py-1 font-black ${gradeScale ? 'border-sky-400 bg-sky-500/20 text-sky-200' : 'border-zinc-600 text-zinc-400'}` }, `Grade Scale: ${gradeScale ? 'ON' : 'OFF'}`),
-          e('button', { type: 'button', onClick: () => setVoiceOn((v) => !v), className: `flex-1 cursor-pointer rounded border py-1 font-black ${voiceOn ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200' : 'border-zinc-600 text-zinc-400'}` }, `Voice: ${voiceOn ? 'ON' : 'OFF'}`)
+          e('button', { type: 'button', onClick: () => updatePrefs({ voiceCallouts: !voiceOn }), className: `flex-1 cursor-pointer rounded border py-1 font-black ${voiceOn ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200' : 'border-zinc-600 text-zinc-400'}` }, `Voice: ${voiceOn ? 'ON' : 'OFF'}`)
         ),
         e('div', { className: 'col-span-2 flex flex-wrap gap-1 pt-1' }, ...paceline.map((r, i) => e('button', { key: r.name, type: 'button', onClick: () => { const next = { ...sitIn, [r.name]: !sitIn[r.name] }; setSitIn(next); void broadcastSync(order, next); }, onContextMenu: (ev: React.MouseEvent) => { ev.preventDefault(); setExcluded((p) => ({ ...p, [r.name]: true })); }, className: `cursor-pointer rounded border px-1.5 py-0.5 text-[9px] font-bold ${sitIn[r.name] ? 'border-sky-400 bg-sky-500/25 text-sky-200' : 'border-pink-500/30 bg-black/50 text-white'}` }, `${i + 1}. ${r.name.split(' ').at(0)} ${sitIn[r.name] ? '(SIT)' : ''}`)))
       ) : null

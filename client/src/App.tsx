@@ -64,6 +64,7 @@ interface ElectronOverlayBridge {
     rawJson: string
   ) => Promise<{ ok: boolean; error?: string; store?: ProfileStoreSnapshot }>;
   broadcastThemeUpdated?: () => Promise<boolean>;
+  setAudioMuted?: (muted: boolean) => Promise<boolean>;
   restartApp?: () => Promise<boolean>;
   installUpdate?: (filePath: string) => Promise<{ ok: boolean; error?: string }>;
   setHidePanels: (hidden: boolean) => Promise<void>;
@@ -74,6 +75,7 @@ interface ElectronOverlayBridge {
   onClickThroughChanged: (cb: (locked: boolean) => void) => () => void;
   onLockPositionsChanged?: (cb: (locked: boolean) => void) => () => void;
   onThemeUpdated?: (cb: () => void) => () => void;
+  onAudioMutedChanged?: (cb: (muted: boolean) => void) => () => void;
   onPanelOpened?: (cb: (panel: string) => void) => () => void;
   onPanelClosed: (cb: (panel: string) => void) => () => void;
   closeApp: () => void;

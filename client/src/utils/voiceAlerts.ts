@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { ChaseTelemetry } from '../types';
+import { readGlobalHudPrefs } from './panelTheme';
 
 let sharedAudioCtx: AudioContext | null = null;
 
@@ -20,6 +21,7 @@ function getAudioCtx(): AudioContext | null {
 }
 
 export function playTacticalChime(kind: 'attack' | 'split' | 'arch' | 'rotate' | 'milestone') {
+  if (!readGlobalHudPrefs().voiceCallouts) return;
   const ctx = getAudioCtx();
   if (!ctx) return;
   try {
@@ -67,6 +69,10 @@ export function playTacticalChime(kind: 'attack' | 'split' | 'arch' | 'rotate' |
 export function speakTacticalCallout(text: string) {
   try {
     if (!('speechSynthesis' in window)) return;
+    if (!readGlobalHudPrefs().voiceCallouts) {
+      window.speechSynthesis.cancel();
+      return;
+    }
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
     utter.rate = 1.08;
@@ -88,7 +94,23 @@ export function useVoiceTacticalCallouts(telemetry: ChaseTelemetry | null, enabl
   const lastMilestoneRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!enabled || !telemetry) return;
+    if (!enabled) {
+      try {
+        window.speechSynthesis?.cancel();
+      } catch {
+        // ignore
+      }
+      if (sharedAudioCtx && sharedAudioCtx.state === 'running') {
+        void sharedAudioCtx.suspend().catch(() => {});
+      }
+      if (telemetry) {
+        for (const alert of telemetry.tactical?.activeAlerts ?? []) {
+          spokenIdsRef.current.add(alert.id);
+        }
+      }
+      return;
+    }
+    if (!telemetry) return;
 
     // 1. Live Tactical Alerts (Attack / Split / TTT Rotate / TTT Drop)
     for (const alert of telemetry.tactical?.activeAlerts ?? []) {

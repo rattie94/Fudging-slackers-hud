@@ -691,16 +691,46 @@ export function createApiRouter(
   router.get('/app/update-check', async (_req, res) => {
     const currentVersion = getCurrentAppVersion();
     const releasesUrl = 'https://github.com/rattie94/Fudging-slackers-hud/releases';
+    const ghHeaders = { Accept: 'application/vnd.github+json', 'User-Agent': 'Fudging-Slacker-Hud' };
+    type GhRelease = {
+      draft?: boolean;
+      prerelease?: boolean;
+      tag_name?: string;
+      html_url?: string;
+      name?: string;
+      body?: string;
+      assets?: Array<{ name: string; browser_download_url: string; size?: number }>;
+    };
     try {
-      const resp = await fetch(
-        'https://api.github.com/repos/rattie94/Fudging-slackers-hud/releases/latest',
-        { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Fudging-Slacker-Hud' } }
+      // Query all recent releases and pick the highest semver release with an installer for this OS,
+      // so users on any older version always skip intermediate builds and jump straight to the newest release.
+      let candidates: GhRelease[] = [];
+      const listResp = await fetch(
+        'https://api.github.com/repos/rattie94/Fudging-slackers-hud/releases?per_page=20',
+        { headers: ghHeaders }
       );
-      if (!resp.ok) {
+      if (listResp.ok) {
+        const arr = (await listResp.json()) as unknown;
+        if (Array.isArray(arr)) {
+          candidates = (arr as GhRelease[]).filter((r) => r && !r.draft && r.tag_name);
+        }
+      }
+      if (candidates.length === 0) {
+        const latestResp = await fetch(
+          'https://api.github.com/repos/rattie94/Fudging-slackers-hud/releases/latest',
+          { headers: ghHeaders }
+        );
+        if (latestResp.ok) {
+          const single = (await latestResp.json()) as GhRelease;
+          if (single && !single.draft) candidates = [single];
+        }
+      }
+      if (candidates.length === 0) {
         res.json({
           currentVersion,
           updateAvailable: false,
           latestVersion: currentVersion,
+          skippedIntermediateReleases: true,
           platform: process.platform,
           downloadUrl: null,
           assetName: null,
@@ -710,32 +740,33 @@ export function createApiRouter(
         });
         return;
       }
-      const data = (await resp.json()) as {
-        tag_name?: string;
-        html_url?: string;
-        name?: string;
-        body?: string;
-        assets?: Array<{ name: string; browser_download_url: string; size?: number }>;
-      };
-      const latest = (data.tag_name || '').replace(/^v/i, '').trim() || currentVersion;
-      const asset = pickPlatformAsset(data.assets ?? []);
+
+      const normVer = (tag?: string) => (tag || '').replace(/^v/i, '').trim() || '0.0.0';
+      candidates.sort((a, b) => compareSemver(normVer(b.tag_name), normVer(a.tag_name)));
+
+      const bestWithAsset = candidates.find((r) => pickPlatformAsset(r.assets ?? []) !== null);
+      const chosen = bestWithAsset ?? candidates[0];
+      const latest = normVer(chosen.tag_name) || currentVersion;
+      const asset = pickPlatformAsset(chosen.assets ?? []);
       res.json({
         currentVersion,
         latestVersion: latest,
         updateAvailable: compareSemver(latest, currentVersion) > 0,
-        releaseName: data.name || data.tag_name || latest,
-        releaseNotes: (data.body || '').slice(0, 600),
+        skippedIntermediateReleases: true,
+        releaseName: chosen.name || chosen.tag_name || latest,
+        releaseNotes: (chosen.body || '').slice(0, 600),
         platform: process.platform,
         downloadUrl: asset?.browser_download_url ?? null,
         assetName: asset?.name ?? null,
         assetSizeBytes: asset?.size ?? 0,
-        url: data.html_url || releasesUrl,
+        url: chosen.html_url || releasesUrl,
       });
     } catch {
       res.json({
         currentVersion,
         updateAvailable: false,
         latestVersion: currentVersion,
+        skippedIntermediateReleases: true,
         platform: process.platform,
         downloadUrl: null,
         assetName: null,
@@ -771,7 +802,18 @@ export function createApiRouter(
       'Fudging-Slacker-Hud-Update.exe'
     ).replace(/[^a-zA-Z0-9._-]/g, '_');
     const updateDir = path.join(os.tmpdir(), 'fudging-slacker-hud-update');
-    if (!fs.existsSync(updateDir)) fs.mkdirSync(updateDir, { recursive: true });
+    if (!fs.existsSync(updateDir)) {
+      fs.mkdirSync(updateDir, { recursive: true });
+    } else {
+      // Remove any previous downloaded setup files before downloading the latest installer
+      for (const oldFile of fs.readdirSync(updateDir)) {
+        try {
+          fs.rmSync(path.join(updateDir, oldFile), { recursive: true, force: true });
+        } catch {
+          // ignore
+        }
+      }
+    }
     const destPath = path.join(updateDir, safeName);
 
     updateDownloadState = {

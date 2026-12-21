@@ -30,6 +30,8 @@ import {
   getReadableTextShadow,
   hexToRgba,
   isObsBroadcastMode,
+  readGlobalHudPrefs,
+  useGlobalHudPrefs,
   usePanelTheme,
 } from '../utils/panelTheme';
 
@@ -43,7 +45,7 @@ interface TttSquadWindowProps {
 const PULL_PRESETS = [30, 45, 60, 90] as const;
 const QUICK_CALLOUTS = ['HOLD PACE', 'ROTATE!', 'EASE -0.2', 'ALL OUT!'] as const;
 const POWERUP_CHOICES: ZwiftPowerUpId[] = ['aero', 'feather', 'draft', 'anvil', 'ghost'];
-function playBeep(f = 880, ms = 95) { try { const C = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext; if (!C) return; const x = new C(); const o = x.createOscillator(); const g = x.createGain(); o.frequency.value = f; g.gain.value = 0.08; o.connect(g); g.connect(x.destination); o.start(); setTimeout(() => { o.stop(); void x.close(); }, ms); } catch {} }
+function playBeep(f = 880, ms = 95) { if (!readGlobalHudPrefs().voiceCallouts) return; try { const C = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext; if (!C) return; const x = new C(); const o = x.createOscillator(); const g = x.createGain(); o.frequency.value = f; g.gain.value = 0.08; o.connect(g); g.connect(x.destination); o.start(); setTimeout(() => { o.stop(); void x.close(); }, ms); } catch {} }
 
 export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
   telemetry,
@@ -54,7 +56,8 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const [styleOpen, setStyleOpen] = useState(false);
   const [subTab, setSubTab] = useState<'ttt' | 'squad'>('ttt');
-  const [audioCue, setAudioCue] = useState(true);
+  const { prefs, updatePrefs } = useGlobalHudPrefs();
+  const audioCue = prefs.voiceCallouts;
   const [customOrder, setCustomOrder] = useState<string[]>([]);
   const [sitInRiders, setSitInRiders] = useState<Record<string, boolean>>({});
   const [riderPullSec, setRiderPullSec] = useState<Record<string, number>>({});
@@ -66,7 +69,7 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
   const [cardSaved, setCardSaved] = useState(false);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const isObs = isObsBroadcastMode();
-  const { barOpen, onContextMenu } = useRightClickBar();
+  const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(styleOpen);
   const base = (apiBase || window.location.origin).replace(/\/$/, '');
 
   const { theme, updateTheme, resetTheme } = usePanelTheme('ttt', {
@@ -158,6 +161,7 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
 
   return (
     <div
+      onClickCapture={onWindowClick}
       onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
@@ -189,7 +193,18 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
         </div>
 
         <div className="flex items-center gap-1 no-drag shrink-0">
-          <button type="button" onClick={() => setAudioCue((a) => !a)} title="Toggle 3-2-1 Rotate Beep" className="cursor-pointer rounded border border-pink-500/40 bg-[#1b0924] p-1 text-emerald-300 transition">{audioCue ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}</button>
+          <button
+            type="button"
+            onClick={() => updatePrefs({ voiceCallouts: !audioCue })}
+            title={audioCue ? 'Voice & Rotate Beeps: ON (Click to Mute)' : 'Voice & Rotate Beeps: MUTED (Click to Unmute)'}
+            className={`cursor-pointer rounded border p-1 transition ${
+              audioCue
+                ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-300'
+                : 'border-pink-500/40 bg-[#1b0924] text-zinc-400 hover:text-white'
+            }`}
+          >
+            {audioCue ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
+          </button>
           <button
             type="button"
             onClick={() => void handleExportCard()}

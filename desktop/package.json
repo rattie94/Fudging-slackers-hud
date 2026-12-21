@@ -1,6 +1,6 @@
 {
   "name": "fudging-slacker-hud",
-  "version": "1.1.4",
+  "version": "1.1.6",
   "description": "Fudging Slacker Hud — Standalone Zwift Chase Telemetry & Floating Always-on-Top HUD",
   "homepage": "https://github.com/rattie94/Fudging-slackers-hud",
   "author": "Fudging Slacker Hud <fudgingslacker@users.noreply.github.com>",
@@ -69,11 +69,13 @@
       ]
     },
     "nsis": {
-      "oneClick": false,
+      "oneClick": true,
+      "perMachine": false,
       "differentialPackage": false,
       "useZip": true,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "createDesktopShortcut": "always",
       "createStartMenuShortcut": true,
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",

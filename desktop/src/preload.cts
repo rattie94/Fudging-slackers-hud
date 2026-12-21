@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('electronOverlay', {
   deleteProfile: (id: string) => ipcRenderer.invoke('overlay:deleteProfile', id),
   importProfile: (rawJson: string) => ipcRenderer.invoke('overlay:importProfile', rawJson),
   broadcastThemeUpdated: () => ipcRenderer.invoke('overlay:broadcastThemeUpdated'),
+  setAudioMuted: (muted: boolean) => ipcRenderer.invoke('overlay:setAudioMuted', muted),
   restartApp: () => ipcRenderer.invoke('overlay:restartApp'),
   installUpdate: (filePath: string) => ipcRenderer.invoke('overlay:installUpdate', filePath),
   setHidePanels: (hidden: boolean) => ipcRenderer.invoke('overlay:setHidePanels', hidden),
@@ -46,6 +47,11 @@ contextBridge.exposeInMainWorld('electronOverlay', {
     const handler = () => cb();
     ipcRenderer.on('overlay:themeUpdated', handler);
     return () => ipcRenderer.removeListener('overlay:themeUpdated', handler);
+  },
+  onAudioMutedChanged: (cb: (muted: boolean) => void) => {
+    const handler = (_evt: unknown, muted: boolean) => cb(muted);
+    ipcRenderer.on('overlay:audioMutedChanged', handler);
+    return () => ipcRenderer.removeListener('overlay:audioMutedChanged', handler);
   },
   onPanelOpened: (cb: (panel: string) => void) => {
     const handler = (_evt: unknown, panel: string) => cb(panel);

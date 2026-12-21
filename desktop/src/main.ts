@@ -261,6 +261,90 @@ let activePort = 1080;
 let serverHandle: { port: number; close: () => Promise<void> } | null = null;
 let clickThroughLocked = false;
 let positionsLocked = false;
+let globalAudioMuted = true;
+
+function compareSemverStrings(a: string, b: string): number {
+  const pa = a.replace(/^v/i, '').split('.').map((n) => Number(n) || 0);
+  const pb = b.replace(/^v/i, '').split('.').map((n) => Number(n) || 0);
+  for (let i = 0; i < 3; i++) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+function cleanupOldSetupFiles() {
+  const tempUpdateDir = path.join(os.tmpdir(), 'fudging-slacker-hud-update');
+  try {
+    if (fs.existsSync(tempUpdateDir)) {
+      fs.rmSync(tempUpdateDir, { recursive: true, force: true });
+    }
+  } catch {
+    // ignore locked file if still exiting
+  }
+
+  if (process.platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    const updaterCacheDir = path.join(localAppData, 'fudging-slacker-hud-updater');
+    try {
+      if (fs.existsSync(updaterCacheDir)) {
+        fs.rmSync(updaterCacheDir, { recursive: true, force: true });
+      }
+    } catch {
+      // ignore
+    }
+
+    // Remove strictly older Fudging-Slacker-Hud-Setup-<version>.exe installers from Downloads
+    try {
+      const currentVer = app.getVersion();
+      const downloadsDir = app.getPath('downloads');
+      if (downloadsDir && fs.existsSync(downloadsDir)) {
+        for (const entry of fs.readdirSync(downloadsDir)) {
+          const m = /^Fudging-Slacker-Hud-Setup-(\d+\.\d+\.\d+)(?:\s*\(\d+\))?\.exe$/i.exec(entry);
+          if (m && compareSemverStrings(m[1], currentVer) < 0) {
+            try {
+              fs.unlinkSync(path.join(downloadsDir, entry));
+            } catch {
+              // ignore if open
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function ensureWindowsDesktopShortcut() {
+  if (process.platform !== 'win32' || !app.isPackaged) return;
+  try {
+    const desktopDir = app.getPath('desktop');
+    if (!desktopDir || !fs.existsSync(desktopDir)) return;
+    const shortcutPath = path.join(desktopDir, 'Fudging Slacker Hud.lnk');
+    const markerFile = path.join(app.getPath('userData'), 'installed-shortcut-version.txt');
+    const currentVer = app.getVersion();
+    const isUpdatedLaunch = process.argv.includes('--updated');
+    const lastVer = fs.existsSync(markerFile) ? fs.readFileSync(markerFile, 'utf8').trim() : '';
+
+    if (isUpdatedLaunch || lastVer !== currentVer || !fs.existsSync(shortcutPath)) {
+      const icoCandidate = path.join(process.resourcesPath, 'fs-app-icon.ico');
+      const icon = fs.existsSync(icoCandidate) ? icoCandidate : process.execPath;
+      shell.writeShortcutLink(shortcutPath, 'create', {
+        target: process.execPath,
+        cwd: path.dirname(process.execPath),
+        description: 'Fudging Slacker Hud — Standalone Zwift Tactical & Chase Overlay',
+        icon,
+        iconIndex: 0,
+      });
+      const dir = path.dirname(markerFile);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(markerFile, currentVer, 'utf8');
+    }
+  } catch {
+    // ignore
+  }
+}
 
 function broadcastAll(channel: string, ...args: unknown[]) {
   const allWindows: BrowserWindow[] = [
@@ -380,6 +464,7 @@ async function createOverlayWindow(port: number) {
   });
 
   mainWindow.removeMenu();
+  mainWindow.webContents.setAudioMuted(globalAudioMuted);
   mainWindow.setAlwaysOnTop(true, 'screen-saver');
   try {
     mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
@@ -489,6 +574,7 @@ async function openPanelWindow(
   });
 
   win.removeMenu();
+  win.webContents.setAudioMuted(globalAudioMuted);
   win.setAlwaysOnTop(true, 'screen-saver');
   win.once('ready-to-show', () => {
     if (!win.isDestroyed()) {
@@ -736,6 +822,25 @@ ipcMain.handle('overlay:broadcastThemeUpdated', () => {
   return true;
 });
 
+ipcMain.handle('overlay:setAudioMuted', (_evt, muted: boolean) => {
+  globalAudioMuted = Boolean(muted);
+  const allWindows: BrowserWindow[] = [
+    ...(mainWindow ? [mainWindow] : []),
+    ...Array.from(panelWindows.values()),
+  ];
+  for (const win of allWindows) {
+    if (!win.isDestroyed()) {
+      try {
+        win.webContents.setAudioMuted(globalAudioMuted);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  broadcastAll('overlay:audioMutedChanged', globalAudioMuted);
+  return globalAudioMuted;
+});
+
 ipcMain.handle('overlay:restartApp', () => {
   app.relaunch();
   app.exit(0);
@@ -753,12 +858,23 @@ ipcMain.handle('overlay:installUpdate', async (_evt, filePath: string) => {
     }
 
     if (process.platform === 'win32') {
-      // Launch the NSIS installer detached and cleanly quit the running HUD so Windows never hits a file lock
-      const child = spawn(resolved, [], { detached: true, stdio: 'ignore' });
+      // Launch the 1-click NSIS installer silently to overwrite in-place & auto-relaunch,
+      // closing the embedded server & exiting immediately so Windows never hits a file lock.
+      const child = spawn(resolved, ['/S', '--updated', '--force-run'], {
+        detached: true,
+        stdio: 'ignore',
+      });
       child.unref();
       setTimeout(() => {
-        app.quit();
-      }, 450);
+        const handle = serverHandle;
+        serverHandle = null;
+        if (handle) {
+          void handle.close().finally(() => app.exit(0));
+          setTimeout(() => app.exit(0), 300);
+        } else {
+          app.exit(0);
+        }
+      }, 200);
       return { ok: true };
     }
 
@@ -851,6 +967,8 @@ ipcMain.on('overlay:close', (evt) => {
 app
   .whenReady()
   .then(async () => {
+    cleanupOldSetupFiles();
+    ensureWindowsDesktopShortcut();
     if (process.platform === 'linux') {
       await new Promise((r) => setTimeout(r, 150));
     }
