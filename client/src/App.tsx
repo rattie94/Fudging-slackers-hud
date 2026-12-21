@@ -156,7 +156,7 @@ export function App() {
     chat: false,
     ttt: false,
     voice: false,
-    gears: false, bikeadvisor: false,
+    gears: false, bikeadvisor: false, zrl: false, ladder: false, tt: false,
   });
   const [inlineSettingsPanel, setInlineSettingsPanel] = useState<ModPanelId | null>(null);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
@@ -341,11 +341,12 @@ export function App() {
     );
   }
 
-  if (panelParam === 'chasehud') {
+  if (panelParam === 'chasehud' || panelParam === 'zrl' || panelParam === 'ladder' || panelParam === 'tt') {
     return (
       <>
         <ChaseControlWindow
           telemetry={telemetry}
+          initialFormat={panelParam === 'zrl' || panelParam === 'ladder' || panelParam === 'tt' ? panelParam : undefined}
           wsConnected={wsConnected}
           bleConnected={ble.connected}
           apiBase={apiBase || window.location.origin}

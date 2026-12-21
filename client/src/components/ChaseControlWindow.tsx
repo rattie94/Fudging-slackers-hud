@@ -2,9 +2,11 @@ import React, { useState } from 'react';
 import {
   ArrowLeftRight,
   Bluetooth,
+  Calendar,
   ChevronDown,
   ChevronUp,
   Clock,
+  ExternalLink,
   Eye,
   Gauge,
   Palette,
@@ -13,11 +15,14 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Flag,
   Settings,
+  Trophy,
   X,
 } from 'lucide-react';
-import type { ChaseConfig, ChaseTelemetry, MatchupState, RosterRider } from '../types';
+import type { ChaseConfig, ChaseTelemetry, MatchupState, RosterRider, ZwiftEventInfo } from '../types';
 import { FsLogoMark } from './FudgingSlackersDock';
+import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
 import {
   formatMinSec,
@@ -78,6 +83,7 @@ interface ChaseControlWindowProps {
   bleConnected: boolean;
   apiBase: string;
   standaloneWindow?: boolean;
+  initialFormat?: 'chase' | 'zrl' | 'ladder' | 'tt';
   initialSettingsOpen?: boolean;
   onUpdateConfig: (patch: Partial<ChaseConfig>) => Promise<void>;
   onSendAction: (
@@ -106,6 +112,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
   bleConnected,
   apiBase,
   standaloneWindow = false,
+  initialFormat,
   initialSettingsOpen = false,
   onUpdateConfig,
   onSendAction,
@@ -131,7 +138,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
   const [rosterError, setRosterError] = useState<string | null>(null);
   const [importingEvent, setImportingEvent] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
-  const { theme, updateTheme, resetTheme } = usePanelTheme('chasehud', {
+  const { theme, updateTheme, resetTheme } = usePanelTheme(initialFormat ?? 'chasehud', {
     bgColor: '#0d0814',
     bgOpacity: 88,
     borderColor: '#ec4899',
@@ -196,12 +203,121 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
     }
   };
 
+  type RaceFormatMode = 'chase' | 'zrl' | 'ladder' | 'tt';
+  const isFocusedPopOut = Boolean(initialFormat);
+  const [raceFormat, setRaceFormat] = useState<RaceFormatMode>(initialFormat ?? 'chase');
+
+  const handlePopOutFormat = (fmt: RaceFormatMode) => {
+    const targetPanel = fmt === 'chase' ? 'chasehud' : fmt;
+    if (window.electronOverlay?.openPanel) {
+      void window.electronOverlay.openPanel(targetPanel, false);
+    }
+  };
+  const [zrlSubType, setZrlSubType] = useState<'points' | 'scratch'>('points');
+  const [falPtsInput, setFalPtsInput] = useState('10,8,6,5,4,3,2,1');
+  const [ftsPtsInput, setFtsPtsInput] = useState('10,8,6,5,4,3,2,1');
+  const [finPtsInput, setFinPtsInput] = useState('25,20,17,15,13,11,10,9,8,7');
+  const [riderPoints, setRiderPoints] = useState<Record<number, { fal: number; fts: number; fin: number }>>({});
+  const [myTeamTag, setMyTeamTag] = useState<string>(() => {
+    const saved = localStorage.getItem('fs_race_team_tag');
+    if (saved) return saved;
+    const m = telemetry.watching.fullName.match(/[\[(]([A-Za-z0-9_-]{2,8})[\])]/);
+    return m ? m[1].toUpperCase() : 'FS';
+  });
+  const [teamSideOverride, setTeamSideOverride] = useState<Record<number, 'team' | 'opp'>>({});
+  const [ladderDivision, setLadderDivision] = useState<string>(() => localStorage.getItem('fs_ladder_div') || 'Division 2');
+  const [ladderRank, setLadderRank] = useState<number>(() => Number(localStorage.getItem('fs_ladder_rank')) || 4);
+  const [ladderRecord, setLadderRecord] = useState<string>(() => localStorage.getItem('fs_ladder_rec') || '4W - 1L');
+
+  const isMyTeamRider = (r: RosterRider) => {
+    if (teamSideOverride[r.id]) return teamSideOverride[r.id] === 'team';
+    if (r.id === telemetry.watching.id) return true;
+    const tag = myTeamTag.trim().toUpperCase();
+    return tag.length > 0 && r.name.toUpperCase().includes(tag);
+  };
+
+  const liveOrderedRoster = React.useMemo(() => {
+    const gapById = new Map<number, number>();
+    for (const n of telemetry.nearby ?? []) gapById.set(n.athleteId, n.gapSec);
+    return [...telemetry.roster].sort((a, b) => {
+      const ga = a.id === telemetry.watching.id ? 0 : (gapById.get(a.id) ?? 9999);
+      const gb = b.id === telemetry.watching.id ? 0 : (gapById.get(b.id) ?? 9999);
+      return ga !== gb ? ga - gb : (b.wkg || 0) - (a.wkg || 0);
+    });
+  }, [telemetry.roster, telemetry.nearby, telemetry.watching.id]);
+  const [penFilter, setPenFilter] = useState<string>('ALL');
+  const [eventsOpen, setEventsOpen] = useState(false);
+  const [eventsLoading, setEventsLoading] = useState(false);
+  const [eventsError, setEventsError] = useState<string | null>(null);
+  const [eventsList, setEventsList] = useState<ZwiftEventInfo[]>([]);
+  const [eventSearch, setEventSearch] = useState('');
+  const [selectedEventTitle, setSelectedEventTitle] = useState<string | null>(null);
+  const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(showSettings || styleOpen);
+
+  const handlePullEvents = async () => {
+    setEventsOpen(true);
+    setEventsLoading(true);
+    setEventsError(null);
+    try {
+      const res = await fetch(`${apiBase}/api/zwift/events`);
+      const data = (await res.json()) as { success?: boolean; events?: ZwiftEventInfo[]; error?: string };
+      if (!res.ok || !data.success) throw new Error(data.error || 'Connect Zwift in Connections first');
+      setEventsList(data.events ?? []);
+    } catch (err) {
+      setEventsError(err instanceof Error ? err.message : 'Unable to load events');
+    } finally {
+      setEventsLoading(false);
+    }
+  };
+
+  const handlePickEvent = async (ev: ZwiftEventInfo) => {
+    setSelectedEventTitle(ev.name);
+    setEventsOpen(false);
+    if (/zrl|zwift\s*racing\s*league/i.test(ev.name)) {
+      setRaceFormat('zrl');
+      setZrlSubType(/scratch/i.test(ev.name) ? 'scratch' : 'points');
+    } else if (/ladder|club\s*ladder/i.test(ev.name)) {
+      setRaceFormat('ladder');
+    } else if (/time[\s_-]?trial|\bitt\b|\bttt\b/i.test(ev.name)) {
+      setRaceFormat('tt');
+    } else if (/chase|handicap/i.test(ev.name)) {
+      setRaceFormat('chase');
+    }
+    try {
+      await fetch(`${apiBase}/api/zwift/select-event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ eventId: ev.id, chaserPen: config.chaserPen, targetPen: config.targetPen }),
+      });
+      await handleImportEventRoster();
+    } catch {}
+  };
+
+  const detectedFormatLabel = React.useMemo(() => {
+    const evName = `${selectedEventTitle || ''} ${telemetry.sourceLabel || ''} ${telemetry.route.routeName || ''}`;
+    if (/zrl|zwift\s*racing\s*league/i.test(evName)) return /scratch/i.test(evName) ? 'ZRL (Scratch Race)' : 'ZRL (Points FAL+FTS)';
+    if (/ladder|club\s*ladder/i.test(evName)) return 'Club Ladder';
+    if (/time[\s_-]?trial|\bitt\b|\bttt\b/i.test(evName)) return 'Time Trial';
+    return 'Chase / Handicap';
+  }, [selectedEventTitle, telemetry.sourceLabel, telemetry.route.routeName]);
+
+  const parsePtsTable = (raw: string) => raw.split(',').map((s) => Number(s.trim())).filter((n) => Number.isFinite(n) && n > 0);
+  const awardPoints = (riderId: number, bucket: 'fal' | 'fts' | 'fin', placeIdx: number) => {
+    const table = bucket === 'fal' ? parsePtsTable(falPtsInput) : bucket === 'fts' ? parsePtsTable(ftsPtsInput) : parsePtsTable(finPtsInput);
+    const pts = table[placeIdx] ?? 1;
+    setRiderPoints((prev) => {
+      const cur = prev[riderId] ?? { fal: 0, fts: 0, fin: 0 };
+      return { ...prev, [riderId]: { ...cur, [bucket]: cur[bucket] + pts } };
+    });
+  };
   const { config, derived, roster, matchup } = telemetry;
   const noBg = theme.bgOpacity <= 1;
-  const hideHeader = theme.autoHideHeader && !styleOpen && !showSettings;
+  const hideHeader = !barOpen && !styleOpen && !showSettings;
 
   return (
     <div
+      onClickCapture={onWindowClick}
+      onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
         backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
@@ -220,7 +336,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
         }}
         className={`items-center justify-between gap-2 border-b px-3.5 py-2 ${
           ''
-        } ${hideHeader ? 'hidden group-hover:flex' : 'flex'}`}
+        } ${hideHeader ? 'hidden' : 'flex'}`}
       >
         <div className="flex items-center gap-2.5 min-w-0">
           <FsLogoMark size="sm" />
@@ -228,7 +344,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
             style={{ borderColor: `${theme.accentColor}66`, color: theme.accentColor }}
             className="rounded border bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold tracking-[0.12em] uppercase"
           >
-            Chase Control
+            {isFocusedPopOut ? (raceFormat === 'zrl' ? 'ZRL Live Points' : raceFormat === 'ladder' ? 'Club Ladder' : raceFormat === 'tt' ? 'Time Trial' : 'Chase Control') : 'Chase Control'}
           </span>
           <span
             title={telemetry.sourceLabel}
@@ -249,7 +365,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 no-drag">
-          {onToggleChaseCards && (
+          {onToggleChaseCards && (!isFocusedPopOut || raceFormat === 'chase') && (
             <button
               type="button"
               onClick={onToggleChaseCards}
@@ -283,7 +399,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
             <Palette className="h-3 w-3" />
           </button>
 
-          <button
+          {(!isFocusedPopOut || raceFormat === 'chase') && (<button
             type="button"
             onClick={() => setShowSettings((s) => !s)}
             title="Chase Settings (Rollout, Deficit & Manual Pace)"
@@ -295,7 +411,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
           >
             <Settings className="h-3 w-3" />
             Settings
-          </button>
+          </button>)}
 
           {standaloneWindow && isElectron && (
             <button
@@ -341,22 +457,207 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
           />
         )}
 
-        {/* Matchup Row */}
+        {/* Unified Race Format Selector Bar + Pull Events */}
+        <div className="rounded-xl border border-white/15 bg-black/45 p-2 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 no-drag">
+            {!isFocusedPopOut && (<div className="flex flex-wrap items-center gap-1">
+              {([['chase', 'Chase / Handicap'], ['zrl', 'ZRL'], ['ladder', 'Club Ladder'], ['tt', 'Time Trial']] as const).map(([id, label]) => (
+                <button key={id} type="button" onClick={() => setRaceFormat(id)} style={raceFormat === id ? { backgroundColor: theme.accentColor, borderColor: theme.accentColor, color: '#09050d' } : { borderColor: `${theme.borderColor}40`, backgroundColor: noBg ? 'rgba(0,0,0,0.35)' : hexToRgba(theme.bgColor, 70) }} className={`cursor-pointer rounded-md border px-2.5 py-1 text-[10px] font-black uppercase tracking-wider transition ${raceFormat === id ? '' : 'text-zinc-200 hover:text-white'}`}>{label}</button>
+              ))}
+            </div>)}
+            <div className="flex items-center gap-1.5 text-[10px] font-mono-tabular">
+              <span className="rounded border border-cyan-400/40 bg-cyan-500/10 px-2 py-0.5 font-bold text-cyan-200">{detectedFormatLabel}</span>
+              {!isFocusedPopOut && (<button
+                type="button"
+                onClick={() => handlePopOutFormat(raceFormat)}
+                title={`Pop out ${raceFormat.toUpperCase()} into its own separate window`}
+                className="cursor-pointer inline-flex items-center gap-1 rounded border border-pink-400/60 bg-pink-500/20 px-2 py-0.5 font-black text-pink-200 hover:bg-pink-500/35 transition"
+              >
+                <ExternalLink className="h-3 w-3" />
+                <span>Pop Out</span>
+              </button>)}
+
+              <button type="button" onClick={() => (eventsOpen ? setEventsOpen(false) : void handlePullEvents())} className="cursor-pointer inline-flex items-center gap-1 rounded border border-cyan-400/50 bg-cyan-500/15 px-2 py-0.5 font-black text-cyan-200 hover:bg-cyan-500/25 transition">
+                <Calendar className="h-3 w-3" /><span>{eventsOpen ? 'Hide Events' : 'Pull Events'}</span>
+              </button>
+              <button type="button" onClick={() => void handleImportEventRoster()} disabled={importingEvent} className="cursor-pointer inline-flex items-center gap-1 rounded border border-emerald-400/50 bg-emerald-500/15 px-2 py-0.5 font-black text-emerald-200 hover:bg-emerald-500/25 transition">
+                <Plus className="h-3 w-3" /><span>{importingEvent ? 'Pulling...' : `Pull Pen (${roster.length})`}</span>
+              </button>
+            </div>
+          </div>
+
+          {selectedEventTitle && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-cyan-400/40 bg-cyan-950/35 px-2.5 py-1 text-[10px] text-cyan-100 no-drag">
+              <span className="truncate font-bold">Event: {selectedEventTitle}</span>
+              <button type="button" onClick={() => setSelectedEventTitle(null)} className="cursor-pointer text-amber-300 underline shrink-0">Clear</button>
+            </div>
+          )}
+
+          {eventsOpen && (
+            <div className="rounded-xl border border-cyan-400/40 bg-black/80 p-2 space-y-1.5 no-drag">
+              <div className="flex items-center gap-1.5">
+                <input type="text" value={eventSearch} onChange={(e) => setEventSearch(e.target.value)} placeholder="Filter events (ZRL, Ladder, Chase, TT)..." className="flex-1 rounded border border-zinc-700 bg-[#140c1c] px-2 py-1 text-[11px] text-white focus:border-cyan-400 focus:outline-none" />
+                <button type="button" onClick={() => void handlePullEvents()} className="cursor-pointer rounded border border-zinc-700 p-1 text-zinc-300 hover:text-white"><RefreshCw className={`h-3.5 w-3.5 ${eventsLoading ? 'animate-spin' : ''}`} /></button>
+              </div>
+              {eventsError && <div className="text-[10px] text-red-300">{eventsError}</div>}
+              <div className="max-h-36 overflow-y-auto space-y-1">
+                {eventsList.filter((ev) => ev.name.toLowerCase().includes(eventSearch.trim().toLowerCase())).slice(0, 25).map((ev) => {
+                  const t = new Date(ev.eventStart);
+                  const timeLabel = Number.isNaN(t.getTime()) ? '' : t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                  return (
+                    <button key={ev.id} type="button" onClick={() => void handlePickEvent(ev)} className="cursor-pointer w-full text-left rounded-lg border border-white/10 bg-white/5 hover:border-cyan-400/60 hover:bg-cyan-500/15 px-2 py-1.5 transition flex items-center justify-between gap-2">
+                      <span className="truncate text-[11px] font-bold text-white">{ev.name}</span>
+                      <span className="shrink-0 text-[10px] font-mono-tabular text-amber-300">{timeLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {raceFormat === 'zrl' && (() => {
+            const finTable = parsePtsTable(finPtsInput);
+            const scored = liveOrderedRoster.map((r, idx) => {
+              const manual = riderPoints[r.id] ?? { fal: 0, fts: 0, fin: 0 };
+              const projFin = finTable[idx] ?? Math.max(1, 10 - idx);
+              const total = manual.fal + manual.fts + (manual.fin > 0 ? manual.fin : projFin);
+              return { rider: r, pos: idx + 1, manual, projFin, total, isTeam: isMyTeamRider(r) };
+            });
+            const teamPts = scored.filter((s) => s.isTeam).reduce((sum, s) => sum + s.total, 0);
+            const oppByTag = new Map<string, number>();
+            for (const s of scored.filter((x) => !x.isTeam)) {
+              const m = s.rider.name.match(/[\[(]([A-Za-z0-9_-]{2,8})[\])]/);
+              const key = m ? m[1].toUpperCase() : 'OPPOSITION';
+              oppByTag.set(key, (oppByTag.get(key) ?? 0) + s.total);
+            }
+            const topOpp = [...oppByTag.entries()].sort((a, b) => b[1] - a[1])[0] ?? ['OPPOSITION', 0];
+            const diff = teamPts - topOpp[1];
+
+            return (
+              <div style={{ backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 6)), borderColor: theme.showBorders ? `${theme.borderColor}77` : 'transparent' }} className="rounded-lg border p-2.5 space-y-2 no-drag">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/30 bg-black/60 px-2.5 py-1.5">
+                  <div className="flex items-center gap-2">
+                    <span className="rounded bg-amber-400/20 border border-amber-400/60 px-2 py-0.5 text-[10px] font-black text-amber-200">{myTeamTag || 'TEAM'}: {teamPts} PTS</span>
+                    <span className="text-[10px] font-black text-zinc-500">VS</span>
+                    <span className="rounded bg-pink-500/20 border border-pink-400/60 px-2 py-0.5 text-[10px] font-black text-pink-200">{topOpp[0]}: {topOpp[1]} PTS</span>
+                    <span className={`text-[10px] font-mono-tabular font-black ${diff >= 0 ? 'text-emerald-300' : 'text-red-300'}`}>({diff >= 0 ? `+${diff}` : diff})</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[10px]">
+                    <span className="text-zinc-400 font-bold">TAG:</span>
+                    <input type="text" value={myTeamTag} onChange={(e) => { const v = e.target.value.toUpperCase(); setMyTeamTag(v); localStorage.setItem('fs_race_team_tag', v); }} className="w-12 rounded border border-zinc-700 bg-black/70 px-1 py-0.5 font-mono-tabular font-black text-amber-300" />
+                    <button type="button" onClick={() => setZrlSubType('points')} className={`cursor-pointer rounded px-2 py-0.5 font-black uppercase border ${zrlSubType === 'points' ? 'border-amber-400 bg-amber-400 text-black' : 'border-zinc-700 text-zinc-300'}`}>Points</button>
+                    <button type="button" onClick={() => setZrlSubType('scratch')} className={`cursor-pointer rounded px-2 py-0.5 font-black uppercase border ${zrlSubType === 'scratch' ? 'border-pink-400 bg-pink-600 text-white' : 'border-zinc-700 text-zinc-300'}`}>Scratch</button>
+                  </div>
+                </div>
+                {zrlSubType === 'points' && (
+                  <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                    <label className="block"><span className="text-zinc-400 font-bold">FAL PTS</span><input type="text" value={falPtsInput} onChange={(e) => setFalPtsInput(e.target.value)} className="mt-0.5 w-full rounded border border-zinc-700 bg-black/60 px-1.5 py-1 font-mono-tabular text-white" /></label>
+                    <label className="block"><span className="text-zinc-400 font-bold">FTS PTS</span><input type="text" value={ftsPtsInput} onChange={(e) => setFtsPtsInput(e.target.value)} className="mt-0.5 w-full rounded border border-zinc-700 bg-black/60 px-1.5 py-1 font-mono-tabular text-white" /></label>
+                    <label className="block"><span className="text-zinc-400 font-bold">FINISH PTS</span><input type="text" value={finPtsInput} onChange={(e) => setFinPtsInput(e.target.value)} className="mt-0.5 w-full rounded border border-zinc-700 bg-black/60 px-1.5 py-1 font-mono-tabular text-white" /></label>
+                  </div>
+                )}
+                {scored.length > 0 && (
+                  <div className="max-h-40 overflow-y-auto space-y-1">
+                    {scored.sort((a, b) => b.total - a.total).map((s, rankIdx) => (
+                      <div key={s.rider.id} className={`flex items-center justify-between gap-2 rounded border px-2 py-1 text-[11px] ${s.isTeam ? 'border-amber-400/40 bg-amber-500/10' : 'border-white/10 bg-black/55'}`}>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="w-5 font-mono-tabular text-[10px] font-black text-zinc-400">#{rankIdx + 1}</span>
+                          <button type="button" onClick={() => setTeamSideOverride((prev) => ({ ...prev, [s.rider.id]: s.isTeam ? 'opp' : 'team' }))} className={`cursor-pointer rounded px-1 py-0.5 text-[9px] font-black uppercase ${s.isTeam ? 'bg-amber-400 text-black' : 'bg-pink-600/80 text-white'}`}>{s.isTeam ? 'TEAM' : 'OPP'}</button>
+                          <span className="truncate font-bold text-white">{s.rider.name}</span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0 font-mono-tabular">
+                          {zrlSubType === 'points' && (
+                            <>
+                              <button type="button" onClick={() => awardPoints(s.rider.id, 'fal', rankIdx)} className="cursor-pointer rounded bg-amber-500/20 border border-amber-400/50 px-1.5 py-0.5 text-[9px] font-black text-amber-200">+FAL</button>
+                              <button type="button" onClick={() => awardPoints(s.rider.id, 'fts', rankIdx)} className="cursor-pointer rounded bg-cyan-500/20 border border-cyan-400/50 px-1.5 py-0.5 text-[9px] font-black text-cyan-200">+FTS</button>
+                            </>
+                          )}
+                          <span className="text-[9.5px] text-zinc-400">{zrlSubType === 'points' ? `(${s.manual.fal}+${s.manual.fts}+${s.projFin})` : `Fin #${s.pos}`}</span>
+                          <span className="w-12 text-right font-black text-emerald-300">{s.total} pts</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {raceFormat === 'ladder' && (() => {
+            const totalRiders = Math.max(1, liveOrderedRoster.length);
+            const scored = liveOrderedRoster.map((r, idx) => ({ rider: r, pos: idx + 1, pts: Math.max(1, totalRiders - idx), isTeam: isMyTeamRider(r) }));
+            const teamScore = scored.filter((s) => s.isTeam).reduce((sum, s) => sum + s.pts, 0);
+            const oppScore = scored.filter((s) => !s.isTeam).reduce((sum, s) => sum + s.pts, 0);
+            const winning = teamScore >= oppScore;
+            const projectedRank = winning ? Math.max(1, ladderRank - 1) : ladderRank + 1;
+
+            return (
+              <div style={{ backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 6)), borderColor: theme.showBorders ? `${theme.borderColor}77` : 'transparent' }} className="rounded-lg border p-2.5 space-y-2 no-drag">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-pink-500/30 bg-black/60 px-2.5 py-1.5">
+                  <div className="flex items-center gap-2">
+                    <span className="rounded bg-amber-400/20 border border-amber-400/60 px-2 py-0.5 text-[10px] font-black text-amber-200">{myTeamTag || 'SQUAD'}: {teamScore} PTS</span>
+                    <span className="text-[10px] font-black text-zinc-500">VS</span>
+                    <span className="rounded bg-pink-500/20 border border-pink-400/60 px-2 py-0.5 text-[10px] font-black text-pink-200">OPPOSITION: {oppScore} PTS</span>
+                    <span className={`text-[10px] font-mono-tabular font-black ${winning ? 'text-emerald-300' : 'text-red-300'}`}>{winning ? `WINNING +${teamScore - oppScore}` : `BEHIND ${teamScore - oppScore}`}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[10px] font-mono-tabular">
+                    <input type="text" value={ladderDivision} onChange={(e) => { setLadderDivision(e.target.value); localStorage.setItem('fs_ladder_div', e.target.value); }} className="w-20 rounded border border-zinc-700 bg-black/70 px-1.5 py-0.5 font-bold text-zinc-200" />
+                    <span className="text-zinc-400">RANK #</span>
+                    <input type="number" min={1} max={99} value={ladderRank} onChange={(e) => { const v = Math.max(1, Number(e.target.value) || 1); setLadderRank(v); localStorage.setItem('fs_ladder_rank', String(v)); }} className="w-10 rounded border border-zinc-700 bg-black/70 px-1 py-0.5 text-center font-black text-amber-300" />
+                    <input type="text" value={ladderRecord} onChange={(e) => { setLadderRecord(e.target.value); localStorage.setItem('fs_ladder_rec', e.target.value); }} className="w-16 rounded border border-zinc-700 bg-black/70 px-1.5 py-0.5 text-center text-zinc-300" />
+                    <span className={`rounded px-1.5 py-0.5 font-black ${winning ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300'}`}>{winning ? `▲ #${projectedRank}` : `▼ #${projectedRank}`}</span>
+                  </div>
+                </div>
+                {scored.length > 0 && (
+                  <div className="max-h-40 overflow-y-auto space-y-1">
+                    {scored.map((s) => (
+                      <div key={s.rider.id} className={`flex items-center justify-between gap-2 rounded border px-2 py-1 text-[11px] ${s.isTeam ? 'border-amber-400/40 bg-amber-500/10' : 'border-pink-500/25 bg-black/55'}`}>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="w-5 font-mono-tabular text-[10px] font-black text-zinc-400">#{s.pos}</span>
+                          <button type="button" onClick={() => setTeamSideOverride((prev) => ({ ...prev, [s.rider.id]: s.isTeam ? 'opp' : 'team' }))} className={`cursor-pointer rounded px-1 py-0.5 text-[9px] font-black uppercase ${s.isTeam ? 'bg-amber-400 text-black' : 'bg-pink-600/80 text-white'}`}>{s.isTeam ? 'TEAM' : 'OPP'}</button>
+                          <span className="truncate font-bold text-white">{s.rider.name}</span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 font-mono-tabular">
+                          <span className="text-[10px] text-zinc-400">{s.rider.wkg > 0 ? `${s.rider.wkg.toFixed(1)} W/kg` : s.rider.status}</span>
+                          <span className={`w-12 text-right font-black ${s.isTeam ? 'text-amber-300' : 'text-pink-300'}`}>+{s.pts} pts</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+          {raceFormat === 'tt' && (
+            <div style={{ backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 6)), borderColor: theme.showBorders ? `${theme.borderColor}77` : 'transparent' }} className="rounded-lg border p-2 text-[10.5px] text-purple-100">
+              Time Trial Mode (iTT / TTT — Max 8 Riders Per Team): Tracking solo/TTT split intervals ({Math.min(8, roster.length)}/8 active)
+            </div>
+          )}
+        </div>
+        {(!isFocusedPopOut || raceFormat === 'chase') && (<>`n        {/* Matchup Row */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 flex-wrap">
             <select
-              value={matchup.targetRiderId ?? ''}
-              onChange={(e) =>
-                void onUpdateMatchup({
-                  targetRiderId: e.target.value ? Number(e.target.value) : null,
-                })
-              }
-              title="Target (leading / started first)"
+              value={matchup.targetRiderId !== null ? String(matchup.targetRiderId) : `PEN:${config.targetPen}`}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v.startsWith('PEN:')) {
+                  const penLabel = v.slice(4);
+                  void onUpdateConfig({ targetPen: penLabel });
+                  void onUpdateMatchup({ mode: 'Pen vs Pen', targetRiderId: null });
+                } else {
+                  void onUpdateMatchup({ targetRiderId: v ? Number(v) : null });
+                }
+              }}
+              title="Target Pen (all riders) or specific Target Rider"
               className="h-8 rounded-md border border-pink-500/35 bg-[#150e19] px-2.5 text-xs font-semibold text-pink-200 focus:border-pink-400 focus:outline-none cursor-pointer"
             >
-              {roster.length === 0 && <option value="">{config.targetPen}</option>}
+              {['Pen A', 'Pen B', 'Pen C', 'Pen D', 'Pen E'].map((p) => (
+                <option key={p} value={`PEN:${p}`} className="bg-[#120e18] text-pink-300 font-bold">
+                  {p.toUpperCase()} (ALL RIDERS — NO RIDER)
+                </option>
+              ))}
               {roster.map((r) => (
-                <option key={r.id} value={r.id} className="bg-[#120e18] text-zinc-100">
+                <option key={r.id} value={String(r.id)} className="bg-[#120e18] text-zinc-100">
                   {r.name} ({r.pen})
                 </option>
               ))}
@@ -367,18 +668,27 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
             </span>
 
             <select
-              value={matchup.chaserRiderId ?? ''}
-              onChange={(e) =>
-                void onUpdateMatchup({
-                  chaserRiderId: e.target.value ? Number(e.target.value) : null,
-                })
-              }
-              title="Chaser (chasing from behind)"
+              value={matchup.chaserRiderId !== null ? String(matchup.chaserRiderId) : `PEN:${config.chaserPen}`}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v.startsWith('PEN:')) {
+                  const penLabel = v.slice(4);
+                  void onUpdateConfig({ chaserPen: penLabel });
+                  void onUpdateMatchup({ mode: 'Pen vs Pen', chaserRiderId: null });
+                } else {
+                  void onUpdateMatchup({ chaserRiderId: v ? Number(v) : null });
+                }
+              }}
+              title="Chaser Pen (all riders) or specific Chaser Rider"
               className="h-8 rounded-md border border-amber-500/35 bg-[#17120c] px-2.5 text-xs font-semibold text-amber-200 focus:border-amber-400 focus:outline-none cursor-pointer"
             >
-              {roster.length === 0 && <option value="">{config.chaserPen}</option>}
+              {['Pen A', 'Pen B', 'Pen C', 'Pen D', 'Pen E'].map((p) => (
+                <option key={p} value={`PEN:${p}`} className="bg-[#120e18] text-amber-300 font-bold">
+                  {p.toUpperCase()} (ALL RIDERS — NO RIDER)
+                </option>
+              ))}
               {roster.map((r) => (
-                <option key={r.id} value={r.id} className="bg-[#120e18] text-zinc-100">
+                <option key={r.id} value={String(r.id)} className="bg-[#120e18] text-zinc-100">
                   {r.name} ({r.pen})
                 </option>
               ))}
@@ -397,9 +707,14 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
           <div className="flex items-center gap-1.5 flex-wrap">
             <select
               value={matchup.mode}
-              onChange={(e) =>
-                void onUpdateMatchup({ mode: e.target.value as 'Matchup' | 'Pen vs Pen' })
-              }
+              onChange={(e) => {
+                const nextMode = e.target.value as 'Matchup' | 'Pen vs Pen';
+                if (nextMode === 'Pen vs Pen') {
+                  void onUpdateMatchup({ mode: nextMode, targetRiderId: null, chaserRiderId: null });
+                } else {
+                  void onUpdateMatchup({ mode: nextMode });
+                }
+              }}
               className="h-8 rounded-md border border-zinc-800 bg-[#14111b] px-2.5 text-xs font-medium text-zinc-200 focus:border-zinc-600 focus:outline-none cursor-pointer"
             >
               <option value="Matchup">Matchup</option>
@@ -472,7 +787,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
 
         {/* Single Clean Settings Drawer */}
         {showSettings && (
-          <div className="space-y-1.5 rounded-lg border border-pink-500/25 bg-[#12091a]/90 p-2">
+          <div style={{ backgroundColor: noBg ? 'rgba(12, 8, 20, 0.75)' : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 6)), borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent' }} className="space-y-1.5 rounded-lg border p-2">
             {/* AUTO PEN ROLLOUT TIMER Row */}
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-pink-500/30 bg-[#190c17]/90 px-3 py-2">
               <div className="flex flex-wrap items-center gap-3">
@@ -788,7 +1103,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
             )}
 
             <div className="space-y-1.5 overflow-y-auto pr-0.5">
-              {roster.map((rider) => (
+              {roster.filter((rider) => penFilter === 'ALL' || rider.pen.toUpperCase() === penFilter).map((rider) => (
                 <div
                   key={rider.id}
                   className="flex items-center justify-between rounded-md border border-zinc-800/70 bg-[#120f19]/90 px-3.5 py-2 hover:border-zinc-700 transition"
@@ -848,7 +1163,9 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
             </div>
           </div>
         )}
+        </>)}
       </div>
+      <CornerResizeGrip standaloneWindow={standaloneWindow} visible={!hideHeader} />
     </div>
   );
 };

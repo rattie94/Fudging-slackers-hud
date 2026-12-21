@@ -16,7 +16,7 @@
   }
 
   .drag-region {
-    -webkit-app-region: drag;
+    /* drag handled by JS */ cursor: grab;
   }
 
   .no-drag {

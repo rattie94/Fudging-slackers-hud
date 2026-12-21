@@ -1,13 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Settings, X } from 'lucide-react';
 
-/**
- * Unified auto-hiding Top Tool Bar controller for every HUD window:
- * - Auto-hidden by default for a clean overlay while riding.
- * - Click (or right-click) ANYWHERE inside the window to show the Top Tool Bar.
- * - Automatically hides after 6.5s of inactivity whenever Settings is closed,
- *   or press Esc / click empty background space to hide immediately.
- */
 export function useRightClickBar(keepOpen = false) {
   const [barOpen, setBarOpen] = useState(false);
   const lastActivityRef = useRef<number>(Date.now());
@@ -15,10 +8,14 @@ export function useRightClickBar(keepOpen = false) {
 
   const triggerRightClickToggle = useCallback(() => {
     const now = Date.now();
-    if (now - lastRightClickRef.current < 250) return;
+    if (now - lastRightClickRef.current < 350) return;
     lastRightClickRef.current = now;
     lastActivityRef.current = now;
-    setBarOpen((o) => (keepOpen ? true : !o));
+    if (keepOpen) {
+      setBarOpen(true);
+      return;
+    }
+    setBarOpen((v) => !v);
   }, [keepOpen]);
 
   useEffect(() => {
@@ -29,61 +26,21 @@ export function useRightClickBar(keepOpen = false) {
   }, [keepOpen]);
 
   useEffect(() => {
-    if (!barOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !keepOpen) setBarOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [barOpen, keepOpen]);
-
-  useEffect(() => {
-    if (!barOpen || keepOpen) return;
-    const id = window.setInterval(() => {
-      if (Date.now() - lastActivityRef.current >= 6500) {
-        setBarOpen(false);
+    const onNativeRightClick = () => triggerRightClickToggle();
+    const onRightMouseDown = (e: MouseEvent) => {
+      if (e.button === 2) {
+        e.preventDefault();
+        triggerRightClickToggle();
       }
-    }, 800);
-    return () => window.clearInterval(id);
-  }, [barOpen, keepOpen]);
-
-  useEffect(() => {
-    const onGlobalContext = (e: MouseEvent) => {
-      e.preventDefault();
-      lastActivityRef.current = Date.now();
-      setBarOpen((o) => (keepOpen ? true : !o));
     };
-    const onNativeRightClick = () => {
-      lastActivityRef.current = Date.now();
-      setBarOpen((o) => (keepOpen ? true : !o));
-    };
-    const onGlobalPointer = (e: PointerEvent) => { if (e.button === 2) triggerRightClickToggle(); };
-    window.addEventListener('pointerdown', onGlobalPointer, true);
-    window.addEventListener('contextmenu', onGlobalContext, true);
+    const onContextPrevent = (e: MouseEvent) => e.preventDefault();
     window.addEventListener('fs-toggle-topbar', onNativeRightClick);
+    window.addEventListener('mousedown', onRightMouseDown, true);
+    window.addEventListener('contextmenu', onContextPrevent, true);
     return () => {
-      window.removeEventListener('pointerdown', onGlobalPointer, true);
-      window.removeEventListener('contextmenu', onGlobalContext, true);
       window.removeEventListener('fs-toggle-topbar', onNativeRightClick);
-    };
-  }, [keepOpen]);
-
-  useEffect(() => {
-    const onGlobalContext = (e: MouseEvent) => {
-      e.preventDefault();
-      triggerRightClickToggle();
-    };
-    const onNativeRightClick = () => {
-      triggerRightClickToggle();
-    };
-    const onGlobalPointer = (e: PointerEvent) => { if (e.button === 2) triggerRightClickToggle(); };
-    window.addEventListener('pointerdown', onGlobalPointer, true);
-    window.addEventListener('contextmenu', onGlobalContext, true);
-    window.addEventListener('fs-toggle-topbar', onNativeRightClick);
-    return () => {
-      window.removeEventListener('pointerdown', onGlobalPointer, true);
-      window.removeEventListener('contextmenu', onGlobalContext, true);
-      window.removeEventListener('fs-toggle-topbar', onNativeRightClick);
+      window.removeEventListener('mousedown', onRightMouseDown, true);
+      window.removeEventListener('contextmenu', onContextPrevent, true);
     };
   }, [triggerRightClickToggle]);
 
@@ -146,40 +103,14 @@ export function useRightClickBar(keepOpen = false) {
   const onContextMenu = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    triggerRightClickToggle();
-  }, [triggerRightClickToggle]);
+  }, []);
 
-  const onWindowClick = useCallback(
-    (e: React.MouseEvent) => {
-      lastActivityRef.current = Date.now();
-      const target = e.target as HTMLElement | null;
-      if (target?.closest('[data-resize-grip="1"]')) return;
-      if (!barOpen) {
-        setBarOpen(true);
-        return;
-      }
-      if (keepOpen) return;
-      if (target?.closest('[data-hud-toolbar="1"]') || target?.closest('[data-hud-settings="1"]')) {
-        return;
-      }
-      const isInteractive = Boolean(
-        target?.closest('button, input, select, textarea, label, a, [role="button"]')
-      );
-      if (!isInteractive) {
-        setBarOpen(false);
-      }
-    },
-    [barOpen, keepOpen]
-  );
+  const onWindowClick = useCallback(() => {
+    lastActivityRef.current = Date.now();
+  }, []);
 
-  return {
-    barOpen,
-    setBarOpen,
-    onContextMenu,
-    onWindowClick,
-  };
+  return { barOpen, setBarOpen, onContextMenu, onWindowClick };
 }
-
 export interface HudWindowToolbarProps {
   title: string;
   subtitle?: string;

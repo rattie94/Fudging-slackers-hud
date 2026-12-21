@@ -84,9 +84,9 @@ export const TttTacticalPanel: React.FC<{ telemetry: ChaseTelemetry; apiBase: st
       if (filterMode === 'tag' && tagL) return r.name.toLowerCase().includes(tagL) || Boolean(r.isSquad);
       return true;
     });
-    if (order.length === 0) return filtered;
+    if (order.length === 0) return filtered.slice(0, 8);
     const rank = new Map(order.map((n, i) => Array.of<string | number>(n, i) as [string, number]));
-    return Array.from(filtered).sort((a, b) => (rank.get(a.name) ?? 999) - (rank.get(b.name) ?? 999));
+    return Array.from(filtered).sort((a, b) => (rank.get(a.name) ?? 999) - (rank.get(b.name) ?? 999)).slice(0, 8);
   }, [ttt?.paceline, clubTag, squad?.members, excluded, myName, filterMode, order]);
 
   const activeFront = paceline.find((r) => !sitIn[r.name]) ?? paceline.at(0) ?? null;

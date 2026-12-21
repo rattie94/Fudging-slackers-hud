@@ -38,7 +38,7 @@ type PanelId =
   | 'map'
   | 'chat'
   | 'ttt'
-  | 'voice' | 'gears' | 'bikeadvisor';
+  | 'voice' | 'gears' | 'bikeadvisor' | 'zrl' | 'ladder' | 'tt';
 
 const ALL_PANEL_IDS: PanelId[] = [
   'settings',
@@ -55,6 +55,9 @@ const ALL_PANEL_IDS: PanelId[] = [
   'voice',
   'gears',
   'bikeadvisor',
+  'zrl',
+  'ladder',
+  'tt',
   'chasecards',
   'chasehud',
   'vs',
@@ -103,6 +106,9 @@ const PANEL_DEFAULTS: Record<
   ttt: { title: 'Fudging Slacker Hud - TTT & Squad', width: 340, height: 320, minW: 280, minH: 220 },
   voice: { title: 'Fudging Slacker Beacon Chat', width: 560, height: 500, minW: 360, minH: 300 },
   bikeadvisor: { title: 'Bike & Wheel Advisor', width: 680, height: 455, minW: 420, minH: 320 },
+  zrl: { title: 'Fudging Slacker Hud - ZRL Live Points', width: 640, height: 380, minW: 380, minH: 240 },
+  ladder: { title: 'Fudging Slacker Hud - Club Ladder', width: 640, height: 380, minW: 380, minH: 240 },
+  tt: { title: 'Fudging Slacker Hud - Time Trial', width: 580, height: 220, minW: 360, minH: 150 },
   gears: { title: 'Fudging Slacker Hud - Gear Overview', width: 410, height: 155, minW: 120, minH: 44 },
 };
 
@@ -466,16 +472,23 @@ async function createStandaloneVoiceModWindow(port: number) {
   });
   mainWindow = win;
   win.removeMenu();
+  let lastRcToggleMs = 0;
   win.webContents.on('context-menu', (e) => {
     e.preventDefault();
-    void win.webContents.executeJavaScript("window.dispatchEvent(new Event('fs-toggle-topbar'))").catch(() => {});
+    const now = Date.now();
+    if (now - lastRcToggleMs > 350) {
+      lastRcToggleMs = now;
+      void win.webContents.executeJavaScript("window.dispatchEvent(new Event('fs-toggle-topbar'))").catch(() => {});
+    }
   });
   if (process.platform === 'win32') {
-    for (const msg of [0x00A4, 0x00A5, 0x0205]) {
-      win.hookWindowMessage(msg, () => {
+    win.hookWindowMessage(0x00A5, () => {
+      const now = Date.now();
+      if (now - lastRcToggleMs > 350) {
+        lastRcToggleMs = now;
         void win.webContents.executeJavaScript("window.dispatchEvent(new Event('fs-toggle-topbar'))").catch(() => {});
-      });
-    }
+      }
+    });
   }
   win.webContents.on('select-bluetooth-device', (event, devices, callback) => {
     event.preventDefault();
@@ -638,16 +651,23 @@ async function openPanelWindow(
   });
 
   win.removeMenu();
+  let lastRcToggleMs = 0;
   win.webContents.on('context-menu', (e) => {
     e.preventDefault();
-    void win.webContents.executeJavaScript("window.dispatchEvent(new Event('fs-toggle-topbar'))").catch(() => {});
+    const now = Date.now();
+    if (now - lastRcToggleMs > 350) {
+      lastRcToggleMs = now;
+      void win.webContents.executeJavaScript("window.dispatchEvent(new Event('fs-toggle-topbar'))").catch(() => {});
+    }
   });
   if (process.platform === 'win32') {
-    for (const msg of [0x00A4, 0x00A5, 0x0205]) {
-      win.hookWindowMessage(msg, () => {
+    win.hookWindowMessage(0x00A5, () => {
+      const now = Date.now();
+      if (now - lastRcToggleMs > 350) {
+        lastRcToggleMs = now;
         void win.webContents.executeJavaScript("window.dispatchEvent(new Event('fs-toggle-topbar'))").catch(() => {});
-      });
-    }
+      }
+    });
   }
   win.webContents.on('select-bluetooth-device', (event, devices, callback) => {
     event.preventDefault();

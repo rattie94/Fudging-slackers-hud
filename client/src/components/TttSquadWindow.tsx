@@ -123,9 +123,9 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
 
   const orderedPaceline = useMemo(() => {
     const live = ttt?.paceline ?? [];
-    if (live.length === 0 || customOrder.length === 0) return live;
+    if (live.length === 0 || customOrder.length === 0) return live.slice(0, 8);
     const rank = new Map(customOrder.map((n, i) => [n, i]));
-    return [...live].sort((a, b) => (rank.get(a.name) ?? 999) - (rank.get(b.name) ?? 999));
+    return [...live].sort((a, b) => (rank.get(a.name) ?? 999) - (rank.get(b.name) ?? 999)).slice(0, 8);
   }, [ttt?.paceline, customOrder]);
 
   const frontName = ttt?.frontRiderName || telemetry.watching.fullName;
@@ -422,7 +422,7 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
           {orderedPaceline.length > 0 && (
             <div className="rounded-xl border border-pink-500/25 bg-black/30 p-2 space-y-1">
               <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-pink-300 px-0.5">
-                <span>Paceline Order ({orderedPaceline.length})</span>
+                <span>Paceline Order ({orderedPaceline.length}/8 MAX)</span>
                 <span>Pull / Gap</span>
               </div>
               {orderedPaceline.map((r, idx) => {

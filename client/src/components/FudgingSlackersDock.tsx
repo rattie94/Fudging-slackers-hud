@@ -51,7 +51,7 @@ export type ModPanelId =
   | 'map'
   | 'chat'
   | 'ttt'
-  | 'voice' | 'gears' | 'bikeadvisor';
+  | 'voice' | 'gears' | 'bikeadvisor' | 'zrl' | 'ladder' | 'tt';
 
 interface FudgingSlackersDockProps {
   statusText: string;

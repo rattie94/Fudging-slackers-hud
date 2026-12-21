@@ -224,9 +224,11 @@ export function computeDerivedChase(
   const activeChaserSpeed =
     liveCtx?.chaserSpeedKmh !== null &&
     liveCtx?.chaserSpeedKmh !== undefined &&
-    liveCtx.chaserSpeedKmh > 0
+    liveCtx.chaserSpeedKmh > 1
       ? liveCtx.chaserSpeedKmh
-      : speedKmh;
+      : speedKmh > 1
+        ? speedKmh
+        : 36;
   const safeSpeed = Math.max(1, activeChaserSpeed);
   const hasCourseRemaining = courseKm >= 0.1;
   const safeCourse = Math.max(0.1, courseKm);
@@ -983,11 +985,31 @@ export class ChaseEngine {
       .toUpperCase();
 
     const penSamples: LiveRiderSample[] = [];
+    const seenIds = new Set<number>();
     for (const r of this.roster) {
       const rPen = r.pen.replace(/^PEN\s+/i, '').trim().toUpperCase();
       if (rPen !== penClean) continue;
       const s = this.liveRiders.get(r.id);
-      if (isFresh(s)) penSamples.push(s);
+      if (isFresh(s)) {
+        penSamples.push(s);
+        seenIds.add(r.id);
+      }
+    }
+    const watchPenClean = (this.watching.pen || '').replace(/^PEN\s+/i, '').trim().toUpperCase();
+    if (this.watching.id > 0 && !seenIds.has(this.watching.id) && (watchPenClean === penClean || (role === 'chaser' && !watchPenClean))) {
+      const ws = this.liveRiders.get(this.watching.id);
+      if (isFresh(ws)) {
+        penSamples.push(ws);
+      } else if (this.watching.state.speed > 0 || this.watching.state.power > 0) {
+        penSamples.push({
+          riderId: this.watching.id,
+          distanceM: Math.round(this.watching.state.distanceKm * 1000),
+          speedKmh: this.watching.state.speed,
+          powerW: this.watching.state.power,
+          timeSec: this.watching.state.elapsedSec,
+          updatedAtMs: nowMs,
+        });
+      }
     }
 
     if (penSamples.length === 0) {
@@ -1198,6 +1220,10 @@ export class ChaseEngine {
         this.liveChaserSpeedKmh = chaser.speedKmh;
         if (chaser.speedKmh > 0) this.config.speedKmh = chaser.speedKmh;
         if (chaser.powerW > 0) this.config.powerW = chaser.powerW;
+      } else if (this.watching.state.speed > 0 || this.watching.state.power > 0) {
+        this.liveChaserSpeedKmh = this.watching.state.speed;
+        if (this.watching.state.speed > 0) this.config.speedKmh = this.watching.state.speed;
+        if (this.watching.state.power > 0) this.config.powerW = this.watching.state.power;
       } else {
         this.liveChaserSpeedKmh = null;
       }
@@ -1212,11 +1238,11 @@ export class ChaseEngine {
     this.liveTargetSpeedKmh = target.speedKmh;
     this.liveChaserSpeedKmh = chaser.speedKmh;
 
-    // Keep chase engine chaser speed & power aligned with the actual Chaser side
-    if (chaser.speedKmh > 0 || this.watching.id === chaser.riderId) {
+    // Keep chase engine chaser speed & power aligned when actively pedaling (never clobber configured pace with 0 while stopped)
+    if (chaser.speedKmh > 1) {
       this.config.speedKmh = chaser.speedKmh;
     }
-    if (chaser.powerW > 0 || this.watching.id === chaser.riderId) {
+    if (chaser.powerW > 0) {
       this.config.powerW = chaser.powerW;
     }
 
@@ -1719,7 +1745,7 @@ export class ChaseEngine {
         if (liveOdoKm > 0) {
           this.checkpointOdometerOffsetKm = Number((liveOdoKm - cpRiddenKm).toFixed(3));
         }
-      } else {
+      } else if (!this.config.courseKmLocked) {
         this.checkpointOdometerOffsetKm = null;
       }
     }
@@ -1964,14 +1990,24 @@ export class ChaseEngine {
     } else if (
       !this.config.paused &&
       this.status.source === 'zwift' &&
-      !this.hasActivePairedLiveGap(now) &&
-      this.config.speedKmh > 1
+      !this.hasActivePairedLiveGap(now)
     ) {
-      // Single-rider live Zwift fallback (Target offline/not in world):
-      // keep counting down the gap using live Zwift speed & configured closing rate
-      const distDeltaKm = (this.config.speedKmh / 3600) * dtSec;
-      const gapDelta = this.config.closingSecPerKm * distDeltaKm;
-      this.config.gapSec = Math.max(-600, Number((this.config.gapSec - gapDelta).toFixed(2)));
+      // Single-rider or Pen-vs-Pen fallback when opposing pen has no live telemetry yet:
+      const activeSpd =
+        this.watching.state.speed > 1
+          ? this.watching.state.speed
+          : this.config.speedKmh > 1
+            ? this.config.speedKmh
+            : 36;
+      if (this.watching.state.speed > 1) this.config.speedKmh = this.watching.state.speed;
+      if (this.watching.state.power > 0) this.config.powerW = this.watching.state.power;
+      if (activeSpd > 1) {
+        const distDeltaKm = (activeSpd / 3600) * dtSec;
+        const nextCourseKm = Math.max(0, this.config.courseKm - distDeltaKm);
+        const gapDelta = this.config.closingSecPerKm * distDeltaKm;
+        this.config.courseKm = Number(nextCourseKm.toFixed(3));
+        this.config.gapSec = Math.max(-600, Number((this.config.gapSec - gapDelta).toFixed(2)));
+      }
       this.liveGapSource = 'pace';
       this.liveGapDistanceM = null;
     }

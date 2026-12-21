@@ -1379,8 +1379,39 @@ export class ZwiftApiProvider {
 
   public async importEventEntrants(eventId?: number) {
     const targetEventId = eventId ?? this.activeEvent?.id;
+    const liveSubgroupId =
+      this.engine.getTelemetry().watching.state.eventSubgroupId ||
+      this.lastAutoResolvedSubgroupId ||
+      this.chaserSubgroupId ||
+      this.targetSubgroupId;
+
+    if (!targetEventId && liveSubgroupId && liveSubgroupId > 0) {
+      const entrants = await this.zwiftFetch<
+        Array<{ id: number; firstName?: string; lastName?: string; weightInGrams?: number }>
+      >(`/events/subgroups/entrants/${liveSubgroupId}?type=participating&limit=200`).catch(async () =>
+        this.zwiftFetch<Array<{ id: number; firstName?: string; lastName?: string; weightInGrams?: number }>>(
+          `/events/subgroups/entrants/${liveSubgroupId}?limit=200`
+        ).catch(() => [])
+      );
+      const imported: Array<{ id: number; name: string; pen: string }> = [];
+      for (const e of entrants) {
+        const name = `${e.firstName ?? ''} ${e.lastName ?? ''}`.trim() || `ZWIFT #${e.id}`;
+        const weightKg = parseZwiftWeightKg(e);
+        this.engine.addRosterRider({
+          id: e.id,
+          name: name.toUpperCase(),
+          pen: 'PEN',
+          weightKg,
+          status: 'Ready',
+        });
+        imported.push({ id: e.id, name, pen: 'PEN' });
+      }
+      this.onBroadcast();
+      return imported;
+    }
+
     if (!targetEventId) {
-      throw new Error('No Zwift event selected');
+      throw new Error('Join an event pen in Zwift or select an event in Connections first');
     }
     const ev = await this.zwiftFetch<{
       eventSubgroups?: Array<{
@@ -1399,7 +1430,7 @@ export class ZwiftApiProvider {
           weight?: number;
           weightInGrams?: number;
         }>
-      >(`/events/subgroups/entrants/${sg.id}?limit=30`).catch(() => []);
+      >(`/events/subgroups/entrants/${sg.id}?limit=200`).catch(() => []);
 
       for (const e of entrants) {
         const name = `${e.firstName ?? ''} ${e.lastName ?? ''}`.trim() || `ZWIFT #${e.id}`;
@@ -1461,6 +1492,11 @@ export class ZwiftApiProvider {
     const routeId = chaserSg?.routeId || targetSg?.routeId;
     if (routeId) {
       this.engine.applyZwiftRoute({ id: routeId });
+    }
+    const evDistM = chaserSg?.distanceInMeters || targetSg?.distanceInMeters || 0;
+    if (evDistM > 500) {
+      const evKm = Number((evDistM / 1000).toFixed(2));
+      this.engine.updateConfig({ courseKmLocked: true, courseTotalKm: evKm, courseKm: evKm });
     } else {
       this.engine.setRouteMeta({ routeName: found.name });
     }
