@@ -21,6 +21,17 @@ export interface InstalledHudMod {
 
 const MODS_KEY = 'fs_hud_installed_mods_v1';
 
+export const BIKE_ADVISOR_MOD_PACKAGE: Omit<InstalledHudMod, 'enabled' | 'installedAt'> = {
+  manifestVersion: 1,
+  id: 'bike-wheel-advisor',
+  panelId: 'bikeadvisor',
+  name: 'Zwift Bike & Wheel Advisor',
+  version: '1.0.0',
+  author: 'Fudging Slackers',
+  description: 'Auto-detects your Zwift route elevation & surface and recommends the fastest frame + wheelset with or without Stage 5 upgrades.',
+  category: 'Strategy & Gear',
+};
+
 export const BEACON_CHAT_MOD_PACKAGE: Omit<InstalledHudMod, 'enabled' | 'installedAt'> = {
   manifestVersion: 1,
   id: 'beacon-chat',
@@ -109,5 +120,7 @@ export function uninstallInstalledMod(modId: string): void {
     void window.electronOverlay?.closePanel?.('voice');
   } else if (modId === 'kickr-gear-overview') {
     void window.electronOverlay?.closePanel?.('gears');
+  } else if (modId === 'bike-wheel-advisor') {
+    void window.electronOverlay?.closePanel?.('bikeadvisor');
   }
 }

@@ -1,5 +1,5 @@
 import { HudInstructionsButton, HudTooltip } from './HudTooltip';
-import { installModFromManifest, isModEnabled, loadInstalledMods, toggleInstalledMod, uninstallInstalledMod, BEACON_CHAT_MOD_PACKAGE, KICKR_GEAR_MOD_PACKAGE, type InstalledHudMod } from '../utils/modRegistry';
+import { installModFromManifest, isModEnabled, loadInstalledMods, toggleInstalledMod, uninstallInstalledMod, BEACON_CHAT_MOD_PACKAGE, KICKR_GEAR_MOD_PACKAGE, BIKE_ADVISOR_MOD_PACKAGE, type InstalledHudMod } from '../utils/modRegistry';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -2320,7 +2320,72 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
      </div>
    </div>
 
-   {installedMods.filter((m) => m.id !== BEACON_CHAT_MOD_PACKAGE.id && m.id !== KICKR_GEAR_MOD_PACKAGE.id).map((m) => (
+   {/* Official Optional Mod Card: Zwift Bike & Wheel Advisor */}
+   <div className="rounded-xl border border-cyan-400/45 bg-black/40 p-3.5 space-y-2">
+     <div className="flex flex-wrap items-center justify-between gap-2">
+       <div>
+         <div className="flex items-center gap-2">
+           <span className="text-sm font-black text-white">{BIKE_ADVISOR_MOD_PACKAGE.name}</span>
+           <span className="rounded border border-cyan-400/50 bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-mono-tabular text-cyan-200">
+             v{BIKE_ADVISOR_MOD_PACKAGE.version}
+           </span>
+         </div>
+         <div className="text-[11px] text-zinc-300 mt-0.5">{BIKE_ADVISOR_MOD_PACKAGE.description}</div>
+       </div>
+       <div className="flex items-center gap-1.5">
+         {installedMods.some((m) => m.id === BIKE_ADVISOR_MOD_PACKAGE.id) ? (
+           <>
+             <button
+               type="button"
+               onClick={() => {
+                 toggleInstalledMod(BIKE_ADVISOR_MOD_PACKAGE.id);
+                 setInstalledMods(loadInstalledMods());
+               }}
+               className={`cursor-pointer rounded px-2.5 py-1.5 text-xs font-black ${
+                 installedMods.find((m) => m.id === BIKE_ADVISOR_MOD_PACKAGE.id)?.enabled
+                   ? 'bg-emerald-500/25 border border-emerald-400 text-emerald-200'
+                   : 'bg-zinc-800 border border-zinc-600 text-zinc-300'
+               }`}
+             >
+               {installedMods.find((m) => m.id === BIKE_ADVISOR_MOD_PACKAGE.id)?.enabled ? 'ENABLED' : 'DISABLED'}
+             </button>
+             <button
+               type="button"
+               onClick={() => { if (window.electronOverlay?.openPanel) { void window.electronOverlay.openPanel('bikeadvisor', false); } else { onTogglePanelFallback?.('bikeadvisor'); } }}
+               className="cursor-pointer rounded bg-pink-600 px-2.5 py-1.5 text-xs font-black text-white hover:bg-pink-500"
+             >
+               Open Mod
+             </button>
+             <button
+               type="button"
+               onClick={() => {
+                 uninstallInstalledMod(BIKE_ADVISOR_MOD_PACKAGE.id);
+                 setInstalledMods(loadInstalledMods());
+                 flash(true, 'Mod uninstalled.');
+               }}
+               className="cursor-pointer rounded border border-red-500/50 bg-red-950/50 px-2.5 py-1.5 text-xs font-bold text-red-300 hover:bg-red-900/60"
+             >
+               Uninstall
+             </button>
+           </>
+         ) : (
+           <button
+             type="button"
+             onClick={() => {
+               installModFromManifest(BIKE_ADVISOR_MOD_PACKAGE);
+               setInstalledMods(loadInstalledMods());
+               flash(true, 'Bike & Wheel Advisor installed! Open it from Panels -> Bike Advisor [MOD].');
+             }}
+             className="cursor-pointer rounded bg-emerald-400 px-3 py-1.5 text-xs font-black text-zinc-950 hover:bg-emerald-300 transition"
+           >
+             + Install Mod
+           </button>
+         )}
+       </div>
+     </div>
+   </div>
+
+   {installedMods.filter((m) => m.id !== BEACON_CHAT_MOD_PACKAGE.id && m.id !== KICKR_GEAR_MOD_PACKAGE.id && m.id !== BIKE_ADVISOR_MOD_PACKAGE.id).map((m) => (
               <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-white/15 bg-black/35 p-3">
                 <div>
                   <div className="font-bold text-white">{m.name} <span className="text-zinc-400">v{m.version}</span></div>

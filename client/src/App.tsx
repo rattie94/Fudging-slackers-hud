@@ -18,6 +18,7 @@ import { ChatWindow } from './components/ChatWindow';
 import { TttSquadWindow } from './components/TttSquadWindow';
 import { VoiceAttackWindow } from './components/VoiceAttackWindow';
 import { GearOverviewWindow } from './components/GearOverviewWindow';
+import { BikeAdvisorWindow } from './components/BikeAdvisorWindow';
 import { SettingsHubWindow, type ProfileStoreSnapshot } from './components/SettingsHubWindow';
 import { useGlobalHudPrefs } from './utils/panelTheme';
 import { useVoiceTacticalCallouts } from './utils/voiceAlerts';
@@ -155,7 +156,7 @@ export function App() {
     chat: false,
     ttt: false,
     voice: false,
-    gears: false,
+    gears: false, bikeadvisor: false,
   });
   const [inlineSettingsPanel, setInlineSettingsPanel] = useState<ModPanelId | null>(null);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
@@ -456,6 +457,7 @@ export function App() {
     );
   }
 
+  if (panelParam === 'bikeadvisor') { return (<BikeAdvisorWindow telemetry={telemetry} standaloneWindow initialSettingsOpen={openSettingsParam} onClose={() => window.electronOverlay?.closeApp()} />); }
   if (panelParam === 'gears') { return (<GearOverviewWindow bleConnected={ble.connected} bleDeviceName={ble.deviceName} bleGear={ble.gear} bleAutoConnect={ble.autoConnect} onSetBleAutoConnect={ble.setAutoConnect} onConnectBle={ble.connect} onDisconnectBle={ble.disconnect} standaloneWindow initialSettingsOpen={openSettingsParam} onClose={() => window.electronOverlay?.closeApp()} />); }
   if (panelParam === 'voice') {
     return (
@@ -784,6 +786,7 @@ export function App() {
               />
             )}
 
+            {openPanels.bikeadvisor && (<BikeAdvisorWindow telemetry={telemetry} initialSettingsOpen={inlineSettingsPanel === 'bikeadvisor'} onClose={() => { setOpenPanels((p) => ({ ...p, bikeadvisor: false })); if (inlineSettingsPanel === 'bikeadvisor') setInlineSettingsPanel(null); }} />)}
             {openPanels.gears && (<GearOverviewWindow bleConnected={ble.connected} bleDeviceName={ble.deviceName} bleGear={ble.gear} bleAutoConnect={ble.autoConnect} onSetBleAutoConnect={ble.setAutoConnect} onConnectBle={ble.connect} onDisconnectBle={ble.disconnect} initialSettingsOpen={inlineSettingsPanel === 'gears'} onClose={() => { setOpenPanels((p) => ({ ...p, gears: false })); if (inlineSettingsPanel === 'gears') setInlineSettingsPanel(null); }} />)}
             {openPanels.vs && (
               <VsMatchupPill

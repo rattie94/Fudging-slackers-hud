@@ -2,7 +2,7 @@ import { isModEnabled } from '../utils/modRegistry';
 import { HudInstructionsButton, HudTooltip } from './HudTooltip';
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Activity,
+  Activity, Bike,
   Cog,
   Mic,
   ArrowLeftRight,
@@ -51,7 +51,7 @@ export type ModPanelId =
   | 'map'
   | 'chat'
   | 'ttt'
-  | 'voice' | 'gears';
+  | 'voice' | 'gears' | 'bikeadvisor';
 
 interface FudgingSlackersDockProps {
   statusText: string;
@@ -113,10 +113,13 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
   onPanelsMenuChange,
 }) => {
   const [panelsOpen, setPanelsOpen] = useState(false);
-  useEffect(() => { setVoiceModActive(isModEnabled('beacon-chat')); setGearModActive(isModEnabled('kickr-gear-overview')); setGearModActive(isModEnabled('kickr-gear-overview')); }, [panelsOpen]);
+  useEffect(() => { setVoiceModActive(isModEnabled('beacon-chat')); setGearModActive(isModEnabled('kickr-gear-overview'));
+      setBikeModActive(isModEnabled('bike-wheel-advisor')); }, [panelsOpen]);
   const [voiceModActive, setVoiceModActive] = useState(() => isModEnabled('beacon-chat'));
+  const [bikeModActive, setBikeModActive] = useState(() => isModEnabled('bike-wheel-advisor'));
   const [gearModActive, setGearModActive] = useState(() => isModEnabled('kickr-gear-overview'));
-  useEffect(() => { const sync = () => setVoiceModActive(isModEnabled('beacon-chat')); setGearModActive(isModEnabled('kickr-gear-overview')); setGearModActive(isModEnabled('kickr-gear-overview')); window.addEventListener('fs-mods-updated', sync); window.addEventListener('storage', sync); const off = window.electronOverlay?.onThemeUpdated?.(sync); return () => { window.removeEventListener('fs-mods-updated', sync); window.removeEventListener('storage', sync); off?.(); }; }, []);
+  useEffect(() => { const sync = () => setVoiceModActive(isModEnabled('beacon-chat')); setGearModActive(isModEnabled('kickr-gear-overview'));
+      setBikeModActive(isModEnabled('bike-wheel-advisor')); window.addEventListener('fs-mods-updated', sync); window.addEventListener('storage', sync); const off = window.electronOverlay?.onThemeUpdated?.(sync); return () => { window.removeEventListener('fs-mods-updated', sync); window.removeEventListener('storage', sync); off?.(); }; }, []);
   const [refreshing, setRefreshing] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const { prefs, updatePrefs } = useGlobalHudPrefs();
@@ -175,6 +178,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
     { id: 'chasecards', label: 'Chase Gap & Timer', icon: Gauge, color: 'text-amber-400' },
     { id: 'chasehud', label: 'Chase Control & Roster', icon: SlidersHorizontal, color: 'text-pink-400' },
     { id: 'vs', label: 'VS Head-to-Head Pill', icon: ArrowLeftRight, color: 'text-amber-300' },
+    ...(bikeModActive ? [{ id: 'bikeadvisor' as ModPanelId, label: 'Bike & Wheel Advisor [MOD]', icon: Bike, color: 'text-cyan-300' }] : []),
     ...(gearModActive ? [{ id: 'gears' as ModPanelId, label: 'Gear Overview [MOD]', icon: Cog, color: 'text-amber-300' }] : []),
     ...(voiceModActive ? [{ id: 'voice' as ModPanelId, label: 'Beacon Chat [MOD]', icon: Mic, color: 'text-emerald-300' }] : []),
   ];

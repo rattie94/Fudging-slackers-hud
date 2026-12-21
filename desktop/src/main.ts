@@ -38,7 +38,7 @@ type PanelId =
   | 'map'
   | 'chat'
   | 'ttt'
-  | 'voice' | 'gears';
+  | 'voice' | 'gears' | 'bikeadvisor';
 
 const ALL_PANEL_IDS: PanelId[] = [
   'settings',
@@ -54,6 +54,7 @@ const ALL_PANEL_IDS: PanelId[] = [
   'ttt',
   'voice',
   'gears',
+  'bikeadvisor',
   'chasecards',
   'chasehud',
   'vs',
@@ -101,6 +102,7 @@ const PANEL_DEFAULTS: Record<
   chat: { title: 'Fudging Slacker Hud - Live Chat', width: 330, height: 240, minW: 230, minH: 150 },
   ttt: { title: 'Fudging Slacker Hud - TTT & Squad', width: 340, height: 320, minW: 280, minH: 220 },
   voice: { title: 'Fudging Slacker Beacon Chat', width: 560, height: 500, minW: 360, minH: 300 },
+  bikeadvisor: { title: 'Bike & Wheel Advisor', width: 680, height: 390, minW: 420, minH: 280 },
   gears: { title: 'Fudging Slacker Hud - Gear Overview', width: 410, height: 155, minW: 120, minH: 44 },
 };
 
