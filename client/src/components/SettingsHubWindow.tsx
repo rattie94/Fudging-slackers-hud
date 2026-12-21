@@ -1,4 +1,4 @@
-import { installModFromManifest, loadInstalledMods, toggleInstalledMod, uninstallInstalledMod, VOICEATTACK_MOD_PACKAGE, type InstalledHudMod } from '../utils/modRegistry';
+import { installModFromManifest, isModEnabled, loadInstalledMods, toggleInstalledMod, uninstallInstalledMod, VOICEATTACK_MOD_PACKAGE, type InstalledHudMod } from '../utils/modRegistry';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -115,6 +115,7 @@ const HUD_WINDOW_CATALOG: Array<{ id: string; label: string; category: string }>
   { id: 'map', label: 'Live Pack Map (2D Radar)', category: 'Peloton' },
   { id: 'chat', label: 'Live Chat Feed', category: 'Social' },
   { id: 'ttt', label: 'TTT Rotation & FS Squad', category: 'Team' },
+  ...(isModEnabled('voiceattack-quickchat') ? [{ id: 'voice', label: 'VoiceAttack & Quick Chat [MOD]', category: 'Mod' }] : []),
   { id: 'chasecards', label: 'Chase Gap & Timer Cards', category: 'Chase' },
   { id: 'chasehud', label: 'Chase Control & Roster', category: 'Chase' },
   { id: 'vs', label: 'VS Head-to-Head Pill', category: 'Chase' },

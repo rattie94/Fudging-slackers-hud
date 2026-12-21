@@ -2,6 +2,7 @@ import { isModEnabled } from '../utils/modRegistry';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  Mic,
   ArrowLeftRight,
   BarChart3,
   ChevronDown,
@@ -110,6 +111,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
   onPanelsMenuChange,
 }) => {
   const [panelsOpen, setPanelsOpen] = useState(false);
+  useEffect(() => { setVoiceModActive(isModEnabled('voiceattack-quickchat')); }, [panelsOpen]);
   const [voiceModActive, setVoiceModActive] = useState(() => isModEnabled('voiceattack-quickchat'));
   useEffect(() => { const sync = () => setVoiceModActive(isModEnabled('voiceattack-quickchat')); window.addEventListener('fs-mods-updated', sync); window.addEventListener('storage', sync); const off = window.electronOverlay?.onThemeUpdated?.(sync); return () => { window.removeEventListener('fs-mods-updated', sync); window.removeEventListener('storage', sync); off?.(); }; }, []);
   const [refreshing, setRefreshing] = useState(false);
@@ -170,6 +172,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
     { id: 'chasecards', label: 'Chase Gap & Timer', icon: Gauge, color: 'text-amber-400' },
     { id: 'chasehud', label: 'Chase Control & Roster', icon: SlidersHorizontal, color: 'text-pink-400' },
     { id: 'vs', label: 'VS Head-to-Head Pill', icon: ArrowLeftRight, color: 'text-amber-300' },
+    ...(voiceModActive ? [{ id: 'voice' as ModPanelId, label: 'VoiceAttack & Quick Chat [MOD]', icon: Mic, color: 'text-emerald-300' }] : []),
   ];
 
   const noBg = theme.bgOpacity <= 1;
@@ -232,7 +235,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
           </button>
 
           {panelsOpen && (
-            <div className="absolute right-0 mt-2 w-68 max-h-[380px] overflow-y-auto rounded-xl border border-pink-500/55 bg-[#130819]/98 p-1.5 shadow-2xl z-50 space-y-0.5">
+            <div className="absolute right-0 mt-2 w-68 max-h-[460px] overflow-y-auto rounded-xl border border-pink-500/55 bg-[#130819]/98 p-1.5 shadow-2xl z-50 space-y-0.5">
               {panelItems.map((item) => {
                 const Icon = item.icon;
                 const isOpen = openPanels[item.id];
