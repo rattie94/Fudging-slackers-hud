@@ -32,6 +32,17 @@ export const BEACON_CHAT_MOD_PACKAGE: Omit<InstalledHudMod, 'enabled' | 'install
   category: 'Social & Voice',
 };
 
+export const KICKR_GEAR_MOD_PACKAGE: Omit<InstalledHudMod, 'enabled' | 'installedAt'> = {
+  manifestVersion: 1,
+  id: 'kickr-gear-overview',
+  panelId: 'gears',
+  name: 'KICKR Bike Gear Overview',
+  version: '1.0.0',
+  author: 'Fudging Slackers',
+  description: 'Live Wahoo KICKR Bike chainring, cassette cog, tooth counts, and gear ratio overlay via BLE (pair Zwift via Wi-Fi Direct Connect or ANT+).',
+  category: 'Hardware & Telemetry',
+};
+
 export function loadInstalledMods(): InstalledHudMod[] {
   try {
     const raw = localStorage.getItem(MODS_KEY);
@@ -96,5 +107,7 @@ export function uninstallInstalledMod(modId: string): void {
   saveInstalledMods(mods);
   if (modId === 'beacon-chat' || modId === 'voiceattack-quickchat') {
     void window.electronOverlay?.closePanel?.('voice');
+  } else if (modId === 'kickr-gear-overview') {
+    void window.electronOverlay?.closePanel?.('gears');
   }
 }

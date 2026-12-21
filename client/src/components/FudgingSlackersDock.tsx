@@ -3,6 +3,7 @@ import { HudInstructionsButton, HudTooltip } from './HudTooltip';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  Cog,
   Mic,
   ArrowLeftRight,
   BarChart3,
@@ -50,7 +51,7 @@ export type ModPanelId =
   | 'map'
   | 'chat'
   | 'ttt'
-  | 'voice';
+  | 'voice' | 'gears';
 
 interface FudgingSlackersDockProps {
   statusText: string;
@@ -112,9 +113,10 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
   onPanelsMenuChange,
 }) => {
   const [panelsOpen, setPanelsOpen] = useState(false);
-  useEffect(() => { setVoiceModActive(isModEnabled('beacon-chat')); }, [panelsOpen]);
+  useEffect(() => { setVoiceModActive(isModEnabled('beacon-chat')); setGearModActive(isModEnabled('kickr-gear-overview')); setGearModActive(isModEnabled('kickr-gear-overview')); }, [panelsOpen]);
   const [voiceModActive, setVoiceModActive] = useState(() => isModEnabled('beacon-chat'));
-  useEffect(() => { const sync = () => setVoiceModActive(isModEnabled('beacon-chat')); window.addEventListener('fs-mods-updated', sync); window.addEventListener('storage', sync); const off = window.electronOverlay?.onThemeUpdated?.(sync); return () => { window.removeEventListener('fs-mods-updated', sync); window.removeEventListener('storage', sync); off?.(); }; }, []);
+  const [gearModActive, setGearModActive] = useState(() => isModEnabled('kickr-gear-overview'));
+  useEffect(() => { const sync = () => setVoiceModActive(isModEnabled('beacon-chat')); setGearModActive(isModEnabled('kickr-gear-overview')); setGearModActive(isModEnabled('kickr-gear-overview')); window.addEventListener('fs-mods-updated', sync); window.addEventListener('storage', sync); const off = window.electronOverlay?.onThemeUpdated?.(sync); return () => { window.removeEventListener('fs-mods-updated', sync); window.removeEventListener('storage', sync); off?.(); }; }, []);
   const [refreshing, setRefreshing] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const { prefs, updatePrefs } = useGlobalHudPrefs();
@@ -173,6 +175,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
     { id: 'chasecards', label: 'Chase Gap & Timer', icon: Gauge, color: 'text-amber-400' },
     { id: 'chasehud', label: 'Chase Control & Roster', icon: SlidersHorizontal, color: 'text-pink-400' },
     { id: 'vs', label: 'VS Head-to-Head Pill', icon: ArrowLeftRight, color: 'text-amber-300' },
+    ...(gearModActive ? [{ id: 'gears' as ModPanelId, label: 'Gear Overview [MOD]', icon: Cog, color: 'text-amber-300' }] : []),
     ...(voiceModActive ? [{ id: 'voice' as ModPanelId, label: 'Beacon Chat [MOD]', icon: Mic, color: 'text-emerald-300' }] : []),
   ];
 
@@ -220,7 +223,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
             title={`New update v${availableUpdateVersion} available — click to download & install through the HUD`}
             className="cursor-pointer inline-flex items-center gap-1 rounded-lg border border-emerald-400 bg-emerald-500/25 px-2 py-1 text-[11px] font-black text-emerald-200 hover:bg-emerald-500/40 transition animate-pulse shrink-0"
           >
-            <span>⬆ v{availableUpdateVersion}</span>
+            <span>â¬† v{availableUpdateVersion}</span>
           </button>
         )}
         {/* Panels Dropdown */}
@@ -266,20 +269,6 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
                   </button>
                 );
               })}
-
-              <div className="my-1 border-t border-pink-500/20" />
-
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenSettingsHub();
-                  setMenuOpen(false);
-                }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-bold text-amber-300 hover:bg-amber-500/15 transition"
-              >
-                <Settings className="h-3.5 w-3.5 text-amber-400" />
-                Settings, Windows &amp; Profiles...
-              </button>
             </div>
           )}
         </div>
@@ -392,3 +381,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
     </div>
   );
 };
+
+
+
+

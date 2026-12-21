@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+﻿import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -38,7 +38,7 @@ type PanelId =
   | 'map'
   | 'chat'
   | 'ttt'
-  | 'voice';
+  | 'voice' | 'gears';
 
 const ALL_PANEL_IDS: PanelId[] = [
   'settings',
@@ -53,6 +53,7 @@ const ALL_PANEL_IDS: PanelId[] = [
   'chat',
   'ttt',
   'voice',
+  'gears',
   'chasecards',
   'chasehud',
   'vs',
@@ -100,6 +101,7 @@ const PANEL_DEFAULTS: Record<
   chat: { title: 'Fudging Slacker Hud - Live Chat', width: 330, height: 240, minW: 230, minH: 150 },
   ttt: { title: 'Fudging Slacker Hud - TTT & Squad', width: 340, height: 320, minW: 280, minH: 220 },
   voice: { title: 'Fudging Slacker Beacon Chat', width: 560, height: 500, minW: 360, minH: 300 },
+  gears: { title: 'Fudging Slacker Hud - Gear Overview', width: 410, height: 155, minW: 120, minH: 44 },
 };
 
 function getAppPaths() {
@@ -336,7 +338,7 @@ function ensureWindowsDesktopShortcut() {
       shell.writeShortcutLink(shortcutPath, 'create', {
         target: process.execPath,
         cwd: path.dirname(process.execPath),
-        description: 'Fudging Slacker Hud — Standalone Zwift Tactical & Chase Overlay',
+        description: 'Fudging Slacker Hud â€” Standalone Zwift Tactical & Chase Overlay',
         icon,
         iconIndex: 0,
       });
@@ -462,6 +464,13 @@ async function createStandaloneVoiceModWindow(port: number) {
   });
   mainWindow = win;
   win.removeMenu();
+  win.webContents.on('select-bluetooth-device', (event, devices, callback) => {
+    event.preventDefault();
+    const kickr = devices.find((d) => /kickr\s*bike/i.test(d.deviceName || ''));
+    if (kickr) {
+      callback(kickr.deviceId);
+    }
+  });
   win.setAlwaysOnTop(true, 'screen-saver');
   try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch {}
   win.on('moved', () => saveWindowBounds('voice', win));
@@ -616,6 +625,13 @@ async function openPanelWindow(
   });
 
   win.removeMenu();
+  win.webContents.on('select-bluetooth-device', (event, devices, callback) => {
+    event.preventDefault();
+    const kickr = devices.find((d) => /kickr\s*bike/i.test(d.deviceName || ''));
+    if (kickr) {
+      callback(kickr.deviceId);
+    }
+  });
   win.webContents.setAudioMuted(globalAudioMuted);
   win.setAlwaysOnTop(true, 'screen-saver');
   win.once('ready-to-show', () => {
@@ -1116,3 +1132,10 @@ app.on('will-quit', async (event) => {
 app.on('window-all-closed', () => {
   app.quit();
 });
+
+
+
+
+
+
+

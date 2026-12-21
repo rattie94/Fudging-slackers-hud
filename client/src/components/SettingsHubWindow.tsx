@@ -1,5 +1,5 @@
 import { HudInstructionsButton, HudTooltip } from './HudTooltip';
-import { installModFromManifest, isModEnabled, loadInstalledMods, toggleInstalledMod, uninstallInstalledMod, BEACON_CHAT_MOD_PACKAGE, type InstalledHudMod } from '../utils/modRegistry';
+import { installModFromManifest, isModEnabled, loadInstalledMods, toggleInstalledMod, uninstallInstalledMod, BEACON_CHAT_MOD_PACKAGE, KICKR_GEAR_MOD_PACKAGE, type InstalledHudMod } from '../utils/modRegistry';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -778,7 +778,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                       >
                         {updatingApp
                           ? `Updating ${updateProgress?.progressPct ?? 0}%...`
-                          : `⬆ Download & Install v${updateInfo.latestVersion}`}
+                          : `â¬† Download & Install v${updateInfo.latestVersion}`}
                       </button>
                     )}
                     {updateInfo?.url && (
@@ -1430,7 +1430,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
               <div className="rounded-lg border border-emerald-400/40 bg-emerald-950/25 p-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-black uppercase tracking-wider text-emerald-300">
-                    🌐 Live Net-Connect (Multi-PC Time Tracking)
+                    ðŸŒ Live Net-Connect (Multi-PC Time Tracking)
                   </span>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase ${
@@ -1449,7 +1449,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                   </span>
                 </div>
                 <div className="text-[11px] text-zinc-300 leading-snug">
-                  Connect 2+ computers over the internet with the same Room Code for sub-second 1Hz Chase Race gaps (Target Pen ↔ Chaser Pen) and live FS Squad telemetry — no port forwarding needed.
+                  Connect 2+ computers over the internet with the same Room Code for sub-second 1Hz Chase Race gaps (Target Pen â†” Chaser Pen) and live FS Squad telemetry — no port forwarding needed.
                 </div>
                 <div className="grid grid-cols-[135px_1fr] items-center gap-2">
                   <span className="text-white/90 text-xs font-semibold">Room Code:</span>
@@ -2255,7 +2255,72 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
               </div>
             </div>
 
-            {installedMods.filter((m) => m.id !== BEACON_CHAT_MOD_PACKAGE.id).map((m) => (
+               {/* Official Optional Mod Card: KICKR Bike Gear Overview */}
+   <div className="rounded-xl border border-amber-400/45 bg-black/40 p-3.5 space-y-2">
+     <div className="flex flex-wrap items-center justify-between gap-2">
+       <div>
+         <div className="flex items-center gap-2">
+           <span className="text-sm font-black text-white">{KICKR_GEAR_MOD_PACKAGE.name}</span>
+           <span className="rounded border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-mono-tabular text-amber-200">
+             v{KICKR_GEAR_MOD_PACKAGE.version}
+           </span>
+         </div>
+         <div className="text-[11px] text-zinc-300 mt-0.5">{KICKR_GEAR_MOD_PACKAGE.description}</div>
+       </div>
+       <div className="flex items-center gap-1.5">
+         {installedMods.some((m) => m.id === KICKR_GEAR_MOD_PACKAGE.id) ? (
+           <>
+             <button
+               type="button"
+               onClick={() => {
+                 toggleInstalledMod(KICKR_GEAR_MOD_PACKAGE.id);
+                 setInstalledMods(loadInstalledMods());
+               }}
+               className={`cursor-pointer rounded px-2.5 py-1.5 text-xs font-black ${
+                 installedMods.find((m) => m.id === KICKR_GEAR_MOD_PACKAGE.id)?.enabled
+                   ? 'bg-emerald-500/25 border border-emerald-400 text-emerald-200'
+                   : 'bg-zinc-800 border border-zinc-600 text-zinc-300'
+               }`}
+             >
+               {installedMods.find((m) => m.id === KICKR_GEAR_MOD_PACKAGE.id)?.enabled ? 'ENABLED' : 'DISABLED'}
+             </button>
+             <button
+               type="button"
+               onClick={() => { if (window.electronOverlay?.openPanel) { void window.electronOverlay.openPanel('gears', false); } else { onTogglePanelFallback?.('gears'); } }}
+               className="cursor-pointer rounded bg-pink-600 px-2.5 py-1.5 text-xs font-black text-white hover:bg-pink-500"
+             >
+               Open Mod
+             </button>
+             <button
+               type="button"
+               onClick={() => {
+                 uninstallInstalledMod(KICKR_GEAR_MOD_PACKAGE.id);
+                 setInstalledMods(loadInstalledMods());
+                 flash(true, 'Mod uninstalled.');
+               }}
+               className="cursor-pointer rounded border border-red-500/50 bg-red-950/50 px-2.5 py-1.5 text-xs font-bold text-red-300 hover:bg-red-900/60"
+             >
+               Uninstall
+             </button>
+           </>
+         ) : (
+           <button
+             type="button"
+             onClick={() => {
+               installModFromManifest(KICKR_GEAR_MOD_PACKAGE);
+               setInstalledMods(loadInstalledMods());
+               flash(true, 'KICKR Bike Gear Overview installed! Open it from Panels -> Gear Overview [MOD].');
+             }}
+             className="cursor-pointer rounded bg-emerald-400 px-3 py-1.5 text-xs font-black text-zinc-950 hover:bg-emerald-300 transition"
+           >
+             + Install Mod
+           </button>
+         )}
+       </div>
+     </div>
+   </div>
+
+   {installedMods.filter((m) => m.id !== BEACON_CHAT_MOD_PACKAGE.id && m.id !== KICKR_GEAR_MOD_PACKAGE.id).map((m) => (
               <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-white/15 bg-black/35 p-3">
                 <div>
                   <div className="font-bold text-white">{m.name} <span className="text-zinc-400">v{m.version}</span></div>
@@ -2287,8 +2352,8 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                   keys: 'Ctrl + Shift + L',
                   action: 'Toggle Click-Through Lock (pass clicks to Zwift)',
                 },
-                { keys: '↑ (Arrow Up)', action: 'Nudge Chase Gap +5 seconds' },
-                { keys: '↓ (Arrow Down)', action: 'Nudge Chase Gap -5 seconds' },
+                { keys: 'â†‘ (Arrow Up)', action: 'Nudge Chase Gap +5 seconds' },
+                { keys: 'â†“ (Arrow Down)', action: 'Nudge Chase Gap -5 seconds' },
                 { keys: 'Space', action: 'Pause / Resume Chase Timer' },
               ].map((hk) => (
                 <div
@@ -2355,3 +2420,4 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
     </div>
   );
 };
+

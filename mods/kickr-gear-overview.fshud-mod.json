@@ -1,0 +1,10 @@
+﻿{
+  "manifestVersion": 1,
+  "id": "kickr-gear-overview",
+  "panelId": "gears",
+  "name": "KICKR Bike Gear Overview",
+  "version": "1.0.0",
+  "author": "Fudging Slackers",
+  "description": "Live Wahoo KICKR Bike V2 chainring, cassette cog, and real gear ratio overview window via BLE.",
+  "category": "Hardware & Telemetry"
+}

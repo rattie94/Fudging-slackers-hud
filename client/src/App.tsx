@@ -17,6 +17,7 @@ import { PackMapWindow } from './components/PackMapWindow';
 import { ChatWindow } from './components/ChatWindow';
 import { TttSquadWindow } from './components/TttSquadWindow';
 import { VoiceAttackWindow } from './components/VoiceAttackWindow';
+import { GearOverviewWindow } from './components/GearOverviewWindow';
 import { SettingsHubWindow, type ProfileStoreSnapshot } from './components/SettingsHubWindow';
 import { useGlobalHudPrefs } from './utils/panelTheme';
 import { useVoiceTacticalCallouts } from './utils/voiceAlerts';
@@ -36,6 +37,8 @@ const ALL_MOD_PANELS: ModPanelId[] = [
   'map',
   'chat',
   'ttt',
+  'voice',
+  'gears',
 ];
 
 function isModPanelId(val: string): val is ModPanelId {
@@ -152,6 +155,7 @@ export function App() {
     chat: false,
     ttt: false,
     voice: false,
+    gears: false,
   });
   const [inlineSettingsPanel, setInlineSettingsPanel] = useState<ModPanelId | null>(null);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
@@ -213,7 +217,7 @@ export function App() {
     }
   }, [isElectron, panelParam, modalOpen, panelsMenuOpen, dockStyleOpen, clickThrough]);
 
-  // Global hotkeys: ↑/↓ nudge gap, Space pause/resume
+  // Global hotkeys: â†‘/â†“ nudge gap, Space pause/resume
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -273,7 +277,7 @@ export function App() {
               className="pt-2 border-t border-white/10 space-y-2"
             >
               <label className="block text-[11px] text-zinc-400">
-                Using Android / Tablet? Enter your PC or Mac&apos;s HUD Server URL (from Settings → General):
+                Using Android / Tablet? Enter your PC or Mac&apos;s HUD Server URL (from Settings â†’ General):
               </label>
               <div className="flex gap-2">
                 <input
@@ -452,6 +456,7 @@ export function App() {
     );
   }
 
+  if (panelParam === 'gears') { return (<GearOverviewWindow bleConnected={ble.connected} bleDeviceName={ble.deviceName} bleGear={ble.gear} bleAutoConnect={ble.autoConnect} onSetBleAutoConnect={ble.setAutoConnect} onConnectBle={ble.connect} onDisconnectBle={ble.disconnect} standaloneWindow initialSettingsOpen={openSettingsParam} onClose={() => window.electronOverlay?.closeApp()} />); }
   if (panelParam === 'voice') {
     return (
       <VoiceAttackWindow
@@ -779,6 +784,7 @@ export function App() {
               />
             )}
 
+            {openPanels.gears && (<GearOverviewWindow bleConnected={ble.connected} bleDeviceName={ble.deviceName} bleGear={ble.gear} bleAutoConnect={ble.autoConnect} onSetBleAutoConnect={ble.setAutoConnect} onConnectBle={ble.connect} onDisconnectBle={ble.disconnect} initialSettingsOpen={inlineSettingsPanel === 'gears'} onClose={() => { setOpenPanels((p) => ({ ...p, gears: false })); if (inlineSettingsPanel === 'gears') setInlineSettingsPanel(null); }} />)}
             {openPanels.vs && (
               <VsMatchupPill
                 telemetry={telemetry}
@@ -828,3 +834,4 @@ export function App() {
 }
 
 export default App;
+
