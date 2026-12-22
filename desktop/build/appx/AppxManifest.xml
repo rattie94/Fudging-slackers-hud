@@ -1,6 +1,6 @@
-<?xml version="1.0" encoding="utf-8"?>
-<Package xmlns="http://microsoft.com" xmlns:uap="http://microsoft.com" xmlns:rescap="http://microsoft.com" IgnorableNamespaces="uap rescap">
-  
+<?xml version="1.0" encoding="utf-16"?>
+<Package xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap rescap" xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
+  <Identity Name="FudgingSlacker.FudgingSlackersHudForZwift" ProcessorArchitecture="x64" Publisher="CN=292AB006-03B9-4CF0-AA57-14F09B4CBCBD" Version="__VERSION__" />
   <Properties>
     <DisplayName>Fudging Slackers Hud For Zwift</DisplayName>
     <PublisherDisplayName>Fudging Slacker</PublisherDisplayName>
@@ -9,7 +9,9 @@
   <Dependencies>
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0" />
   </Dependencies>
-  <Resources><Resource Language="en-us" /></Resources>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
   <Applications>
     <Application Id="FudgingSlackerHud" Executable="Fudging Slacker Hud.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements DisplayName="Fudging Slackers Hud For Zwift" Description="Fudging Slacker Hud for Zwift" BackgroundColor="#120616" Square150x150Logo="assets\Square150x150Logo.png" Square44x44Logo="assets\Square44x44Logo.png">
@@ -17,5 +19,7 @@
       </uap:VisualElements>
     </Application>
   </Applications>
-  <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
 </Package>
