@@ -335,6 +335,7 @@ export class ZwiftGameRelay {
 
     if (worldChanged || riderChanged) {
       this.liveStates.clear();
+      if (worldChanged) { this.watchingPos = {}; }
       this.udpShardOverrideIdx = -1;
     }
 
@@ -342,7 +343,7 @@ export class ZwiftGameRelay {
       const targetCourse = WORLD_TO_COURSE_ID[this.worldId] ?? 6;
       const hasExactWorldUdp = this.udpServers.some((s) => s.courseId === targetCourse);
       if (!hasExactWorldUdp) {
-        // New world's UDP pool wasn't in our current session — do a fresh login for the new world immediately
+        // New world's UDP pool wasn't in our current session Ã¢â‚¬â€ do a fresh login for the new world immediately
         this.reconnectNow(`Switched to World ${this.worldId}`);
         return;
       }
@@ -718,7 +719,7 @@ export class ZwiftGameRelay {
       const allSilentMs = anyRef > 0 ? now - anyRef : 0;
       if (allSilentMs >= 45_000 || udpSilentMs >= 55_000) {
         this.status.state = 'connecting';
-        this.status.lastError = 'Relay stream idle — auto-reconnecting...';
+        this.status.lastError = 'Relay stream idle Ã¢â‚¬â€ auto-reconnecting...';
         this.consecutiveReconnects++;
         void this.connectSession();
         return;
@@ -803,13 +804,13 @@ export class ZwiftGameRelay {
         this.status.simultLogin = true;
         this.status.state = 'error';
         this.status.lastError =
-          'Simultaneous login detected on Monitor Account — retrying in 25s (ensure Monitor Account is not logged into Zwift game).';
+          'Simultaneous login detected on Monitor Account Ã¢â‚¬â€ retrying in 25s (ensure Monitor Account is not logged into Zwift game).';
         this.closeSockets();
         this.scheduleReconnect(25_000);
         return;
       } else if (msg.expungeReason && msg.expungeReason > 0) {
         this.status.state = 'connecting';
-        this.status.lastError = `Zwift relay session expired (code=${msg.expungeReason}) — auto-reconnecting...`;
+        this.status.lastError = `Zwift relay session expired (code=${msg.expungeReason}) Ã¢â‚¬â€ auto-reconnecting...`;
         this.closeSockets();
         this.scheduleReconnect(3_000);
         return;
@@ -953,7 +954,7 @@ export class ZwiftGameRelay {
     }
     try {
       const seq = this.udpTxSeq++;
-      const proto = encodeUdpHello({
+      const proto = this.buildClientToServerProto() || encodeUdpHello({
         riderId: this.monitorRiderId,
         seqno: this.protoSeq++,
       });

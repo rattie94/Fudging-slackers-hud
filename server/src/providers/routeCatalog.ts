@@ -123,7 +123,7 @@ const EXTRA_ZWIFT_ROUTES: ExtraRouteDef[] = [
       },
     ],
   },
-  // 2026 Watopia Wild Isles / Power Islands — Lightning Lap Power Segment Series
+  // 2026 Watopia Wild Isles / Power Islands ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â Lightning Lap Power Segment Series
   {
     id: 900101,
     name: '1 x 3 Min Lightning Lap',
@@ -638,7 +638,7 @@ const CURATED_MISSING_ROUTE_SEGMENTS: Record<
   },
   croissant: {
     finishArchInLeadIn: {
-      name: "Dos d'Âne Sprint Rev.",
+      name: "Dos d'ÃƒÆ’Ã¢â‚¬Å¡ne Sprint Rev.",
       slug: 'dos-dane-sprint-rev-leadin',
       type: 'sprint',
       fromKm: -0.75, // relative to Lap Start Banner (ends right at leadInKm!)
@@ -648,7 +648,7 @@ const CURATED_MISSING_ROUTE_SEGMENTS: Record<
     },
     lapSegments: [
       {
-        name: 'Sprint du Cratère',
+        name: 'Sprint du CratÃƒÆ’Ã‚Â¨re',
         slug: 'sprint-du-cratere',
         type: 'sprint',
         fromKm: 1.95,
@@ -666,7 +666,7 @@ const CURATED_MISSING_ROUTE_SEGMENTS: Record<
         avgIncline: 0.0,
       },
       {
-        name: "Dos d'Âne Sprint Rev.",
+        name: "Dos d'ÃƒÆ’Ã¢â‚¬Å¡ne Sprint Rev.",
         slug: 'dos-dane-sprint-rev',
         type: 'sprint',
         fromKm: 8.52,
@@ -678,7 +678,7 @@ const CURATED_MISSING_ROUTE_SEGMENTS: Record<
   },
   'bon-voyage': {
     finishArchInLeadIn: {
-      name: "Dos d'Âne Sprint Rev.",
+      name: "Dos d'ÃƒÆ’Ã¢â‚¬Å¡ne Sprint Rev.",
       slug: 'dos-dane-sprint-rev-leadin',
       type: 'sprint',
       fromKm: -0.75,
@@ -688,7 +688,7 @@ const CURATED_MISSING_ROUTE_SEGMENTS: Record<
     },
     lapSegments: [
       {
-        name: 'Sprint du Cratère',
+        name: 'Sprint du CratÃƒÆ’Ã‚Â¨re',
         slug: 'sprint-du-cratere',
         type: 'sprint',
         fromKm: 1.95,
@@ -706,7 +706,7 @@ const CURATED_MISSING_ROUTE_SEGMENTS: Record<
         avgIncline: 0.0,
       },
       {
-        name: "Dos d'Âne Sprint Rev.",
+        name: "Dos d'ÃƒÆ’Ã¢â‚¬Å¡ne Sprint Rev.",
         slug: 'dos-dane-sprint-rev',
         type: 'sprint',
         fromKm: 27.46,
@@ -881,10 +881,10 @@ function detectArchSegmentsFromStream(
     }
 
     // Only auto-inject synthetic/opposite-stream segments onto routes that officially declare them
-    if (!ownStream?.latlng?.length && !isDeclared) continue;
+    if (!ownStream?.latlng?.length && !supp && !isDeclared) continue;
 
     const cosLat = Math.cos((sLat * Math.PI) / 180);
-    const tolM = isDeclared ? 42 : 30;
+    const tolM = isDeclared ? 28 : 25;
     const isLoopArch =
       Math.hypot((eLat - sLat) * 111000, (eLng - sLng) * 111000 * cosLat) < 25 ||
       (seg.type === 'segment' && (seg.distance ?? 0) > 1.5);
@@ -946,7 +946,7 @@ function detectArchSegmentsFromStream(
       if (bestEndIdx > bestStartIdx && bestEndM <= tolM) {
         const matchedSpanM = distArr[bestEndIdx] - startDistRaw;
         const endKm = Math.min(totalKm, (distArr[bestEndIdx] * scaleToRoute) / 1000);
-        const spanOk = Math.abs(matchedSpanM - expectM) <= Math.max(105, expectM * 0.34);
+        const spanOk = Math.abs(matchedSpanM - expectM) <= Math.max(world === 'scotland' ? 230 : 90, expectM * 0.4);
         if (spanOk) {
           pushDetected(seg, startKm, endKm);
           matchedForSeg = true;
@@ -1332,7 +1332,7 @@ export function findZwiftRoute(query: {
       }
     }
 
-    // Substring fallback — strictly enforcing Forward vs Reverse direction & shortest name delta
+    // Substring fallback ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â strictly enforcing Forward vs Reverse direction & shortest name delta
     for (const p of poolsToTry) {
       const dirFiltered = p.filter((r) => isReverseRouteName(r.name) === queryIsRev);
       const subMatches = dirFiltered.filter((r) => {

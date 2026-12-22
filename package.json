@@ -1,20 +1,20 @@
 {
-  "name": "zwift-chase-api",
-  "version": "1.2.9",
-  "private": true,
-  "description": "Fudging Slackers Zwift telemetry API, live peloton relay, and F1-style chase race HUD",
-  "scripts": {
-    "dev": "concurrently -n API,WEB -c cyan,magenta \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
-    "build": "npm --prefix server run build && npm --prefix client run build && npm --prefix desktop run build",
-    "desktop": "npm run build && npm --prefix desktop start",
-    "mod:voice": "npm --prefix desktop run build && npx --prefix desktop electron . --mod=voice",
-    "package": "npm run build && npm --prefix desktop run dist:win",
-    "package:mac": "npm run build && npm --prefix desktop run dist:mac",
-    "package:linux": "npm run build && npm --prefix desktop run dist:linux",
-    "start": "npm --prefix server run start",
-    "install:all": "npm install && npm --prefix server install && npm --prefix client install && npm --prefix desktop install"
-  },
-  "devDependencies": {
-    "concurrently": "^9.1.2"
-  }
+    "name":  "zwift-chase-api",
+    "version":  "1.3.0",
+    "private":  true,
+    "description":  "Fudging Slackers Zwift telemetry API, live peloton relay, and F1-style chase race HUD",
+    "scripts":  {
+                    "dev":  "concurrently -n API,WEB -c cyan,magenta \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+                    "build":  "npm --prefix server run build \u0026\u0026 npm --prefix client run build \u0026\u0026 npm --prefix desktop run build",
+                    "desktop":  "npm run build \u0026\u0026 npm --prefix desktop start",
+                    "mod:voice":  "npm --prefix desktop run build \u0026\u0026 npx --prefix desktop electron . --mod=voice",
+                    "package":  "npm run build \u0026\u0026 npm --prefix desktop run dist:win",
+                    "package:mac":  "npm run build \u0026\u0026 npm --prefix desktop run dist:mac",
+                    "package:linux":  "npm run build \u0026\u0026 npm --prefix desktop run dist:linux",
+                    "start":  "npm --prefix server run start",
+                    "install:all":  "npm install \u0026\u0026 npm --prefix server install \u0026\u0026 npm --prefix client install \u0026\u0026 npm --prefix desktop install"
+                },
+    "devDependencies":  {
+                            "concurrently":  "^9.1.2"
+                        }
 }

@@ -2062,7 +2062,7 @@ export class ChaseEngine {
   public triggerTttRotate() {
     this.tttPullElapsedSec = 0;
     this.tttRotationCount += 1;
-    this.pushTacticalAlert('ttt_rotate', 'info', 'ROTATE NOW!', `Pull #${this.tttRotationCount} complete — next rider up!`);
+    this.pushTacticalAlert('ttt_rotate', 'info', 'ROTATE NOW!', `Pull #${this.tttRotationCount} complete â€” next rider up!`);
   }
 
   public resetTtt() {
@@ -2274,7 +2274,7 @@ export class ChaseEngine {
       );
     }
 
-    // Detect split opening right in front of you — ONLY when the SAME rider physically ahead pulls away
+    // Detect split opening right in front of you â€” ONLY when the SAME rider physically ahead pulls away
     // (never triggers on riders behind you or when you overtake a rider!)
     const mySpeedKmh = this.watching.state.speed || this.config.speedKmh || 0;
     const aheadRiders = others
@@ -2324,7 +2324,7 @@ export class ChaseEngine {
           'ttt_rotate',
           'warn',
           'TTT ROTATE NOW!',
-          `Pull hit ${this.tttPullTargetSec}s — swing off cleanly`
+          `Pull hit ${this.tttPullTargetSec}s â€” swing off cleanly`
         );
       }
       const dropped = blob.filter((r) => r.offsetM < -10);
@@ -2333,7 +2333,7 @@ export class ChaseEngine {
           'ttt_drop',
           'danger',
           `RIDER SLIPPING: ${dropped[0].fullName}`,
-          `${Math.abs(Math.round(dropped[0].offsetM))}m off the back — ease 0.2 w/kg`
+          `${Math.abs(Math.round(dropped[0].offsetM))}m off the back â€” ease 0.2 w/kg`
         );
       }
     }
@@ -2679,10 +2679,11 @@ export class ChaseEngine {
 
     const speedMps = speedKmh > 1 ? speedKmh / 3.6 : null;
 
-    // 1. Are we currently inside one of these segments?
-    const active = candidates.find((s) => riddenKm >= s.fromKm && riddenKm <= s.toKm);
+    // 1. Are we currently inside one of these segments? (+18m front-wheel + 1Hz UDP packet-latency lead)
+    const effectiveSegKm = speedKmh > 5 ? riddenKm + 0.018 : riddenKm;
+    const active = candidates.find((s) => effectiveSegKm >= s.fromKm && effectiveSegKm <= s.toKm);
     if (active) {
-      const remM = Math.max(0, Math.round((active.toKm - riddenKm) * 1000));
+      const remM = Math.max(0, Math.round((active.toKm - effectiveSegKm) * 1000));
       return {
         name: active.name,
         type: active.type,
