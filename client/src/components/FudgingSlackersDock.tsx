@@ -123,6 +123,9 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const { prefs, updatePrefs } = useGlobalHudPrefs();
+  const statusLabel = statusText.includes('start riding in Zwift to stream live data')
+    ? 'WAITING FOR ZWIFT'
+    : statusText;
   const { theme } = usePanelTheme('maindock', {
     bgColor: '#120616',
     bgOpacity: 92,
