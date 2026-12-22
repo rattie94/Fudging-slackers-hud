@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-16"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Package xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap rescap" xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
   <Identity Name="FudgingSlacker.FudgingSlackersHudForZwift" ProcessorArchitecture="x64" Publisher="CN=292AB006-03B9-4CF0-AA57-14F09B4CBCBD" Version="__VERSION__" />
   <Properties>
