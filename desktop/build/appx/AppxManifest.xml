@@ -13,7 +13,7 @@
     <Resource Language="en-us" />
   </Resources>
   <Applications>
-    <Application Id="FudgingSlackerHud" Executable="Fudging Slacker Hud.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="FudgingSlackerHud" Executable="Fudging Slackers Hud For Zwift.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements DisplayName="Fudging Slackers Hud For Zwift" Description="Fudging Slacker Hud for Zwift" BackgroundColor="#120616" Square150x150Logo="assets\Square150x150Logo.png" Square44x44Logo="assets\Square44x44Logo.png">
         <uap:DefaultTile Wide310x150Logo="assets\Wide310x150Logo.png" />
       </uap:VisualElements>
