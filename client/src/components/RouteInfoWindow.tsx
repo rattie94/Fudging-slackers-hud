@@ -246,7 +246,9 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const didInitResizeRef = useRef(false);
   const stripContainerRef = useRef<HTMLDivElement>(null);
   const [measuredStripH, setMeasuredStripH] = useState<number>(() => settings.profileHeightPx || 185);
-  const { barOpen, onContextMenu } = useRightClickBar();
+  const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(
+    settingsOpen || pinsOpen || styleOpen || routePickerOpen || sprintEditorOpen
+  );
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const { prefs } = useGlobalHudPrefs();
   const isImp = prefs.units === 'imperial';
@@ -511,13 +513,12 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       Boolean(activeTarget) &&
       (!settings.onlyWithinApproach || activeTarget!.distanceToStartM <= settings.approachMeters));
 
-  // Scale Y-axis dynamically to fill the FULL measured window height so resizing the window
-  // or adjusting Profile Height / Hill Height Boost makes the profile big, bold, and crisp!
+  // Scale Y-axis dynamically without clipping mountain summits:
+  // verticalExaggeration lowers the minimum flat-road Y floor so flat routes look bolder while real climbs stay 100% proportional!
   const altSpan = Math.max(0, rawMaxAlt - minAlt);
-  const rawScaleRange = isZoomedView
-    ? Math.max(altSpan, 6)
-    : Math.max(altSpan, Math.max(14, settings.yAxisMin * 0.28));
   const hillBoost = Math.max(0.4, Math.min(3.5, settings.verticalExaggeration || 1.65));
+  const minFloorSpan = isZoomedView ? 6 : Math.max(10, (settings.yAxisMin * 0.35) / hillBoost);
+  const rawScaleRange = Math.max(altSpan, minFloorSpan);
   const roadAltAtRider = interpolateAlt(pts, riddenKm);
   const currentAlt = route.currentAltM ?? roadAltAtRider;
 
@@ -535,9 +536,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   };
   const toX = (km: number) => toFrac(km) * W;
   const toY = (alt: number) => {
-    const linear = rawScaleRange > 0 ? (alt - minAlt) / rawScaleRange : 0;
-    const boosted = Math.max(0, Math.min(1, linear * hillBoost));
-    return H - baseFloorPx - boosted * usableHeight;
+    const linear = rawScaleRange > 0 ? Math.max(0, Math.min(1, (alt - minAlt) / rawScaleRange)) : 0;
+    return H - baseFloorPx - linear * usableHeight;
   };
 
   const maxLineY = toY(rawMaxAlt);
@@ -953,6 +953,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
   return (
     <div
+      onClickCapture={onWindowClick}
       onContextMenu={onContextMenu}
       className={`group relative overflow-hidden select-none ${
         standaloneWindow ? 'min-h-screen flex flex-col' : 'rounded-lg'
@@ -1234,6 +1235,16 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                   ))}
                 </div>
               )}
+              {route.segments.some((s) => s.slug.startsWith('custom-')) && (
+                <button
+                  type="button"
+                  onClick={() => void saveEditedSegments(null, true)}
+                  title="Custom sprint/KOM markers are overriding catalog segments — click to reset to official Zwift arches"
+                  className="pointer-events-auto cursor-pointer rounded border border-amber-400/70 bg-amber-500/20 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-amber-200 hover:bg-amber-500/35 shrink-0"
+                >
+                  Reset Custom Sprints
+                </button>
+              )}
             </div>
           ) : (
             <div />
@@ -1313,8 +1324,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             return visibleSegments.map((seg) => {
               if (seg.toKm < viewStartKm || seg.fromKm > viewEndKm) return null;
               const leftPct = toFrac(seg.fromKm) * 100;
-              // Skip overcrowded labels within 5.5% width of an already-placed label
-              if (placedPcts.some((p) => Math.abs(p - leftPct) < 5.5)) return null;
+              // Skip overcrowded labels within 2.2% width of an already-placed label
+              if (placedPcts.some((p) => Math.abs(p - leftPct) < 2.2)) return null;
               placedPcts.push(leftPct);
               const isVertical =
                 settings.segmentTextDirection === 'Up' || settings.segmentTextDirection === 'Down';
@@ -1551,17 +1562,24 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
               x2={W}
               y2="0"
             >
-              {Array.from({ length: 17 }, (_, index) => {
-                const pointIndex = Math.round((index * (renderPts.length - 1)) / 16);
-                const point = renderPts[pointIndex];
-                return (
+              {(() => {
+                const stopCount = Math.min(90, Math.max(16, renderPts.length - 1));
+                const stops = Array.from({ length: stopCount + 1 }, (_, index) => {
+                  const pointIndex = Math.round((index * (renderPts.length - 1)) / stopCount);
+                  const point = renderPts[pointIndex];
+                  return {
+                    pct: toFrac(point.km) * 100,
+                    color: gradeToColor(point.grade, settings.gradientScheme),
+                  };
+                }).sort((a, b) => a.pct - b.pct);
+                return stops.map((s, index) => (
                   <stop
                     key={index}
-                    offset={`${(index / 16) * 100}%`}
-                    stopColor={gradeToColor(point.grade, settings.gradientScheme)}
+                    offset={`${s.pct.toFixed(2)}%`}
+                    stopColor={s.color}
                   />
-                );
-              })}
+                ));
+              })()}
             </linearGradient>
             <linearGradient
               id="fs-elevation-fade"

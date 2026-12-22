@@ -69,6 +69,18 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
 
   const w = telemetry.watching;
   const rt = telemetry.route;
+  const routeTotalGainM = (() => {
+    const pts = rt.elevationProfile ?? [];
+    if (pts.length < 2) return 0;
+    let gain = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const d = pts[i].alt - pts[i - 1].alt;
+      if (d > 0) gain += d;
+    }
+    return Math.round(gain);
+  })();
+  const displayedClimbingM = rt.climbingM > 0 ? rt.climbingM : Math.round(rt.currentAltM ?? 0);
+  const displayedRouteElevationM = routeTotalGainM > 0 ? routeTotalGainM : rt.climbingM;
   const nextSeg = rt.nextSprint?.inSegment ? rt.nextSprint : rt.nextClimb?.inSegment ? rt.nextClimb : rt.nextSprint && rt.nextClimb ? (rt.nextSprint.distanceToStartM <= rt.nextClimb.distanceToStartM ? rt.nextSprint : rt.nextClimb) : (rt.nextSprint ?? rt.nextClimb);
   const noBg = theme.bgOpacity <= 1;
   const cardBg = noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity);
@@ -155,8 +167,8 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
             <span className="font-bold">{fmtDist(w.state.distanceKm)}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-zinc-400">Climbing</span>
-            <span className="font-bold">{fmtElev(rt.climbingM)}</span>
+            <span className="text-zinc-400">{rt.climbingM > 0 ? 'Climbing' : 'Altitude'}</span>
+            <span className="font-bold">{fmtElev(displayedClimbingM)}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-zinc-400">Time</span>
@@ -192,7 +204,7 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
           </div>
           <div className="flex justify-between">
             <span className="text-zinc-400">Elevation</span>
-            <span className="font-bold">{fmtElev(rt.climbingM)}</span>
+            <span className="font-bold">{fmtElev(displayedRouteElevationM)}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-zinc-400">Progress</span>

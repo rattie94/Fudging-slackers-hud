@@ -118,7 +118,7 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
       if (r.gapSec !== 0) return -r.gapSec * refSpeedMps;
       return fallbackSign * 0.4;
     };
-    const aheadClosestFirst = [...aheadList].reverse();
+    const aheadClosestFirst = aheadList;
     const aheadPlaced: Array<{ rider: FsNearbyRider; x: number; gapFromPrevM: number; opacity: number }> = [];
     let prevX = 0, prevM = 0;
     for (const r of aheadClosestFirst) {

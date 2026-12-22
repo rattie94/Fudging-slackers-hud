@@ -1,4 +1,4 @@
-import { buildRouteWithLeadIn, findZwiftRoute } from '../providers/routeCatalog.js';
+import { buildRouteWithLeadIn, findZwiftRoute, type RouteGpsPoint } from '../providers/routeCatalog.js';
 import type { LocalStore } from '../storage/store.js';
 import type {
   ChaseConfig,
@@ -480,6 +480,23 @@ export class ChaseEngine {
     elevationProfile: [],
   };
   private lastAltSample: { km: number; alt: number; riderId?: number } | null = null;
+  private lastAltUpdateMs = 0;
+  private gpsTrack: RouteGpsPoint[] = [];
+  private gpsTrackRiderId: number | null = null;
+  private gpsPosHistory: Array<{ xM: number; zM: number }> = [];
+  private lastGpsSearchMs = 0;
+  private lastGpsSearchLen = 0;
+  private gpsTransform: {
+    cosT: number;
+    sinT: number;
+    x0: number;
+    z0: number;
+    e0: number;
+    n0: number;
+    lastKm: number;
+    missCount: number;
+    updatedAtMs: number;
+  } | null = null;
   private altTrackHistory: Array<{ km: number; alt: number }> = [];
   private altTrackRiderId: number | null = null;
   private lapPhaseOffsetKm: number | null = null;
@@ -1673,6 +1690,11 @@ export class ChaseEngine {
       this.routeMeta.leadInProfile = resolved.leadInProfile ?? [];
       this.routeMeta.leadInEndSegments = resolved.leadInEndSegments ?? [];
       this.routeMeta.lapProfile = resolved.baselineProfile;
+      this.gpsTrack = resolved.gpsTrack ?? [];
+      if (!sameRoute || isManualOverride) {
+        this.gpsTransform = null;
+        this.gpsPosHistory = [];
+      }
 
       if (
         !sameRoute ||
@@ -1725,6 +1747,9 @@ export class ChaseEngine {
         this.routeMeta.leadInEndSegments = [];
         this.routeMeta.elevationProfile = [];
         this.routeMeta.lapProfile = [];
+        this.gpsTrack = [];
+        this.gpsTransform = null;
+        this.gpsPosHistory = [];
         this.routeMeta.routeProgressKm = null;
         this.routeMeta.routeProgressTotalKm = null;
         this.routeMeta.lap = false;
@@ -1783,13 +1808,16 @@ export class ChaseEngine {
     }
   }
 
-  private sampleProfileAlt(km: number): number {
-    const pts = this.routeMeta.lapProfile.length > 0
-      ? this.routeMeta.lapProfile
-      : this.routeMeta.elevationProfile;
+  private sampleProfileAlt(km: number, useFullFirstLap = false): number {
+    const pts =
+      useFullFirstLap || this.routeMeta.lapProfile.length === 0
+        ? this.routeMeta.elevationProfile
+        : this.routeMeta.lapProfile;
     if (pts.length === 0) return 0;
-    const total = this.routeMeta.lapKm || pts[pts.length - 1].km || 1;
-    const wrapped = ((km % total) + total) % total;
+    const total = pts[pts.length - 1].km || this.routeMeta.lapKm || 1;
+    const wrapped = this.routeMeta.lap && !useFullFirstLap
+      ? ((km % total) + total) % total
+      : Math.max(0, Math.min(total, km));
     if (wrapped <= pts[0].km) return pts[0].alt;
     if (wrapped >= pts[pts.length - 1].km) return pts[pts.length - 1].alt;
     // Binary search for fast correlation
@@ -1805,9 +1833,249 @@ export class ChaseEngine {
     return pts[lo].alt + t * (pts[hi].alt - pts[lo].alt);
   }
 
+  private sampleProfileGrade(km: number): number | null {
+    const pts = this.routeMeta.elevationProfile;
+    if (pts.length < 2) return null;
+    const total = pts[pts.length - 1].km || this.routeMeta.lapKm || 1;
+    const clamped = Math.max(0, Math.min(total, km));
+    let lo = 0;
+    let hi = pts.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (pts[mid].km <= clamped) lo = mid;
+      else hi = mid;
+    }
+    return pts[lo].grade;
+  }
+
+  public recordLiveGpsPosition(
+    xCm: number,
+    zCm: number,
+    riderId?: number
+  ): { lapKmPos: number } | null {
+    if (
+      !Number.isFinite(xCm) ||
+      !Number.isFinite(zCm) ||
+      (xCm === 0 && zCm === 0) ||
+      this.gpsTrack.length < 15
+    ) {
+      return null;
+    }
+
+    const xM = xCm / 100;
+    const zM = zCm / 100;
+    const nowMs = Date.now();
+
+    if (riderId !== undefined && riderId !== this.gpsTrackRiderId) {
+      this.gpsTrackRiderId = riderId;
+      this.gpsPosHistory = [];
+      this.gpsTransform = null;
+    }
+
+    const lastPt = this.gpsPosHistory[this.gpsPosHistory.length - 1];
+    if (!lastPt) {
+      this.gpsPosHistory.push({ xM, zM });
+    } else {
+      const stepM = Math.hypot(xM - lastPt.xM, zM - lastPt.zM);
+      if (stepM > 400) {
+        // Teleported / warped
+        this.gpsPosHistory = [{ xM, zM }];
+        this.gpsTransform = null;
+      } else if (stepM >= 10) {
+        this.gpsPosHistory.push({ xM, zM });
+        if (this.gpsPosHistory.length > 36) {
+          this.gpsPosHistory.shift();
+        }
+      }
+    }
+
+    // Fast-path: project using locked 2D transform
+    if (this.gpsTransform) {
+      const tf = this.gpsTransform;
+      const dx = xM - tf.x0;
+      const dz = zM - tf.z0;
+      const predE = tf.e0 + dx * tf.cosT - dz * tf.sinT;
+      const predN = tf.n0 + dx * tf.sinT + dz * tf.cosT;
+
+      let bestDistSq = Infinity;
+      let bestIdx = 0;
+      for (let i = 0; i < this.gpsTrack.length; i++) {
+        const pt = this.gpsTrack[i];
+        const dSq = (pt.eastM - predE) ** 2 + (pt.northM - predN) ** 2;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestIdx = i;
+        }
+      }
+
+      if (bestDistSq <= 45 * 45) {
+        // Sub-meter linear interpolation along the nearest segment [bestIdx, neighbor]
+        let interpKm = this.gpsTrack[bestIdx].km;
+        const p0 = this.gpsTrack[bestIdx];
+        const neighbors = [
+          bestIdx > 0 ? this.gpsTrack[bestIdx - 1] : null,
+          bestIdx + 1 < this.gpsTrack.length ? this.gpsTrack[bestIdx + 1] : null,
+        ];
+        let bestSegDistSq = bestDistSq;
+        for (const p1 of neighbors) {
+          if (!p1) continue;
+          const se = p1.eastM - p0.eastM;
+          const sn = p1.northM - p0.northM;
+          const segLenSq = se * se + sn * sn;
+          if (segLenSq < 0.01) continue;
+          const t = Math.max(0, Math.min(1, ((predE - p0.eastM) * se + (predN - p0.northM) * sn) / segLenSq));
+          const projE = p0.eastM + t * se;
+          const projN = p0.northM + t * sn;
+          const dSq = (projE - predE) ** 2 + (projN - predN) ** 2;
+          if (dSq < bestSegDistSq) {
+            bestSegDistSq = dSq;
+            interpKm = p0.km + t * (p1.km - p0.km);
+          }
+        }
+        tf.missCount = 0;
+        tf.lastKm = Number(interpKm.toFixed(4));
+        tf.updatedAtMs = nowMs;
+        return { lapKmPos: tf.lastKm };
+      }
+
+      tf.missCount++;
+      if (tf.missCount >= 4) {
+        this.gpsTransform = null;
+      }
+      return null;
+    }
+
+    // Acquire 2D trajectory match at most once every 2s once we have >= 8 samples spanning >= 110m
+    if (this.gpsPosHistory.length < 8) return null;
+    if (nowMs - this.lastGpsSearchMs < 2_000 && this.gpsPosHistory.length < this.lastGpsSearchLen + 4) {
+      return null;
+    }
+    const nHist = this.gpsPosHistory.length;
+    const newest = this.gpsPosHistory[nHist - 1];
+    const oldest = this.gpsPosHistory[0];
+    const chordM = Math.hypot(newest.xM - oldest.xM, newest.zM - oldest.zM);
+    if (chordM < 120) return null;
+
+    // Require at least an 18-degree turn in the trail so a straight road can NEVER lock with a 40m along-track offset!
+    const mid = this.gpsPosHistory[Math.floor(nHist / 2)];
+    const a1 = Math.atan2(mid.zM - oldest.zM, mid.xM - oldest.xM);
+    const a2 = Math.atan2(newest.zM - mid.zM, newest.xM - mid.xM);
+    let turnRad = Math.abs(a2 - a1);
+    if (turnRad > Math.PI) turnRad = 2 * Math.PI - turnRad;
+    if (turnRad < 0.31) return null; // ~18 degrees
+
+    this.lastGpsSearchMs = nowMs;
+    this.lastGpsSearchLen = nHist;
+
+    // Heading over last ~40m
+    let headIdx = Math.max(0, nHist - 5);
+    while (
+      headIdx > 0 &&
+      Math.hypot(newest.xM - this.gpsPosHistory[headIdx].xM, newest.zM - this.gpsPosHistory[headIdx].zM) < 35
+    ) {
+      headIdx--;
+    }
+    const hBase = this.gpsPosHistory[headIdx];
+    const hLen = Math.hypot(newest.xM - hBase.xM, newest.zM - hBase.zM);
+    if (hLen < 15) return null;
+    const riderAngle = Math.atan2(newest.zM - hBase.zM, newest.xM - hBase.xM);
+
+    // Subsample up to 10 points along history for fast matching
+    const sampleIndices: number[] = [];
+    for (let k = 0; k < 10; k++) {
+      sampleIndices.push(Math.round((k * (nHist - 1)) / 9));
+    }
+
+    let bestScore = Infinity;
+    let bestIdx = -1;
+    let bestCosT = 1;
+    let bestSinT = 0;
+    const scores: Array<{ km: number; rms: number }> = [];
+    const nTrack = this.gpsTrack.length;
+
+    for (let i = 0; i < nTrack; i++) {
+      const iPrev = i > 0 ? i - 1 : this.routeMeta.lap ? nTrack - 2 : 0;
+      const iNext = i < nTrack - 1 ? i + 1 : this.routeMeta.lap ? 1 : nTrack - 1;
+      const te = this.gpsTrack[iNext].eastM - this.gpsTrack[iPrev].eastM;
+      const tn = this.gpsTrack[iNext].northM - this.gpsTrack[iPrev].northM;
+      if (te === 0 && tn === 0) continue;
+
+      const routeAngle = Math.atan2(tn, te);
+      const theta = routeAngle - riderAngle;
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+      const anchor = this.gpsTrack[i];
+
+      let sumSq = 0;
+      for (const hi of sampleIndices) {
+        const hp = this.gpsPosHistory[hi];
+        const dx = hp.xM - newest.xM;
+        const dz = hp.zM - newest.zM;
+        const pe = anchor.eastM + dx * cosT - dz * sinT;
+        const pn = anchor.northM + dx * sinT + dz * cosT;
+
+        // Check nearest point in a local window around i
+        let localMinSq = Infinity;
+        for (let off = -30; off <= 30; off++) {
+          let j = i + off;
+          if (this.routeMeta.lap) {
+            j = ((j % nTrack) + nTrack) % nTrack;
+          } else if (j < 0 || j >= nTrack) {
+            continue;
+          }
+          const tp = this.gpsTrack[j];
+          const dSq = (tp.eastM - pe) ** 2 + (tp.northM - pn) ** 2;
+          if (dSq < localMinSq) localMinSq = dSq;
+        }
+        sumSq += localMinSq;
+      }
+
+      const rms = Math.sqrt(sumSq / sampleIndices.length);
+      scores.push({ km: anchor.km, rms });
+      if (rms < bestScore) {
+        bestScore = rms;
+        bestIdx = i;
+        bestCosT = cosT;
+        bestSinT = sinT;
+      }
+    }
+
+    if (bestIdx < 0 || bestScore > 14) return null;
+
+    // Ensure match is unambiguous vs distant parts of the route
+    const totalTrackKm = this.gpsTrack[nTrack - 1].km || 1;
+    const bestKm = this.gpsTrack[bestIdx].km;
+    let secondBest = Infinity;
+    for (const sc of scores) {
+      const rawDiff = Math.abs(sc.km - bestKm);
+      const distKm = this.routeMeta.lap ? Math.min(rawDiff, totalTrackKm - rawDiff) : rawDiff;
+      if (distKm >= 0.35 && sc.rms < secondBest) {
+        secondBest = sc.rms;
+      }
+    }
+    if (secondBest < bestScore * 1.45 + 3.5) {
+      return null;
+    }
+
+    const anchor = this.gpsTrack[bestIdx];
+    this.gpsTransform = {
+      cosT: bestCosT,
+      sinT: bestSinT,
+      x0: newest.xM,
+      z0: newest.zM,
+      e0: anchor.eastM,
+      n0: anchor.northM,
+      lastKm: anchor.km,
+      missCount: 0,
+      updatedAtMs: nowMs,
+    };
+    return { lapKmPos: anchor.km };
+  }
+
   public recordLiveElevation(distanceKm: number, altitudeM: number, riderId?: number) {
     if (!Number.isFinite(altitudeM) || !Number.isFinite(distanceKm)) return;
     this.routeMeta.currentAltM = Number(altitudeM.toFixed(1));
+    const nowMs = Date.now();
 
     // Ignore slightly out-of-order packets (< 0.5km behind) without blowing away grade/history
     if (
@@ -1826,6 +2094,7 @@ export class ChaseEngine {
       Math.abs(distanceKm - this.lastAltSample.km) > 0.5
     ) {
       this.lastAltSample = { km: distanceKm, alt: altitudeM, riderId };
+      this.lastAltUpdateMs = nowMs;
       this.routeMeta.gradePct = 0;
       this.watching.state.grade = 0;
       if (riderId !== undefined && riderId !== this.altTrackRiderId) {
@@ -1836,15 +2105,25 @@ export class ChaseEngine {
       return;
     }
 
-    if (distanceKm >= this.lastAltSample.km + 0.02) {
+    // Require >= 35m step so 0.5m altitude quantization doesn't spike to -6% on flat roads
+    if (distanceKm >= this.lastAltSample.km + 0.035) {
       const dMeters = (distanceKm - this.lastAltSample.km) * 1000;
       const dAlt = altitudeM - this.lastAltSample.alt;
-      const rawGrade = Math.max(-25, Math.min(25, (dAlt / dMeters) * 100));
-      const smoothed = Number((this.routeMeta.gradePct * 0.25 + rawGrade * 0.75).toFixed(1));
-      const finalGrade = Math.abs(smoothed) < 0.2 ? 0 : smoothed;
+      const rawGrade =
+        Math.abs(dAlt) < 0.2 && dMeters < 60
+          ? 0
+          : Math.max(-25, Math.min(25, (dAlt / dMeters) * 100));
+      const profGrade =
+        this.routeMeta.routeProgressKm !== null
+          ? this.sampleProfileGrade(this.routeMeta.routeProgressKm)
+          : null;
+      const blendedRaw = profGrade !== null ? rawGrade * 0.65 + profGrade * 0.35 : rawGrade;
+      const smoothed = Number((this.routeMeta.gradePct * 0.35 + blendedRaw * 0.65).toFixed(1));
+      const finalGrade = Math.abs(smoothed) < 0.3 ? 0 : smoothed;
       this.routeMeta.gradePct = finalGrade;
       this.watching.state.grade = finalGrade;
       this.lastAltSample = { km: distanceKm, alt: altitudeM, riderId };
+      this.lastAltUpdateMs = nowMs;
 
       // Record rolling altitude fingerprint for automatic multi-lap/RoboPacer phase locking
       this.altTrackHistory.push({ km: distanceKm, alt: altitudeM });
@@ -1857,10 +2136,16 @@ export class ChaseEngine {
       const isSpectatingOther = Boolean(
         this.status.zwiftUser && riderId !== undefined && riderId !== this.status.zwiftUser.id
       );
+      const useFullFirstLap = !this.routeMeta.lap || distanceKm <= firstLapFullKm;
+      const searchSpanKm = useFullFirstLap
+        ? this.routeMeta.elevationProfile[this.routeMeta.elevationProfile.length - 1]?.km || firstLapFullKm || lapKm
+        : lapKm;
+      const expectedAtRawKm = this.sampleProfileAlt(distanceKm, useFullFirstLap);
+      const altDiverged = Math.abs(altitudeM - expectedAtRawKm) > 5.5;
+
       if (
-        this.routeMeta.lap &&
-        lapKm > 2 &&
-        (distanceKm > firstLapFullKm || isSpectatingOther || this.manualRouteLocked) &&
+        searchSpanKm > 2 &&
+        (distanceKm > firstLapFullKm || isSpectatingOther || this.manualRouteLocked || altDiverged) &&
         this.routeMeta.elevationProfile.length >= 40 &&
         this.altTrackHistory.length >= 4
       ) {
@@ -1889,11 +2174,11 @@ export class ChaseEngine {
             const expAlts = new Array<number>(n);
             const candidates: Array<{ km: number; score: number }> = [];
 
-            for (let candKm = 0; candKm < lapKm; candKm += step) {
+            for (let candKm = 0; candKm < searchSpanKm; candKm += step) {
               let sumExp = 0;
               for (let j = 0; j < n; j++) {
                 const deltaBack = latest.km - this.altTrackHistory[j].km;
-                const a = this.sampleProfileAlt(candKm - deltaBack);
+                const a = this.sampleProfileAlt(candKm - deltaBack, useFullFirstLap);
                 expAlts[j] = a;
                 sumExp += a;
               }
@@ -1928,7 +2213,9 @@ export class ChaseEngine {
             let secondBestDistant = Infinity;
             for (const c of candidates) {
               const rawDist = Math.abs(c.km - bestRouteKm);
-              const wrapDist = Math.min(rawDist, lapKm - rawDist);
+              const wrapDist = this.routeMeta.lap && !useFullFirstLap
+                ? Math.min(rawDist, searchSpanKm - rawDist)
+                : rawDist;
               if (wrapDist >= 1.2 && c.score < secondBestDistant) {
                 secondBestDistant = c.score;
               }
@@ -1937,9 +2224,13 @@ export class ChaseEngine {
               this.lapPhaseOffsetKm !== null && secondBestDistant < bestScore * 1.35 + 0.12;
 
             if (!isAmbiguous && bestShapeRms <= 1.8 && bestAbsRms <= 12.0) {
-              const rawMod = ((latest.km % lapKm) + lapKm) % lapKm;
-              const offset = ((bestRouteKm - rawMod) % lapKm + lapKm) % lapKm;
-              this.lapPhaseOffsetKm = Number(offset.toFixed(2));
+              if (this.routeMeta.lap && !useFullFirstLap) {
+                const rawMod = ((latest.km % searchSpanKm) + searchSpanKm) % searchSpanKm;
+                const offset = ((bestRouteKm - rawMod) % searchSpanKm + searchSpanKm) % searchSpanKm;
+                this.lapPhaseOffsetKm = Number(offset.toFixed(2));
+              } else {
+                this.lapPhaseOffsetKm = Number((bestRouteKm - latest.km).toFixed(2));
+              }
             }
           }
         }
@@ -1948,7 +2239,11 @@ export class ChaseEngine {
   }
 
   public setWatching(athlete: FsAthlete) {
+    const switchedRider = athlete.id && this.watching.id && athlete.id !== this.watching.id;
     this.watching = athlete;
+    if (switchedRider) {
+      this.resetTacticalSession();
+    }
   }
 
   /**
@@ -2679,8 +2974,8 @@ export class ChaseEngine {
 
     const speedMps = speedKmh > 1 ? speedKmh / 3.6 : null;
 
-    // 1. Are we currently inside one of these segments? (+18m front-wheel + 1Hz UDP packet-latency lead)
-    const effectiveSegKm = speedKmh > 5 ? riddenKm + 0.018 : riddenKm;
+    // 1. Are we currently inside one of these segments? (+5m front-wheel lead)
+    const effectiveSegKm = speedKmh > 5 ? riddenKm + 0.005 : riddenKm;
     const active = candidates.find((s) => effectiveSegKm >= s.fromKm && effectiveSegKm <= s.toKm);
     if (active) {
       const remM = Math.max(0, Math.round((active.toKm - effectiveSegKm) * 1000));
@@ -2750,10 +3045,20 @@ export class ChaseEngine {
         ? Math.round(this.routeMeta.climbingM + riddenKm * 4.5)
         : this.routeMeta.climbingM;
 
-    const gradePct =
+    let gradePct =
       this.status.source === 'simulator'
         ? this.watching.state.grade
         : this.routeMeta.gradePct;
+    if (
+      this.status.source !== 'simulator' &&
+      this.lastAltUpdateMs > 0 &&
+      Date.now() - this.lastAltUpdateMs > 2500
+    ) {
+      const profGrade = this.sampleProfileGrade(riddenKm);
+      if (profGrade !== null) {
+        gradePct = Math.abs(profGrade) < 0.3 ? 0 : Number(profGrade.toFixed(1));
+      }
+    }
 
     const showingLeadIn =
       this.routeMeta.currentLap <= 1 && (this.routeMeta.activeLeadInKm ?? 0) >= 0.05;

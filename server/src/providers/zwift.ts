@@ -10,6 +10,7 @@ import type {
 } from '../types.js';
 import { decodePlayerState, type DecodedPlayerState } from './zwiftProto.js';
 import { ZwiftGameRelay, type ZwiftRelayStatus } from './zwiftRelay.js';
+import { findZwiftRoute } from './routeCatalog.js';
 
 const ZWIFT_AUTH_URL =
   'https://secure.zwift.com/auth/realms/zwift/protocol/openid-connect/token';
@@ -30,6 +31,10 @@ const WORLD_NAMES: Record<number, string> = {
   11: 'Paris',
   13: 'Scotland',
 };
+
+const WORLD_ID_BY_NAME: Record<string, number> = Object.fromEntries(
+  Object.entries(WORLD_NAMES).map(([id, name]) => [name.toLowerCase(), Number(id)])
+);
 
 interface ZwiftTokens {
   accessToken: string;
@@ -367,6 +372,10 @@ export class ZwiftApiProvider {
       if (watchedUdp.altitudeM !== undefined) {
         this.engine.recordLiveElevation(rawUdpKm, watchedUdp.altitudeM, watchedId);
       }
+      const gpsMatch =
+        watchedUdp.x !== undefined && watchedUdp.z !== undefined
+          ? this.engine.recordLiveGpsPosition(watchedUdp.x, watchedUdp.z, watchedId)
+          : null;
       const isWatchingOtherNow = Boolean(this.profile && watchedId !== this.profile.id);
       const freshLoopMeta = this.engine.getRouteLoopMeta();
       const hasCheckpointOffset =
@@ -379,7 +388,26 @@ export class ZwiftApiProvider {
       let effectiveRiddenKm = rawUdpKm;
       let nextTotalKm: number | undefined;
 
-      if (hasCheckpointOffset) {
+      if (gpsMatch !== null) {
+        const lapKm = freshLoopMeta.lapKm || totalKm;
+        const activeLeadIn = freshLoopMeta.activeLeadInKm || freshLoopMeta.leadInFreeRideKm || 0;
+        const onLap2Plus =
+          freshLoopMeta.lap &&
+          ((watchedUdp.laps !== undefined && watchedUdp.laps >= 1) ||
+            (isWatchingOtherNow && rawUdpKm > lapKm) ||
+            rawUdpKm > freshLoopMeta.firstLapKm);
+        if (onLap2Plus) {
+          this.engine.setActiveLapMode(Math.max(2, (watchedUdp.laps ?? 1) + 1), false);
+          effectiveRiddenKm = Number(gpsMatch.lapKmPos.toFixed(3));
+          totalKm = lapKm;
+          nextTotalKm = lapKm;
+        } else {
+          this.engine.setActiveLapMode(1, true);
+          effectiveRiddenKm = Number((gpsMatch.lapKmPos + activeLeadIn).toFixed(3));
+          totalKm = freshLoopMeta.firstLapKm || lapKm + activeLeadIn;
+          nextTotalKm = totalKm;
+        }
+      } else if (hasCheckpointOffset) {
         const shifted = rawUdpKm - freshLoopMeta.checkpointOdometerOffsetKm!;
         if (freshLoopMeta.lap && freshLoopMeta.lapKm > 0 && shifted > freshLoopMeta.firstLapKm) {
           const lapKm = freshLoopMeta.lapKm;
@@ -396,26 +424,38 @@ export class ZwiftApiProvider {
       } else if (freshLoopMeta.lap && freshLoopMeta.lapKm > 0 && !inEventNow) {
         const lapKm = freshLoopMeta.lapKm;
         const activeLeadIn = freshLoopMeta.activeLeadInKm || freshLoopMeta.leadInFreeRideKm || 0;
-        if (freshLoopMeta.lapPhaseOffsetKm !== null) {
-          this.engine.setActiveLapMode(Math.max(2, freshLoopMeta.currentLap), false);
-          effectiveRiddenKm = Number(
-            ((((rawUdpKm + freshLoopMeta.lapPhaseOffsetKm) % lapKm) + lapKm) % lapKm).toFixed(3)
-          );
-          totalKm = lapKm;
-          nextTotalKm = lapKm;
-        } else if (rawUdpKm > freshLoopMeta.firstLapKm) {
-          const lapNum = 2 + Math.floor((rawUdpKm - freshLoopMeta.firstLapKm) / lapKm);
+        const pastFirstLap =
+          rawUdpKm > freshLoopMeta.firstLapKm &&
+          (watchedUdp.laps === undefined || watchedUdp.laps >= 1);
+        if (pastFirstLap) {
+          const lapNum = Math.max(2, (watchedUdp.laps ?? 1) + 1);
           this.engine.setActiveLapMode(lapNum, false);
-          effectiveRiddenKm = Number((((rawUdpKm - activeLeadIn) % lapKm + lapKm) % lapKm).toFixed(3));
+          if (freshLoopMeta.lapPhaseOffsetKm !== null) {
+            effectiveRiddenKm = Number(
+              ((((rawUdpKm + freshLoopMeta.lapPhaseOffsetKm) % lapKm) + lapKm) % lapKm).toFixed(3)
+            );
+          } else {
+            effectiveRiddenKm = Number((((rawUdpKm - activeLeadIn) % lapKm + lapKm) % lapKm).toFixed(3));
+          }
           totalKm = lapKm;
           nextTotalKm = lapKm;
         } else {
           this.engine.setActiveLapMode(1, true);
           totalKm = freshLoopMeta.firstLapKm;
           nextTotalKm = freshLoopMeta.firstLapKm;
+          if (freshLoopMeta.lapPhaseOffsetKm !== null) {
+            effectiveRiddenKm = Number(
+              Math.max(0, Math.min(totalKm, rawUdpKm + freshLoopMeta.lapPhaseOffsetKm)).toFixed(3)
+            );
+          }
         }
       } else {
         this.engine.setActiveLapMode(1, true);
+        if (freshLoopMeta.lapPhaseOffsetKm !== null && !inEventNow) {
+          effectiveRiddenKm = Number(
+            Math.max(0, Math.min(totalKm, rawUdpKm + freshLoopMeta.lapPhaseOffsetKm)).toFixed(3)
+          );
+        }
       }
       let routeProgressKm = effectiveRiddenKm;
       let routeProgressTotalKm = totalKm;
@@ -464,7 +504,11 @@ export class ZwiftApiProvider {
             power: watchedUdp.power ?? curWatching.state.power,
             speed: watchedUdp.speedKmh ?? curWatching.state.speed,
             heartrate: watchedUdp.heartrate ?? curWatching.state.heartrate,
-            cadence: watchedUdp.cadenceRpm ?? curWatching.state.cadence,
+            cadence:
+              watchedUdp.cadenceRpm !== undefined &&
+              (watchedUdp.cadenceRpm > 0 || (watchedUdp.power ?? 0) === 0)
+                ? watchedUdp.cadenceRpm
+                : curWatching.state.cadence,
             distanceKm: rawUdpKm,
             elapsedSec: watchedUdp.timeSec ?? curWatching.state.elapsedSec,
             grade: this.engine.getTelemetry().route.gradePct,
@@ -524,17 +568,24 @@ export class ZwiftApiProvider {
       }
     }
 
-    // Dead-reckon watched rider forward if their last sample is slightly behind real-time UDP (0.1..4s)
-    // so a 3s REST sample at 45 km/h doesn't lag 35m behind the live peloton!
+    // Only dead-reckon watched rider if their position is older than nearby UDP riders,
+    // capped at 1.5s so REST/UDP skew never creates a fake +10s gap ahead of the pack!
     if (
       wx !== undefined &&
       wz !== undefined &&
       this.watchedForwardVec &&
       wSpeedKmh > 5
     ) {
-      const ageSec = Math.max(0, Math.min(4, (now - watchedPosTs) / 1000));
-      if (ageSec > 0.15) {
-        const advanceCm = (wSpeedKmh / 3.6) * ageSec * 100;
+      const latestNearbyTs = allLive.reduce(
+        (mx, e) => (e.state.id !== watchedId && e.receivedAt > mx ? e.receivedAt : mx),
+        0
+      );
+      const skewSec =
+        latestNearbyTs > watchedPosTs
+          ? Math.max(0, Math.min(1.5, (latestNearbyTs - watchedPosTs) / 1000))
+          : 0;
+      if (skewSec > 0.25) {
+        const advanceCm = (wSpeedKmh / 3.6) * skewSec * 100;
         wx += this.watchedForwardVec.fx * advanceCm;
         wz += this.watchedForwardVec.fz * advanceCm;
       }
@@ -716,7 +767,11 @@ export class ZwiftApiProvider {
           power: watchedUdp.power ?? tel.watching.state.power,
           speed: watchedUdp.speedKmh ?? tel.watching.state.speed,
           heartrate: watchedUdp.heartrate ?? tel.watching.state.heartrate,
-          cadence: watchedUdp.cadenceRpm ?? tel.watching.state.cadence,
+          cadence:
+            watchedUdp.cadenceRpm !== undefined &&
+            (watchedUdp.cadenceRpm > 0 || (watchedUdp.power ?? 0) === 0)
+              ? watchedUdp.cadenceRpm
+              : tel.watching.state.cadence,
           draft: liveDraftPct,
           distanceKm:
             watchedUdp.distance !== undefined
@@ -2443,8 +2498,20 @@ export class ZwiftApiProvider {
             });
           }
         }
+        const curRoute = this.engine.getTelemetry().route;
+        const catalogRoute = curRoute.routeName
+          ? findZwiftRoute({ name: curRoute.routeName })
+          : null;
+        const catalogWorldName = (catalogRoute?.world || curRoute.worldName || '')
+          .replace(/\s*\(\d+\)\s*$/, '')
+          .trim()
+          .toLowerCase();
+        const catalogWorldId = catalogWorldName ? WORLD_ID_BY_NAME[catalogWorldName] : undefined;
+
         const resolvedWorld = profDetails?.worldId ?? cachedWorld?.worldId;
-        if (resolvedWorld) {
+        if (catalogWorldId) {
+          activeWorldId = catalogWorldId;
+        } else if (resolvedWorld) {
           activeWorldId = resolvedWorld;
         }
         watchedSubgroupId = profDetails?.eventSubgroupId ?? cachedWorld?.eventSubgroupId;
@@ -2456,9 +2523,32 @@ export class ZwiftApiProvider {
           fullName: watchedProf.fullName,
           weightKg: watchedProf.weightKg,
         };
-        const watchedPlayer = await this.fetchRelayPlayerState(activeWorldId, targetRiderId).catch(
+        let watchedPlayer = await this.fetchRelayPlayerState(activeWorldId, targetRiderId).catch(
           () => null
         );
+        // If the watched rider wasn't found in activeWorldId (even if profile worldId was stale), probe active Zwift worlds!
+        if (!watchedPlayer) {
+          const probeOrder = [
+            ...(resolvedWorld && resolvedWorld !== activeWorldId ? [resolvedWorld] : []),
+            13, 1, 9, 10, 11, 2, 3, 4, 5, 7, 8,
+          ];
+          for (const candidateWorld of probeOrder) {
+            if (candidateWorld === activeWorldId) continue;
+            const probe = await this.fetchRelayPlayerState(candidateWorld, targetRiderId).catch(
+              () => null
+            );
+            if (probe && (probe.id !== undefined || probe.distance !== undefined || probe.x !== undefined)) {
+              activeWorldId = candidateWorld;
+              watchedPlayer = probe;
+              this.riderWorldCache.set(targetRiderId, {
+                worldId: candidateWorld,
+                eventSubgroupId: watchedSubgroupId,
+                checkedAt: now,
+              });
+              break;
+            }
+          }
+        }
         if (
           watchedPlayer &&
           (watchedPlayer.id !== undefined ||
@@ -2532,6 +2622,10 @@ export class ZwiftApiProvider {
         if (!udpFresh && bestPlayer.altitudeM !== undefined) {
           this.engine.recordLiveElevation(rawRiddenKm, bestPlayer.altitudeM, athleteMeta.id);
         }
+        const gpsMatch =
+          bestPlayer.x !== undefined && bestPlayer.z !== undefined
+            ? this.engine.recordLiveGpsPosition(bestPlayer.x, bestPlayer.z, athleteMeta.id)
+            : null;
 
         if (liveSubgroupId > 0) {
           if (this.lastAutoResolvedSubgroupId !== liveSubgroupId) {
@@ -2553,7 +2647,26 @@ export class ZwiftApiProvider {
           !inEventNow &&
           freshLoopMeta.checkpointOdometerOffsetKm !== null;
 
-        if (hasCheckpointOffset) {
+        if (gpsMatch !== null) {
+          const lapKm = freshLoopMeta.lapKm || totalKm;
+          const activeLeadIn = freshLoopMeta.activeLeadInKm || freshLoopMeta.leadInFreeRideKm || 0;
+          const onLap2Plus =
+            freshLoopMeta.lap &&
+            ((bestPlayer.laps !== undefined && bestPlayer.laps >= 1) ||
+              (isWatchingOther && rawRiddenKm > lapKm) ||
+              rawRiddenKm > freshLoopMeta.firstLapKm);
+          if (onLap2Plus) {
+            this.engine.setActiveLapMode(Math.max(2, (bestPlayer.laps ?? 1) + 1), false);
+            effectiveRiddenKm = Number(gpsMatch.lapKmPos.toFixed(3));
+            totalKm = lapKm;
+            nextTotalKm = lapKm;
+          } else {
+            this.engine.setActiveLapMode(1, true);
+            effectiveRiddenKm = Number((gpsMatch.lapKmPos + activeLeadIn).toFixed(3));
+            totalKm = freshLoopMeta.firstLapKm || lapKm + activeLeadIn;
+            nextTotalKm = totalKm;
+          }
+        } else if (hasCheckpointOffset) {
           const shifted = rawRiddenKm - freshLoopMeta.checkpointOdometerOffsetKm!;
           if (freshLoopMeta.lap && freshLoopMeta.lapKm > 0 && shifted > freshLoopMeta.firstLapKm) {
             const lapKm = freshLoopMeta.lapKm;
@@ -2572,28 +2685,40 @@ export class ZwiftApiProvider {
         } else if (freshLoopMeta.lap && freshLoopMeta.lapKm > 0 && !inEventNow) {
           const lapKm = freshLoopMeta.lapKm;
           const activeLeadIn = freshLoopMeta.activeLeadInKm || freshLoopMeta.leadInFreeRideKm || 0;
-          if (freshLoopMeta.lapPhaseOffsetKm !== null) {
-            this.engine.setActiveLapMode(Math.max(2, freshLoopMeta.currentLap), false);
-            effectiveRiddenKm = Number(
-              ((((rawRiddenKm + freshLoopMeta.lapPhaseOffsetKm) % lapKm) + lapKm) % lapKm).toFixed(3)
-            );
-            totalKm = lapKm;
-            nextTotalKm = lapKm;
-          } else if (rawRiddenKm > freshLoopMeta.firstLapKm) {
-            const lapNum = 2 + Math.floor((rawRiddenKm - freshLoopMeta.firstLapKm) / lapKm);
+          const pastFirstLap =
+            rawRiddenKm > freshLoopMeta.firstLapKm &&
+            (bestPlayer.laps === undefined || bestPlayer.laps >= 1);
+          if (pastFirstLap) {
+            const lapNum = Math.max(2, (bestPlayer.laps ?? 1) + 1);
             this.engine.setActiveLapMode(lapNum, false);
-            effectiveRiddenKm = Number(
-              (((rawRiddenKm - activeLeadIn) % lapKm + lapKm) % lapKm).toFixed(3)
-            );
+            if (freshLoopMeta.lapPhaseOffsetKm !== null) {
+              effectiveRiddenKm = Number(
+                ((((rawRiddenKm + freshLoopMeta.lapPhaseOffsetKm) % lapKm) + lapKm) % lapKm).toFixed(3)
+              );
+            } else {
+              effectiveRiddenKm = Number(
+                (((rawRiddenKm - activeLeadIn) % lapKm + lapKm) % lapKm).toFixed(3)
+              );
+            }
             totalKm = lapKm;
             nextTotalKm = lapKm;
           } else {
             this.engine.setActiveLapMode(1, true);
             totalKm = freshLoopMeta.firstLapKm;
             nextTotalKm = freshLoopMeta.firstLapKm;
+            if (freshLoopMeta.lapPhaseOffsetKm !== null) {
+              effectiveRiddenKm = Number(
+                Math.max(0, Math.min(totalKm, rawRiddenKm + freshLoopMeta.lapPhaseOffsetKm)).toFixed(3)
+              );
+            }
           }
         } else {
           this.engine.setActiveLapMode(1, true);
+          if (freshLoopMeta.lapPhaseOffsetKm !== null && !inEventNow) {
+            effectiveRiddenKm = Number(
+              Math.max(0, Math.min(totalKm, rawRiddenKm + freshLoopMeta.lapPhaseOffsetKm)).toFixed(3)
+            );
+          }
         }
 
         let routeProgressKm = effectiveRiddenKm;
@@ -2629,9 +2754,11 @@ export class ZwiftApiProvider {
           : remainingKm;
 
         if (bestPlayer.climbing !== undefined || WORLD_NAMES[activeWorldId]) {
+          const curRouteName = this.engine.getTelemetry().route.routeName;
+          const catalogWorld = curRouteName ? findZwiftRoute({ name: curRouteName })?.world : undefined;
           this.engine.setRouteMeta({
             ...(bestPlayer.climbing !== undefined ? { climbingM: bestPlayer.climbing } : {}),
-            ...(WORLD_NAMES[activeWorldId] ? { worldName: WORLD_NAMES[activeWorldId] } : {}),
+            ...(!catalogWorld && WORLD_NAMES[activeWorldId] ? { worldName: WORLD_NAMES[activeWorldId] } : {}),
           });
         }
 

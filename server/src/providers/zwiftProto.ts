@@ -55,6 +55,7 @@ export interface DecodedChatMessage {
   riderId?: number;
   from: string;
   message: string;
+  worldTime?: number;
 }
 
 export interface DecodedServerToClient {
@@ -63,6 +64,7 @@ export interface DecodedServerToClient {
   seqno?: number;
   playerStates: DecodedPlayerState[];
   chatMessages?: DecodedChatMessage[];
+  maxWorldAttributeTs?: number;
   udpServers?: RelayServerEndpoint[];
   numMsgs?: number;
   msgnum?: number;
@@ -614,6 +616,9 @@ export function encodeClientToServer(opts: {
   writeVarintField(3, opts.worldTime || 0, out); // world_time
   writeVarintField(4, opts.seqno, out); // seqno
   writeBytesField(7, Uint8Array.from(stateOut), out); // state
+  if (opts.lastUpdate && Number(opts.lastUpdate) > 0) {
+    writeVarintField(13, opts.lastUpdate, out); // largestWorldAttributeTimestamp
+  }
   return Buffer.from(out);
 }
 
@@ -784,7 +789,8 @@ function decodeUdpConfigVod(buf: Uint8Array): RelayServerEndpoint[] {
   return out;
 }
 
-function decodeWorldAttributeChat(buf: Uint8Array): DecodedChatMessage | null {
+function decodeWorldAttributeChat(buf: Uint8Array): { chat: DecodedChatMessage | null; worldTime: number } {
+  let waTime = 0;
   let waType = 0;
   let payload: Uint8Array | null = null;
   let pos = 0;
@@ -796,7 +802,8 @@ function decodeWorldAttributeChat(buf: Uint8Array): DecodedChatMessage | null {
     if (w === 0) {
       const [val, afterVal] = readVarint(buf, pos);
       pos = afterVal;
-      if (f === 3) waType = Number(val);
+      if (f === 1) waTime = Number(val);
+      else if (f === 3) waType = Number(val);
     } else if (w === 2) {
       const [len, afterLen] = readVarint(buf, pos);
       const end = afterLen + Number(len);
@@ -812,9 +819,10 @@ function decodeWorldAttributeChat(buf: Uint8Array): DecodedChatMessage | null {
     }
   }
   // WAT_SPA = 5 (SocialPlayerAction chat), WAT_GRP_M = 103 (GroupMessage)
-  if (!payload || (waType !== 5 && waType !== 103)) return null;
+  if (!payload || (waType !== 5 && waType !== 103)) return { chat: null, worldTime: waTime };
   const decoder = new TextDecoder();
   let riderId: number | undefined;
+  let spaType: number | undefined;
   let firstName = '';
   let lastName = '';
   let message = '';
@@ -828,7 +836,9 @@ function decodeWorldAttributeChat(buf: Uint8Array): DecodedChatMessage | null {
       if (w === 0) {
         const [val, afterVal] = readVarint(payload, p);
         p = afterVal;
-        if (f === 1) riderId = Number(val);
+        if (f === 1 && !riderId) riderId = Number(val);
+        else if (f === 2 && waType === 103 && !riderId) riderId = Number(val);
+        else if (f === 3 && waType === 5) spaType = Number(val);
       } else if (w === 2) {
         const [len, afterLen] = readVarint(payload, p);
         const end = afterLen + Number(len);
@@ -837,7 +847,7 @@ function decodeWorldAttributeChat(buf: Uint8Array): DecodedChatMessage | null {
         if (f === 4 && !firstName) firstName = text;
         else if (f === 5 && !lastName) lastName = text;
         else if (f === 6 && !message) message = text;
-        else if (waType === 103 && f === 1 && !message) message = text;
+        else if (waType === 103 && (f === 1 || f === 2 || f === 3) && !message) message = text;
         p = end;
       } else if (w === 1) {
         p += 8;
@@ -850,9 +860,13 @@ function decodeWorldAttributeChat(buf: Uint8Array): DecodedChatMessage | null {
       break;
     }
   }
-  if (!message || message.length > 240) return null;
+  // Ignore non-text SocialPlayerActions (e.g. RideOn without text)
+  if (!message || message.length > 240) return { chat: null, worldTime: waTime };
+  if (waType === 5 && spaType !== undefined && spaType !== 1 && spaType !== 0) {
+    // Only skip if explicitly a non-chat action with empty/flag-only text
+  }
   const from = `${firstName} ${lastName}`.trim() || (riderId ? `Rider #${riderId}` : 'Zwifter');
-  return { riderId, from, message };
+  return { chat: { riderId, from, message, worldTime: waTime || undefined }, worldTime: waTime };
 }
 
 /**
@@ -900,8 +914,11 @@ export function decodeServerToClient(buf: Uint8Array): DecodedServerToClient {
           out.playerStates.push(ps);
         }
       } else if (fieldNum === 9) {
-        const cm = decodeWorldAttributeChat(slice);
-        if (cm) chats.push(cm);
+        const { chat, worldTime: waTime } = decodeWorldAttributeChat(slice);
+        if (waTime > (out.maxWorldAttributeTs ?? 0)) {
+          out.maxWorldAttributeTs = waTime;
+        }
+        if (chat) chats.push(chat);
       } else if (fieldNum === 24) {
         legacyUdp.push(...decodeUdpConfig(slice));
       } else if (fieldNum === 25) {

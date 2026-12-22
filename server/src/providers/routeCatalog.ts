@@ -2,6 +2,12 @@ import { routes, segments } from 'zwift-data';
 import { routes as routeStreams, segments as segmentStreams } from 'zwift-data/streams';
 import type { RouteElevationPoint, RouteSegmentInfo } from '../types.js';
 
+export interface RouteGpsPoint {
+  km: number;
+  eastM: number;
+  northM: number;
+}
+
 export interface ResolvedZwiftRoute {
   id: number;
   name: string;
@@ -18,6 +24,7 @@ export interface ResolvedZwiftRoute {
   leadInProfile?: RouteElevationPoint[];
   leadInEndSegments?: RouteSegmentInfo[];
   baselineProfile: RouteElevationPoint[];
+  gpsTrack?: RouteGpsPoint[];
 }
 
 const segmentBySlug = new Map(segments.map((s) => [s.slug, s]));
@@ -598,6 +605,51 @@ function buildRealProfileFromStream(
   };
 }
 
+function buildGpsTrackFromStream(
+  slug: string,
+  totalKm: number,
+  leadInKm: number,
+  includesLeadIn: boolean
+): RouteGpsPoint[] | undefined {
+  const stream = routeStreamMap[slug];
+  const dist = stream?.distance;
+  const latlng = stream?.latlng;
+  if (!dist?.length || !latlng?.length) return undefined;
+
+  const n = Math.min(dist.length, latlng.length);
+  if (n < 10) return undefined;
+
+  const [lat0, lng0] = latlng[0];
+  const cosLat = Math.cos((lat0 * Math.PI) / 180);
+  const maxStreamM = dist[n - 1] || totalKm * 1000;
+  const fullCourseKm = totalKm + (includesLeadIn ? leadInKm : 0);
+  const fromM = includesLeadIn ? (leadInKm / fullCourseKm) * maxStreamM : 0;
+  const toM = maxStreamM;
+
+  const targetCount = 260;
+  const pts: RouteGpsPoint[] = [];
+  let cursor = 0;
+
+  for (let i = 0; i <= targetCount; i++) {
+    const frac = i / targetCount;
+    const targetM = fromM + (toM - fromM) * frac;
+    while (cursor < n - 2 && dist[cursor + 1] < targetM) cursor++;
+    const d0 = dist[cursor];
+    const d1 = dist[cursor + 1] ?? d0 + 1;
+    const t = d1 > d0 ? Math.max(0, Math.min(1, (targetM - d0) / (d1 - d0))) : 0;
+    const [la0, ln0] = latlng[cursor];
+    const [la1, ln1] = latlng[cursor + 1] ?? latlng[cursor];
+    const lat = la0 + t * (la1 - la0);
+    const lng = ln0 + t * (ln1 - ln0);
+    const eastM = Number(((lng - lng0) * 111320 * cosLat).toFixed(2));
+    const northM = Number(((lat - lat0) * 111320).toFixed(2));
+    const km = Number((totalKm * frac).toFixed(4));
+    pts.push({ km, eastM, northM });
+  }
+
+  return pts;
+}
+
 // Curated sprint/KOM segments for routes where zwift-data@2.1.2 left segmentsOnRoute empty
 // (e.g. 2025/2026 France Normandy expansion routes like Croissant & Bon Voyage).
 // Coordinates are LAP-relative (0..lapKm); buildRouteWithLeadIn automatically shifts them by +leadInKm on Lap 1!
@@ -769,7 +821,7 @@ const SUPPLEMENTAL_SEGMENT_ARCHES: Record<
   { start: [number, number]; end: [number, number] }
 > = {
   'champions-sprint': { start: [55.638435, -5.218676], end: [55.636632, -5.218677] },
-  'the-clyde-kicker': { start: [55.639948, -5.220472], end: [55.640736, -5.217095] },
+  'the-clyde-kicker': { start: [55.64065, -5.220532], end: [55.640736, -5.215772] },
   'sasquatch-sprint-rev': { start: [-11.709237, 166.981072], end: [-11.710954, 166.979302] },
   'sasquatch-sprint': { start: [-11.710954, 166.979302], end: [-11.709237, 166.981072] },
   'stoneway-sprint': { start: [-11.706834, 166.932524], end: [-11.708575, 166.935539] },
@@ -1500,6 +1552,9 @@ export function findZwiftRoute(query: {
   const realProfile = match.slug
     ? buildRealProfileFromStream(match.slug, totalKm, leadInKm, includesLeadIn)
     : null;
+  const gpsTrack = match.slug
+    ? buildGpsTrackFromStream(match.slug, totalKm, leadInKm, includesLeadIn)
+    : undefined;
 
   return {
     id: match.id ?? 0,
@@ -1521,5 +1576,6 @@ export function findZwiftRoute(query: {
     leadInEndSegments: curated?.finishArchInLeadIn ? [curated.finishArchInLeadIn] : undefined,
     baselineProfile:
       realProfile?.lapProfile ?? buildBaselineProfile(totalKm, elevationM, allSegments),
+    gpsTrack,
   };
 }

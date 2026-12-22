@@ -218,6 +218,8 @@ export class ZwiftGameRelay {
   private udpRxSeq = 0;
   private protoSeq = 1;
   private lastWorldTime = 0;
+  private lastWorldAttributeTs = 0;
+  private lastTcpHeartbeatAt = 0;
   private worldTimeOffset: number | null = null;
   private udpSynced = false;
   private udpConnected = false;
@@ -696,7 +698,11 @@ export class ZwiftGameRelay {
       tcp.on('close', () => {
         if (this.status.enabled && this.tcpSocket === tcp) {
           this.tcpSocket = null;
-          this.scheduleReconnect(3000);
+          // Only trigger a full session reconnect if UDP is also silent; otherwise keep streaming UDP!
+          const udpAlive = this.udpLastRxAt > 0 && Date.now() - this.udpLastRxAt < 15_000;
+          if (!udpAlive) {
+            this.scheduleReconnect(3000);
+          }
         }
       });
     }
@@ -826,6 +832,9 @@ export class ZwiftGameRelay {
           this.sendHeartbeat();
         }
       }
+      if (msg.maxWorldAttributeTs && msg.maxWorldAttributeTs > this.lastWorldAttributeTs) {
+        this.lastWorldAttributeTs = msg.maxWorldAttributeTs;
+      }
 
       // If TCP ServerToClient pushed per-world UDP 3024 server pools, switch UDP onto the exact spatial shard!
       if (msg.udpServers && msg.udpServers.length > 0) {
@@ -887,6 +896,7 @@ export class ZwiftGameRelay {
       yRaw: this.watchingPos.yRaw,
       z: this.watchingPos.z,
       f19: this.watchingPos.f19,
+      lastUpdate: this.lastWorldAttributeTs || undefined,
     });
   }
 
