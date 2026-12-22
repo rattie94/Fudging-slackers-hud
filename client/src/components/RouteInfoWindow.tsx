@@ -960,13 +960,13 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       style={{
         opacity: theme.windowOpacity,
         backgroundColor: rootBg,
-        border: theme.showBorders ? `1px solid ${theme.borderColor}88` : 'none',
-        boxShadow: useSolidBg ? `0 0 20px ${theme.borderColor}25` : 'none',
+        border: theme.showBorders ? `1px solid ${theme.borderColor}55` : 'none',
+        boxShadow: useSolidBg ? '0 10px 30px rgba(0, 0, 0, 0.28)' : 'none',
       }}
     >
       {/* Sleek Auto-Hide Hover Titlebar (drag-region ONLY on left title so buttons ALWAYS click cleanly!) */}
       <div
-        className={`absolute top-0 left-0 right-0 z-40 items-center justify-between bg-gradient-to-r from-[#260b33]/95 via-[#180720]/95 to-[#260b33]/95 px-3 py-1 border-b border-pink-500/40 ${controlsVisibility}`}
+        className={`absolute top-0 left-0 right-0 z-40 items-center justify-between bg-[#0e1118]/92 px-3 py-1.5 border-b border-white/10 backdrop-blur-md ${controlsVisibility}`}
       >
         <div
           className={`flex items-center gap-2 flex-1 min-w-0 pr-2 ${
@@ -981,7 +981,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
         <div className="flex items-center gap-1.5 no-drag shrink-0">
           {/* Quick 1-click Profile Size presets (S / M / L / XL) */}
           <div
-            className="inline-flex items-center rounded border border-pink-500/35 bg-black/40 p-0.5"
+            className="inline-flex items-center rounded-md border border-white/10 bg-black/30 p-0.5"
             title="Profile Height Size (or drag any window edge to resize)"
           >
             {(
@@ -1000,8 +1000,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                   onClick={() => update('profileHeightPx', preset.px)}
                   className={`no-drag cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-black transition ${
                     active
-                      ? 'bg-pink-500 text-white shadow-[0_0_8px_rgba(255,31,142,0.75)]'
-                      : 'text-zinc-300 hover:bg-white/15 hover:text-white'
+                      ? 'bg-amber-400/15 text-amber-100'
+                      : 'text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100'
                   }`}
                 >
                   {preset.label}
@@ -1015,8 +1015,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             title="Switch between Individual Rider pins and Peloton Groups pins"
             className={`no-drag cursor-pointer inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-bold transition border ${
               settings.useGroupsView
-                ? 'bg-amber-500/25 border-amber-400 text-amber-200'
-                : 'bg-pink-500/15 border-pink-400/50 text-pink-200 hover:bg-pink-500/25'
+                ? 'bg-amber-500/10 border-amber-400/35 text-amber-100'
+                : 'bg-white/[0.04] border-white/10 text-zinc-300 hover:bg-white/[0.08]'
             }`}
           >
             <Users className="h-3 w-3 shrink-0" />
@@ -1035,7 +1035,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             className={`no-drag cursor-pointer inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-bold transition border ${
               sprintEditorOpen || markedStartKm !== null
                 ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200 shadow-[0_0_8px_rgba(52,211,153,0.45)]'
-                : 'bg-amber-500/15 border-amber-400/50 text-amber-200 hover:bg-amber-500/25'
+                : 'bg-white/[0.04] border-white/10 text-zinc-300 hover:bg-white/[0.08]'
             }`}
           >
             <Pencil className="h-3 w-3 shrink-0" />
@@ -1542,25 +1542,50 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             standaloneWindow && isElectron ? 'drag-region' : ''
           }`}
         >
-          {/* Gradient-colored polygon slices */}
-          {renderPts.slice(0, -1).map((p, idx) => {
-            const next = renderPts[idx + 1];
-            const x1 = toX(p.km);
-            const x2 = toX(next.km);
-            const y1 = toY(p.alt);
-            const y2 = toY(next.alt);
-            const fillColor = gradeToColor(next.grade, settings.gradientScheme);
-            return (
-              <polygon
-                key={idx}
-                points={`${x1},${H} ${x1},${y1} ${x2},${y2} ${x2},${H}`}
-                fill={fillColor}
-                fillOpacity={settings.gradientOpacity}
-                stroke={fillColor}
-                strokeWidth="0.6"
-              />
-            );
-          })}
+          <defs>
+            <linearGradient
+              id="fs-elevation-fill"
+              gradientUnits="userSpaceOnUse"
+              x1="0"
+              y1="0"
+              x2={W}
+              y2="0"
+            >
+              {Array.from({ length: 17 }, (_, index) => {
+                const pointIndex = Math.round((index * (renderPts.length - 1)) / 16);
+                const point = renderPts[pointIndex];
+                return (
+                  <stop
+                    key={index}
+                    offset={`${(index / 16) * 100}%`}
+                    stopColor={gradeToColor(point.grade, settings.gradientScheme)}
+                  />
+                );
+              })}
+            </linearGradient>
+            <linearGradient
+              id="fs-elevation-fade"
+              gradientUnits="userSpaceOnUse"
+              x1="0"
+              y1="0"
+              x2="0"
+              y2={H}
+            >
+              <stop offset="0%" stopColor="white" />
+              <stop offset="100%" stopColor="white" stopOpacity="0.35" />
+            </linearGradient>
+            <mask id="fs-elevation-mask" maskContentUnits="userSpaceOnUse">
+              <rect x="0" y="0" width={W} height={H} fill="url(#fs-elevation-fade)" />
+            </mask>
+          </defs>
+          <path
+            d={`M ${toX(renderPts[0].km)} ${H} L ${renderPts
+              .map((point) => `${toX(point.km)} ${toY(point.alt)}`)
+              .join(' L ')} L ${toX(renderPts[renderPts.length - 1].km)} ${H} Z`}
+            fill="url(#fs-elevation-fill)"
+            fillOpacity={settings.gradientOpacity}
+            mask="url(#fs-elevation-mask)"
+          />
 
           {/* Horizontal Max Elevation Reference Line (Photo 4 thin white line) */}
           {settings.showMaxElevation && (

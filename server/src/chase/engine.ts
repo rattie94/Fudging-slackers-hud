@@ -445,7 +445,11 @@ export class ChaseEngine {
     climbingM: number;
     gradePct: number;
     currentAltM?: number;
+    routeProgressKm: number | null;
+    routeProgressTotalKm: number | null;
     lapSegments: RouteSegmentInfo[];
+    leadInSegments: RouteSegmentInfo[];
+    leadInProfile: RouteElevationPoint[];
     leadInEndSegments: RouteSegmentInfo[];
     lapProfile: RouteElevationPoint[];
     segments: RouteSegmentInfo[];
@@ -465,7 +469,11 @@ export class ChaseEngine {
     lastCheckpointAtMs: 0,
     climbingM: 12,
     gradePct: 0.0,
+    routeProgressKm: null,
+    routeProgressTotalKm: null,
     lapSegments: [],
+    leadInSegments: [],
+    leadInProfile: [],
     leadInEndSegments: [],
     lapProfile: [],
     segments: [],
@@ -829,7 +837,6 @@ export class ChaseEngine {
     }
     next.gapSec = Math.max(-600, next.gapSec);
     next.courseKm = Math.max(0, next.courseKm);
-    if (patch.courseKm !== undefined && next.courseKmLocked) { next.courseTotalKm = Math.max(1, next.courseKm); }
     next.speedKmh = Math.max(0, Math.min(95, next.speedKmh));
     next.powerW = Math.max(0, Math.min(2000, next.powerW));
     this.config = next;
@@ -1472,6 +1479,12 @@ export class ChaseEngine {
     this.routeMeta = { ...this.routeMeta, ...patch };
   }
 
+  public setRouteProgress(riddenKm: number, totalKm: number) {
+    if (!Number.isFinite(riddenKm) || !Number.isFinite(totalKm) || totalKm <= 0) return;
+    this.routeMeta.routeProgressKm = Math.max(0, Math.min(totalKm, riddenKm));
+    this.routeMeta.routeProgressTotalKm = totalKm;
+  }
+
   public getRouteLoopMeta() {
     const activeLeadIn = this.routeMeta.activeLeadInKm || this.routeMeta.leadInFreeRideKm || 0;
     return {
@@ -1517,7 +1530,10 @@ export class ChaseEngine {
         this.routeMeta.lapSegments,
         wantLeadIn ? desiredLeadIn : 0,
         wantLeadIn ? this.routeMeta.activeLeadInElevM : 0,
-        wantLeadIn ? this.routeMeta.leadInEndSegments : []
+        wantLeadIn ? this.routeMeta.leadInEndSegments : [],
+        wantLeadIn ? this.routeMeta.leadInSegments : [],
+        wantLeadIn ? this.routeMeta.leadInProfile : [],
+        this.routeMeta.leadInKm
       );
       this.routeMeta.elevationProfile = built.elevationProfile;
       const customSegs = this.store?.getCustomRouteSegments(this.routeMeta.routeName);
@@ -1573,7 +1589,10 @@ export class ChaseEngine {
         this.routeMeta.lapSegments,
         wantLeadIn ? this.routeMeta.activeLeadInKm : 0,
         wantLeadIn ? this.routeMeta.activeLeadInElevM : 0,
-        wantLeadIn ? this.routeMeta.leadInEndSegments : []
+        wantLeadIn ? this.routeMeta.leadInEndSegments : [],
+        wantLeadIn ? this.routeMeta.leadInSegments : [],
+        wantLeadIn ? this.routeMeta.leadInProfile : [],
+        this.routeMeta.leadInKm
       );
       this.routeMeta.segments = built.segments;
     } else {
@@ -1650,6 +1669,8 @@ export class ChaseEngine {
       this.routeMeta.activeLeadInKm = effectiveLeadIn;
       this.routeMeta.activeLeadInElevM = effectiveLeadInElev;
       this.routeMeta.lapSegments = resolved.segments;
+      this.routeMeta.leadInSegments = resolved.leadInSegments ?? [];
+      this.routeMeta.leadInProfile = resolved.leadInProfile ?? [];
       this.routeMeta.leadInEndSegments = resolved.leadInEndSegments ?? [];
       this.routeMeta.lapProfile = resolved.baselineProfile;
 
@@ -1660,12 +1681,19 @@ export class ChaseEngine {
         this.routeMeta.elevationProfile.length === 0
       ) {
         this.routeMeta.currentLap = 1;
+        if (!sameRoute || isManualOverride) {
+          this.routeMeta.routeProgressKm = null;
+          this.routeMeta.routeProgressTotalKm = null;
+        }
         const built = buildRouteWithLeadIn(
           resolved.baselineProfile,
           resolved.segments,
           effectiveLeadIn,
           effectiveLeadInElev,
-          resolved.leadInEndSegments
+          resolved.leadInEndSegments,
+          resolved.leadInSegments,
+          resolved.leadInProfile,
+          resolved.leadInKm
         );
         this.routeMeta.elevationProfile = built.elevationProfile;
         const customSegs = this.store?.getCustomRouteSegments(resolved.name);
@@ -1692,9 +1720,13 @@ export class ChaseEngine {
         const customSegs = this.store?.getCustomRouteSegments(query.name);
         this.routeMeta.segments = customSegs ?? [];
         this.routeMeta.lapSegments = [];
+        this.routeMeta.leadInSegments = [];
+        this.routeMeta.leadInProfile = [];
         this.routeMeta.leadInEndSegments = [];
         this.routeMeta.elevationProfile = [];
         this.routeMeta.lapProfile = [];
+        this.routeMeta.routeProgressKm = null;
+        this.routeMeta.routeProgressTotalKm = null;
         this.routeMeta.lap = false;
         this.routeMeta.lapKm = 0;
         this.routeMeta.leadInKm = 0;
@@ -2687,10 +2719,28 @@ export class ChaseEngine {
   }
 
   private buildRouteTelemetry(): RouteTelemetry {
-    const totalKm = Math.max(0.1, this.config.courseTotalKm);
-    const remainingKm = Math.max(0, this.config.courseKm);
-    const riddenKm = Math.max(0, Number((totalKm - remainingKm).toFixed(2)));
-    const progressPct = Math.min(100, Math.max(0, Number(((riddenKm / totalKm) * 100).toFixed(1))));
+    const profileEndKm =
+      this.routeMeta.elevationProfile[this.routeMeta.elevationProfile.length - 1]?.km;
+    const totalKm = Math.max(
+      0.1,
+      this.routeMeta.routeProgressTotalKm ??
+        profileEndKm ??
+        this.config.courseTotalKm
+    );
+    const riddenKm = Math.max(
+      0,
+      Number(
+        (
+          this.routeMeta.routeProgressKm ??
+          totalKm - Math.max(0, this.config.courseKm)
+        ).toFixed(3)
+      )
+    );
+    const remainingKm = Math.max(0, Number((totalKm - riddenKm).toFixed(3)));
+    const progressPct = Math.min(
+      100,
+      Math.max(0, Number(((riddenKm / totalKm) * 100).toFixed(1)))
+    );
     const safeSpeed = Math.max(5, this.config.speedKmh);
     const expectedFinishSec = remainingKm > 0 ? Math.round((remainingKm / safeSpeed) * 3600) : 0;
 
@@ -2707,14 +2757,14 @@ export class ChaseEngine {
     const showingLeadIn =
       this.routeMeta.currentLap <= 1 && (this.routeMeta.activeLeadInKm ?? 0) >= 0.05;
     const displayedLeadInKm = showingLeadIn
-      ? Number(this.routeMeta.activeLeadInKm.toFixed(2))
+      ? Number(this.routeMeta.activeLeadInKm.toFixed(3))
       : 0;
     const isInLeadIn = displayedLeadInKm > 0 && riddenKm < displayedLeadInKm;
 
     return {
       worldName: this.routeMeta.worldName,
       routeName: this.routeMeta.routeName,
-      totalKm: Number(totalKm.toFixed(2)),
+      totalKm: Number(totalKm.toFixed(3)),
       riddenKm,
       remainingKm: Number(remainingKm.toFixed(2)),
       leadInKm: displayedLeadInKm,
@@ -2728,7 +2778,12 @@ export class ChaseEngine {
       progressPct,
       elevationProfile: this.routeMeta.elevationProfile,
       segments: this.routeMeta.segments,
-      nextSprint: this.computeNextSegment('sprint', riddenKm, totalKm, this.config.speedKmh),
+      nextSprint: this.computeNextSegment(
+        'sprint',
+        riddenKm,
+        totalKm,
+        this.config.speedKmh
+      ),
       nextClimb: this.computeNextSegment('climb', riddenKm, totalKm, this.config.speedKmh),
     };
   }

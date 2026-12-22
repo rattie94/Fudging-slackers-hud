@@ -101,7 +101,7 @@ export const PanelAppearanceBar: React.FC<PanelAppearanceBarProps> = ({
   ];
 
   return (
-    <div className="no-drag rounded-xl border border-pink-500/50 bg-[#120616]/98 px-3 py-2 text-[11px] text-zinc-200 shadow-2xl space-y-2">
+    <div className="no-drag rounded-xl border border-white/10 bg-[#101219]/98 px-3 py-2.5 text-[11px] text-zinc-200 shadow-xl space-y-2">
       {/* Row 1: FS Theme Presets + No BG + Reset */}
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex flex-wrap items-center gap-1">
@@ -118,7 +118,7 @@ export const PanelAppearanceBar: React.FC<PanelAppearanceBarProps> = ({
                 })
               }
               title={`Apply ${preset.name} colors`}
-              className="cursor-pointer inline-flex items-center gap-1 rounded-md border border-pink-500/35 bg-[#1b0924] px-2 py-0.5 text-[10px] font-semibold text-zinc-100 hover:border-amber-400 transition"
+              className="cursor-pointer inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-zinc-300 hover:border-amber-400/40 hover:bg-amber-500/10 transition"
             >
               <span
                 className="h-2.5 w-2.5 rounded-full"
@@ -140,7 +140,7 @@ export const PanelAppearanceBar: React.FC<PanelAppearanceBarProps> = ({
               className={`cursor-pointer inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase transition ${
                 alwaysOnTop
                   ? 'border-amber-400 bg-amber-500/20 text-amber-300'
-                  : 'border-pink-500/35 bg-[#1b0924] text-zinc-300 hover:border-amber-400'
+                  : 'border-white/10 bg-white/[0.04] text-zinc-400 hover:border-white/20'
               }`}
             >
               {alwaysOnTop ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
@@ -153,7 +153,7 @@ export const PanelAppearanceBar: React.FC<PanelAppearanceBarProps> = ({
             className={`cursor-pointer rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase transition ${
               noBg
                 ? 'border-amber-400 bg-amber-500/20 text-amber-300'
-                : 'border-pink-500/35 bg-[#1b0924] text-zinc-200 hover:border-amber-400'
+                : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:border-white/20'
             }`}
           >
             {noBg ? 'No BG: ON' : 'No BG'}
@@ -162,7 +162,7 @@ export const PanelAppearanceBar: React.FC<PanelAppearanceBarProps> = ({
             type="button"
             onClick={onReset}
             title="Reset Appearance"
-            className="cursor-pointer inline-flex items-center gap-1 rounded-md border border-pink-500/35 bg-[#1b0924] px-2 py-0.5 text-[10px] font-semibold text-zinc-200 hover:border-pink-400 hover:text-white"
+            className="cursor-pointer inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-zinc-300 hover:border-white/20 hover:text-white"
           >
             <RotateCcw className="h-3 w-3" />
             Reset
@@ -171,7 +171,7 @@ export const PanelAppearanceBar: React.FC<PanelAppearanceBarProps> = ({
       </div>
 
       {/* Row 2: BG Opacity + HUD Opacity sliders */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-pink-500/25">
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-white/10">
         <label className="inline-flex items-center gap-2 font-mono-tabular">
           <span className="uppercase tracking-wider text-amber-300 font-bold text-[10px]">
             BG Opacity: {theme.bgOpacity}%
@@ -204,7 +204,7 @@ export const PanelAppearanceBar: React.FC<PanelAppearanceBarProps> = ({
       </div>
 
       {/* Row 3: Selectable Color Target + Native Pickers + 16-Swatch Palette Bar */}
-      <div className="space-y-1.5 pt-1 border-t border-pink-500/25">
+      <div className="space-y-1.5 pt-1 border-t border-white/10">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             {slotLabels.map((s) => (
@@ -213,8 +213,8 @@ export const PanelAppearanceBar: React.FC<PanelAppearanceBarProps> = ({
                 onClick={() => setActiveSlot(s.key)}
                 className={`cursor-pointer inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 transition ${
                   activeSlot === s.key
-                    ? 'border-amber-400 bg-pink-500/20 text-amber-200'
-                    : 'border-pink-500/25 bg-[#1b0924] text-zinc-300 hover:border-pink-400'
+                    ? 'border-amber-400/45 bg-amber-500/10 text-amber-100'
+                    : 'border-white/10 bg-white/[0.04] text-zinc-400 hover:border-white/20'
                 }`}
               >
                 <span className="uppercase text-[10px] font-bold">{s.label}</span>
@@ -255,8 +255,8 @@ export const PanelAppearanceBar: React.FC<PanelAppearanceBarProps> = ({
         </div>
 
         {/* 1-Click Color Swatch Palette Strip for the selected slot */}
-        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-black/40 border border-pink-500/25 px-2 py-1">
-          <span className="text-[9px] font-extrabold uppercase tracking-wider text-pink-300 mr-1">
+        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-black/30 border border-white/10 px-2 py-1">
+          <span className="text-[9px] font-bold uppercase tracking-wider text-zinc-400 mr-1">
             {slotLabels.find((s) => s.key === activeSlot)?.label}:
           </span>
           {FS_COLOR_SWATCHES.map((hex) => (

@@ -218,7 +218,7 @@ export function App() {
     }
   }, [isElectron, panelParam, modalOpen, panelsMenuOpen, dockStyleOpen, clickThrough]);
 
-  // Global hotkeys: â†‘/â†“ nudge gap, Space pause/resume
+  // Global hotkeys: arrow keys nudge the gap, Space pauses or resumes.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -278,7 +278,7 @@ export function App() {
               className="pt-2 border-t border-white/10 space-y-2"
             >
               <label className="block text-[11px] text-zinc-400">
-                Using Android / Tablet? Enter your PC or Mac&apos;s HUD Server URL (from Settings â†’ General):
+                Using Android or a tablet? Enter your PC or Mac&apos;s HUD Server URL from Settings &gt; General:
               </label>
               <div className="flex gap-2">
                 <input
@@ -590,10 +590,10 @@ export function App() {
 
         {/* Android / Mobile Handlebar Remote Bar (large sweat/glove-friendly FS controls when on mobile/browser) */}
         {!isElectron && (
-          <div className="rounded-2xl border border-pink-500/45 bg-gradient-to-r from-[#22092e]/95 via-[#15061c]/95 to-[#22092e]/95 p-2.5 shadow-[0_0_20px_rgba(255,31,142,0.22)]">
-            <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-widest text-amber-300 mb-2 px-1">
+          <div className="rounded-xl border border-white/10 bg-[#0e1118]/90 p-2.5 shadow-[0_10px_30px_rgba(0,0,0,0.28)]">
+            <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-400 mb-2 px-1">
               <span>FS HANDLEBAR REMOTE</span>
-              <span className="font-mono-tabular text-pink-300">
+              <span className="font-mono-tabular font-medium text-zinc-300">
                 {Math.round(telemetry.watching.state.power)}W • W&apos; {Math.round(telemetry.tactical?.wPrimePct ?? 100)}% • Draft {(telemetry.tactical?.draftSavedKj ?? 0).toFixed(0)}kJ
               </span>
             </div>
@@ -607,38 +607,38 @@ export function App() {
                     body: JSON.stringify({ action: 'rotate' }),
                   });
                 }}
-                className="cursor-pointer rounded-xl border border-pink-400 bg-pink-600/80 py-2.5 text-xs font-black uppercase text-white active:scale-95 transition"
+                className="cursor-pointer rounded-lg border border-pink-400/30 bg-pink-500/10 py-2.5 text-xs font-semibold uppercase text-pink-100 hover:bg-pink-500/15 active:scale-[0.98] transition"
               >
                 TTT Rotate
               </button>
               <button
                 type="button"
                 onClick={() => void sendAction('nudge', -5)}
-                className="cursor-pointer rounded-xl border border-amber-400/70 bg-amber-500/20 py-2.5 text-xs font-black uppercase text-amber-200 active:scale-95 transition"
+                className="cursor-pointer rounded-lg border border-white/10 bg-white/[0.04] py-2.5 text-xs font-semibold uppercase text-zinc-200 hover:border-amber-400/30 hover:bg-amber-500/10 active:scale-[0.98] transition"
               >
                 Gap -5s
               </button>
               <button
                 type="button"
                 onClick={() => void sendAction('nudge', 5)}
-                className="cursor-pointer rounded-xl border border-amber-400/70 bg-amber-500/20 py-2.5 text-xs font-black uppercase text-amber-200 active:scale-95 transition"
+                className="cursor-pointer rounded-lg border border-white/10 bg-white/[0.04] py-2.5 text-xs font-semibold uppercase text-zinc-200 hover:border-amber-400/30 hover:bg-amber-500/10 active:scale-[0.98] transition"
               >
                 Gap +5s
               </button>
               <button
                 type="button"
                 onClick={() => void setWatchTarget('self')}
-                className="cursor-pointer rounded-xl border border-fuchsia-400/60 bg-fuchsia-500/20 py-2.5 text-xs font-black uppercase text-fuchsia-200 active:scale-95 transition"
+                className="cursor-pointer rounded-lg border border-white/10 bg-white/[0.04] py-2.5 text-xs font-semibold uppercase text-zinc-200 hover:border-fuchsia-400/30 hover:bg-fuchsia-500/10 active:scale-[0.98] transition"
               >
                 Watch Me
               </button>
               <button
                 type="button"
                 onClick={() => updatePrefs({ voiceCallouts: !prefs.voiceCallouts })}
-                className={`cursor-pointer rounded-xl border py-2.5 text-xs font-black uppercase active:scale-95 transition ${
+                className={`cursor-pointer rounded-lg border py-2.5 text-xs font-semibold uppercase active:scale-[0.98] transition ${
                   prefs.voiceCallouts
-                    ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
-                    : 'border-pink-500/40 bg-black/40 text-zinc-300'
+                          ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200'
+                          : 'border-white/10 bg-white/[0.04] text-zinc-400'
                 }`}
               >
                 Voice {prefs.voiceCallouts ? 'ON' : 'OFF'}
@@ -646,7 +646,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => void exportDiscordRaceCard(telemetry)}
-                className="cursor-pointer rounded-xl border border-amber-300 bg-gradient-to-r from-pink-600 to-amber-500 py-2.5 text-xs font-black uppercase text-white active:scale-95 transition"
+                className="cursor-pointer rounded-lg border border-pink-400/30 bg-gradient-to-r from-pink-500/15 to-amber-500/15 py-2.5 text-xs font-semibold uppercase text-zinc-100 hover:from-pink-500/20 hover:to-amber-500/20 active:scale-[0.98] transition"
               >
                 Race Card
               </button>

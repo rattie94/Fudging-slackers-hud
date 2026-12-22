@@ -84,7 +84,7 @@ export const FsLogoMark: React.FC<{ size?: 'sm' | 'md' }> = ({ size = 'md' }) =>
       <img
         src="/fs-logo.png"
         alt="FS"
-        className={`${imgCls} object-contain drop-shadow-[0_0_8px_rgba(255,31,142,0.55)]`}
+        className={`${imgCls} object-contain drop-shadow-[0_0_5px_rgba(255,31,142,0.3)]`}
         draggable={false}
       />
       <div className={`flex flex-col leading-[1.08] font-extrabold tracking-[0.06em] text-white uppercase ${subCls}`}>
@@ -195,10 +195,10 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
       <div
         style={{
           backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
-          borderColor: theme.showBorders ? `${theme.borderColor}cc` : 'transparent',
-          boxShadow: noBg ? 'none' : `0 0 20px ${theme.borderColor}45`,
+          borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent',
+          boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.3)',
         }}
-        className={`flex flex-nowrap items-center justify-between gap-2 rounded-2xl border px-3.5 py-2 transition-opacity duration-200 ${
+        className={`flex flex-nowrap items-center justify-between gap-2 rounded-xl border px-3 py-1.5 transition-opacity duration-200 ${
           isElectron ? 'drag-region' : ''
         } ${autoHideActive ? 'opacity-20 hover:opacity-100 group-hover:opacity-100' : 'opacity-100'}`}
       >
@@ -209,12 +209,12 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
           title={statusText}
           style={{
             color: theme.accentColor,
-            borderColor: `${theme.accentColor}40`,
+            borderColor: 'rgba(255,255,255,0.1)',
             textShadow,
           }}
-          className="min-w-0 truncate rounded bg-amber-500/10 border px-2 py-0.5 text-xs font-bold tracking-tight"
+          className="min-w-0 truncate rounded-md border bg-white/[0.035] px-2 py-0.5 text-[11px] font-semibold tracking-tight"
         >
-          {statusText}
+          {statusLabel}
         </div>
       </div>
 
@@ -225,9 +225,9 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
             type="button"
             onClick={onOpenSettingsHub}
             title={`New update v${availableUpdateVersion} available — click to download & install through the HUD`}
-            className="cursor-pointer inline-flex items-center gap-1 rounded-lg border border-emerald-400 bg-emerald-500/25 px-2 py-1 text-[11px] font-black text-emerald-200 hover:bg-emerald-500/40 transition animate-pulse shrink-0"
+            className="cursor-pointer inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-2 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/20 transition shrink-0"
           >
-            <span>â¬† v{availableUpdateVersion}</span>
+            <span>Update v{availableUpdateVersion}</span>
           </button>
         )}
         {/* Panels Dropdown */}
@@ -235,7 +235,11 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
           <button
             type="button"
             onClick={() => setMenuOpen(!panelsOpen)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-400/90 bg-[#191020] px-3 text-xs font-bold text-amber-400 shadow-[0_0_12px_rgba(245,183,0,0.22)] hover:bg-amber-500/10 transition"
+            className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition ${
+              panelsOpen
+                ? 'border-pink-400/45 bg-pink-500/10 text-pink-100'
+                : 'border-white/10 bg-white/[0.04] text-zinc-200 hover:border-white/20 hover:bg-white/[0.08]'
+            }`}
           >
             <LayoutGrid className="h-3.5 w-3.5" />
             <span>Panels</span>
@@ -243,7 +247,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
           </button>
 
           {panelsOpen && (
-            <div className="absolute right-0 mt-2 w-68 max-h-[460px] overflow-y-auto rounded-xl border border-pink-500/55 bg-[#130819]/98 p-1.5 shadow-2xl z-50 space-y-0.5">
+            <div className="absolute right-0 mt-2 w-68 max-h-[460px] overflow-y-auto rounded-xl border border-white/10 bg-[#11131a]/98 p-1.5 shadow-2xl z-50 space-y-0.5">
               {panelItems.map((item) => {
                 const Icon = item.icon;
                 const isOpen = openPanels[item.id];
@@ -255,7 +259,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
                       onTogglePanel(item.id, false);
                       setMenuOpen(false);
                     }}
-                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-semibold text-zinc-100 hover:bg-pink-500/15 transition"
+                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] transition"
                   >
                     <span className="inline-flex items-center gap-2 truncate pr-2">
                       <Icon className={`h-3.5 w-3.5 shrink-0 ${item.color}`} />
@@ -265,7 +269,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
                       className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-mono-tabular ${
                         isOpen
                           ? 'bg-emerald-500/20 text-emerald-300'
-                          : 'bg-zinc-800 text-zinc-400'
+                          : 'bg-white/[0.06] text-zinc-500'
                       }`}
                     >
                       {isOpen ? 'OPEN' : 'OFF'}
@@ -282,10 +286,10 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
           type="button"
           onClick={onTogglePanelsHidden}
           title={panelsHidden ? 'Show Open Panels' : 'Hide Open Panels'}
-          className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition ${
+          className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition ${
             panelsHidden
-              ? 'border-amber-400 bg-amber-500/15 text-amber-300'
-              : 'border-pink-500/45 bg-[#1b0b1e] text-white hover:border-pink-400'
+              ? 'border-amber-400/45 bg-amber-500/10 text-amber-200'
+              : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:border-white/20 hover:bg-white/[0.08]'
           }`}
         >
           {panelsHidden ? (
@@ -301,10 +305,10 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
           type="button"
           onClick={onOpenSettingsHub}
           title="Settings (Zwift Account, Dock Colours, Windows & Profiles)"
-          className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition ${
+          className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition ${
             settingsOpen
-              ? 'border-amber-400 bg-amber-500/20 text-amber-300'
-              : 'border-pink-500/45 bg-[#1b0b1e] text-zinc-100 hover:border-amber-400 hover:text-amber-200'
+              ? 'border-amber-400/45 bg-amber-500/10 text-amber-100'
+              : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:border-white/20 hover:bg-white/[0.08]'
           }`}
         >
           <Settings className="h-3.5 w-3.5" />
@@ -323,7 +327,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
           className={`flex h-9 w-9 items-center justify-center rounded-xl border transition ${
             prefs.voiceCallouts
               ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
-              : 'border-pink-500/45 bg-[#1b0b1e] text-zinc-400 hover:border-pink-400 hover:text-zinc-200'
+              : 'border-white/10 bg-white/[0.04] text-zinc-500 hover:border-white/20 hover:text-zinc-200'
           }`}
         >
           {prefs.voiceCallouts ? (
@@ -338,7 +342,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
           type="button"
           onClick={() => void handleRefresh()}
           title="Refresh live Zwift telemetry & riders"
-          className="flex h-9 w-9 items-center justify-center rounded-xl border border-pink-500/45 bg-[#1b0b1e] text-emerald-300 hover:border-emerald-400 transition"
+          className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-emerald-300 hover:border-emerald-400/40 hover:bg-emerald-500/10 transition"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
         </button>
@@ -352,7 +356,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
             className={`flex h-9 w-9 items-center justify-center rounded-xl border transition ${
               clickThrough
                 ? 'border-amber-400 bg-amber-500/20 text-amber-300'
-                : 'border-pink-500/45 bg-[#1b0b1e] text-amber-400 hover:border-pink-400'
+                : 'border-white/10 bg-white/[0.04] text-zinc-400 hover:border-white/20 hover:text-amber-200'
             }`}
           >
             {clickThrough ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
@@ -365,7 +369,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
             type="button"
             onClick={onMinimize}
             title="Minimize Window"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-pink-500/45 bg-[#1b0b1e] text-zinc-200 hover:border-pink-400 transition"
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-zinc-400 hover:border-white/20 hover:text-zinc-100 transition"
           >
             <Minus className="h-3.5 w-3.5" />
           </button>
@@ -376,7 +380,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
           type="button"
           onClick={onQuit}
           title={isElectron ? 'Close Fudging Slacker Hud' : 'Open Settings'}
-          className="flex h-9 w-9 items-center justify-center rounded-xl border border-pink-500/45 bg-[#1b0b1e] text-orange-400 hover:border-red-500 hover:text-red-400 transition"
+          className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-zinc-500 hover:border-red-400/40 hover:bg-red-500/10 hover:text-red-300 transition"
         >
           <Power className="h-3.5 w-3.5" />
         </button>

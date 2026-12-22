@@ -312,13 +312,13 @@ export const PowerZonesWindow: React.FC<PowerZonesWindowProps> = ({
       style={{
         opacity: theme.windowOpacity,
         backgroundColor: containerBg,
-        borderColor: theme.showBorders && !noBg ? `${theme.borderColor}88` : 'transparent',
+        borderColor: theme.showBorders && !noBg ? `${theme.borderColor}55` : 'transparent',
         boxShadow:
           !noBg && currentZone
             ? `0 0 22px ${currentZone.glow}`
             : noBg
               ? 'none'
-              : `0 0 18px ${theme.borderColor}30`,
+              : '0 10px 30px rgba(0, 0, 0, 0.28)',
       }}
       className={`group relative rounded-2xl border overflow-hidden select-none ${
         standaloneWindow ? 'min-h-screen flex flex-col' : ''

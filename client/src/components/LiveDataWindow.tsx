@@ -424,8 +424,8 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
       style={{
         opacity: theme.windowOpacity,
         backgroundColor: containerBg,
-        borderColor: theme.showBorders && !noBg ? `${theme.borderColor}88` : 'transparent',
-        boxShadow: noBg ? 'none' : `0 0 20px ${theme.borderColor}35`,
+        borderColor: theme.showBorders && !noBg ? `${theme.borderColor}55` : 'transparent',
+        boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)',
       }}
     >
       <HudWindowToolbar

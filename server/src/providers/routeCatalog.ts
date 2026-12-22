@@ -14,6 +14,8 @@ export interface ResolvedZwiftRoute {
   elevationM: number;
   lap: boolean;
   segments: RouteSegmentInfo[];
+  leadInSegments?: RouteSegmentInfo[];
+  leadInProfile?: RouteElevationPoint[];
   leadInEndSegments?: RouteSegmentInfo[];
   baselineProfile: RouteElevationPoint[];
 }
@@ -159,8 +161,8 @@ const EXTRA_ZWIFT_ROUTES: ExtraRouteDef[] = [
         name: 'Lightning Lap 1',
         slug: 'lightning-lap-3min-1',
         type: 'sprint',
-        fromKm: 5.05,
-        toKm: 10.05,
+        fromKm: 0,
+        toKm: 5,
         lengthM: 5000,
         avgIncline: 0.0,
       },
@@ -168,8 +170,8 @@ const EXTRA_ZWIFT_ROUTES: ExtraRouteDef[] = [
         name: 'Lightning Lap 2',
         slug: 'lightning-lap-3min-2',
         type: 'sprint',
-        fromKm: 10.05,
-        toKm: 15.05,
+        fromKm: 5,
+        toKm: 10,
         lengthM: 5000,
         avgIncline: 0.0,
       },
@@ -177,8 +179,8 @@ const EXTRA_ZWIFT_ROUTES: ExtraRouteDef[] = [
         name: 'Lightning Lap 3',
         slug: 'lightning-lap-3min-3',
         type: 'sprint',
-        fromKm: 15.05,
-        toKm: 20.05,
+        fromKm: 10,
+        toKm: 15,
         lengthM: 5000,
         avgIncline: 0.0,
       },
@@ -217,10 +219,10 @@ const EXTRA_ZWIFT_ROUTES: ExtraRouteDef[] = [
     elevation: 11,
     lap: false,
     segments: [
-      { name: 'Lightning Lap 1', slug: 'lightning-lap-4min-1', type: 'sprint', fromKm: 6.0, toKm: 8.25, lengthM: 2250, avgIncline: 0.0 },
-      { name: 'Lightning Lap 2', slug: 'lightning-lap-4min-2', type: 'sprint', fromKm: 11.0, toKm: 13.25, lengthM: 2250, avgIncline: 0.0 },
-      { name: 'Lightning Lap 3', slug: 'lightning-lap-4min-3', type: 'sprint', fromKm: 16.0, toKm: 18.25, lengthM: 2250, avgIncline: 0.0 },
-      { name: 'Lightning Lap 4', slug: 'lightning-lap-4min-4', type: 'sprint', fromKm: 21.0, toKm: 23.25, lengthM: 2250, avgIncline: 0.0 },
+      { name: 'Lightning Lap 1', slug: 'lightning-lap-4min-1', type: 'sprint', fromKm: 1.1, toKm: 3.35, lengthM: 2250, avgIncline: 0.0 },
+      { name: 'Lightning Lap 2', slug: 'lightning-lap-4min-2', type: 'sprint', fromKm: 6.1, toKm: 8.35, lengthM: 2250, avgIncline: 0.0 },
+      { name: 'Lightning Lap 3', slug: 'lightning-lap-4min-3', type: 'sprint', fromKm: 11.1, toKm: 13.35, lengthM: 2250, avgIncline: 0.0 },
+      { name: 'Lightning Lap 4', slug: 'lightning-lap-4min-4', type: 'sprint', fromKm: 16.1, toKm: 18.35, lengthM: 2250, avgIncline: 0.0 },
     ],
   },
   {
@@ -234,12 +236,12 @@ const EXTRA_ZWIFT_ROUTES: ExtraRouteDef[] = [
     elevation: 11,
     lap: false,
     segments: [
-      { name: 'Lightning Lap 1', slug: 'lightning-lap-4min-1', type: 'sprint', fromKm: 6.0, toKm: 8.25, lengthM: 2250, avgIncline: 0.0 },
-      { name: 'Lightning Lap 2', slug: 'lightning-lap-4min-2', type: 'sprint', fromKm: 11.0, toKm: 13.25, lengthM: 2250, avgIncline: 0.0 },
-      { name: 'Lightning Lap 3', slug: 'lightning-lap-4min-3', type: 'sprint', fromKm: 16.0, toKm: 18.25, lengthM: 2250, avgIncline: 0.0 },
-      { name: 'Lightning Lap 4', slug: 'lightning-lap-4min-4', type: 'sprint', fromKm: 21.0, toKm: 23.25, lengthM: 2250, avgIncline: 0.0 },
-      { name: 'Lightning Lap 5', slug: 'lightning-lap-4min-5', type: 'sprint', fromKm: 26.0, toKm: 28.25, lengthM: 2250, avgIncline: 0.0 },
-      { name: 'Lightning Lap 6', slug: 'lightning-lap-4min-6', type: 'sprint', fromKm: 31.0, toKm: 33.25, lengthM: 2250, avgIncline: 0.0 },
+      { name: 'Lightning Lap 1', slug: 'lightning-lap-4min-1', type: 'sprint', fromKm: 1.1, toKm: 3.35, lengthM: 2250, avgIncline: 0.0 },
+      { name: 'Lightning Lap 2', slug: 'lightning-lap-4min-2', type: 'sprint', fromKm: 6.1, toKm: 8.35, lengthM: 2250, avgIncline: 0.0 },
+      { name: 'Lightning Lap 3', slug: 'lightning-lap-4min-3', type: 'sprint', fromKm: 11.1, toKm: 13.35, lengthM: 2250, avgIncline: 0.0 },
+      { name: 'Lightning Lap 4', slug: 'lightning-lap-4min-4', type: 'sprint', fromKm: 16.1, toKm: 18.35, lengthM: 2250, avgIncline: 0.0 },
+      { name: 'Lightning Lap 5', slug: 'lightning-lap-4min-5', type: 'sprint', fromKm: 21.1, toKm: 23.35, lengthM: 2250, avgIncline: 0.0 },
+      { name: 'Lightning Lap 6', slug: 'lightning-lap-4min-6', type: 'sprint', fromKm: 26.1, toKm: 28.35, lengthM: 2250, avgIncline: 0.0 },
     ],
   },
   // 2026 Watopia Wild Isles Expansion Routes
@@ -518,10 +520,26 @@ function isCyclingRoute(r: { sports?: readonly string[] }): boolean {
   return !Array.isArray(r.sports) || r.sports.includes('cycling');
 }
 
+function routeStreamIncludesLeadIn(slug: string, totalKm: number, leadInKm: number): boolean {
+  const stream = routeStreamMap[slug];
+  const streamDistanceM = stream?.distance?.[stream.distance.length - 1];
+  if (!streamDistanceM || leadInKm < 0.1) return false;
+
+  const streamDistanceKm = streamDistanceM / 1000;
+  const fullCourseKm = totalKm + leadInKm;
+  const toleranceKm = Math.max(0.35, fullCourseKm * 0.003);
+  return (
+    streamDistanceKm > totalKm + 0.05 &&
+    Math.abs(streamDistanceKm - fullCourseKm) <= toleranceKm
+  );
+}
+
 function buildRealProfileFromStream(
   slug: string,
-  totalKm: number
-): RouteElevationPoint[] | null {
+  totalKm: number,
+  leadInKm: number,
+  includesLeadIn: boolean
+): { lapProfile: RouteElevationPoint[]; leadInProfile?: RouteElevationPoint[] } | null {
   const stream = routeStreamMap[slug];
   if (!stream?.distance?.length || !stream?.altitude?.length) return null;
 
@@ -531,37 +549,53 @@ function buildRealProfileFromStream(
   if (n < 10) return null;
 
   const maxStreamM = dist[n - 1] || totalKm * 1000;
-  const scaleToRoute = maxStreamM > 100 ? (totalKm * 1000) / maxStreamM : 1;
+  const fullCourseKm = totalKm + (includesLeadIn ? leadInKm : 0);
+  const sourceLeadInM = includesLeadIn
+    ? (leadInKm / fullCourseKm) * maxStreamM
+    : 0;
 
-  // Resample smoothly to ~220 crisp points with true smoothed local climb grade
-  const targetCount = 220;
-  const pts: RouteElevationPoint[] = [];
-  let cursor = 0;
+  const resample = (
+    fromM: number,
+    toM: number,
+    outputStartKm: number,
+    outputEndKm: number
+  ): RouteElevationPoint[] => {
+    const targetCount = 220;
+    const pts: RouteElevationPoint[] = [];
+    let cursor = 0;
 
-  for (let i = 0; i <= targetCount; i++) {
-    const targetM = (i / targetCount) * maxStreamM;
-    while (cursor < n - 2 && dist[cursor + 1] < targetM) {
-      cursor++;
+    for (let i = 0; i <= targetCount; i++) {
+      const frac = i / targetCount;
+      const targetM = fromM + (toM - fromM) * frac;
+      while (cursor < n - 2 && dist[cursor + 1] < targetM) cursor++;
+      const d0 = dist[cursor];
+      const d1 = dist[cursor + 1] ?? d0 + 1;
+      const t = d1 > d0 ? Math.max(0, Math.min(1, (targetM - d0) / (d1 - d0))) : 0;
+      const a = alt[cursor] + t * ((alt[cursor + 1] ?? alt[cursor]) - alt[cursor]);
+      const km = Number((outputStartKm + (outputEndKm - outputStartKm) * frac).toFixed(3));
+      pts.push({ km, alt: Number(a.toFixed(1)), grade: 0 });
     }
-    const d0 = dist[cursor];
-    const d1 = dist[cursor + 1] ?? d0 + 1;
-    const t = d1 > d0 ? Math.max(0, Math.min(1, (targetM - d0) / (d1 - d0))) : 0;
-    const a = alt[cursor] + t * ((alt[cursor + 1] ?? alt[cursor]) - alt[cursor]);
-    const km = Number(((targetM * scaleToRoute) / 1000).toFixed(3));
-    pts.push({ km, alt: Number(a.toFixed(1)), grade: 0 });
+
+    for (let i = 0; i < pts.length; i++) {
+      const i0 = Math.max(0, i - 2);
+      const i1 = Math.min(pts.length - 1, i + 2);
+      const dkM = (pts[i1].km - pts[i0].km) * 1000;
+      const dAlt = pts[i1].alt - pts[i0].alt;
+      const rawGrade = dkM > 5 ? (dAlt / dkM) * 100 : 0;
+      pts[i].grade = Number(Math.max(-20, Math.min(22, rawGrade)).toFixed(1));
+    }
+
+    return pts;
+  };
+
+  if (!includesLeadIn) {
+    return { lapProfile: resample(0, maxStreamM, 0, totalKm) };
   }
 
-  // Compute smoothed local grade across ±2 sample window (~150-300m depending on route)
-  for (let i = 0; i < pts.length; i++) {
-    const i0 = Math.max(0, i - 2);
-    const i1 = Math.min(pts.length - 1, i + 2);
-    const dkM = (pts[i1].km - pts[i0].km) * 1000;
-    const dAlt = pts[i1].alt - pts[i0].alt;
-    const rawGrade = dkM > 5 ? (dAlt / dkM) * 100 : 0;
-    pts[i].grade = Number(Math.max(-20, Math.min(22, rawGrade)).toFixed(1));
-  }
-
-  return pts;
+  return {
+    leadInProfile: resample(0, sourceLeadInM, 0, leadInKm),
+    lapProfile: resample(sourceLeadInM, maxStreamM, 0, totalKm),
+  };
 }
 
 // Curated sprint/KOM segments for routes where zwift-data@2.1.2 left segmentsOnRoute empty
@@ -984,6 +1018,65 @@ function detectArchSegmentsFromStream(
   return found;
 }
 
+function splitRouteSegments(
+  sourceSegments: RouteSegmentInfo[],
+  includesLeadIn: boolean,
+  leadInKm: number,
+  totalKm: number
+): { lapSegments: RouteSegmentInfo[]; leadInSegments: RouteSegmentInfo[] } {
+  const lapSegments: RouteSegmentInfo[] = [];
+  const leadInSegments: RouteSegmentInfo[] = [];
+
+  const addPart = (
+    target: RouteSegmentInfo[],
+    segment: RouteSegmentInfo,
+    fromKm: number,
+    toKm: number
+  ) => {
+    if (toKm <= fromKm) return;
+    target.push({
+      ...segment,
+      fromKm: Number(fromKm.toFixed(3)),
+      toKm: Number(toKm.toFixed(3)),
+      lengthM:
+        segment.type === 'segment' && segment.lengthM === 50
+          ? 50
+          : Math.max(50, Math.round((toKm - fromKm) * 1000)),
+    });
+  };
+
+  for (const segment of sourceSegments) {
+    if (!includesLeadIn) {
+      addPart(
+        lapSegments,
+        segment,
+        Math.max(0, segment.fromKm),
+        Math.min(totalKm, segment.toKm)
+      );
+      continue;
+    }
+
+    if (segment.fromKm < leadInKm) {
+      addPart(
+        leadInSegments,
+        segment,
+        Math.max(0, segment.fromKm),
+        Math.min(leadInKm, segment.toKm)
+      );
+    }
+    if (segment.toKm > leadInKm) {
+      addPart(
+        lapSegments,
+        segment,
+        Math.max(0, segment.fromKm - leadInKm),
+        Math.min(totalKm, segment.toKm - leadInKm)
+      );
+    }
+  }
+
+  return { lapSegments, leadInSegments };
+}
+
 /**
  * Builds the exact combined Start-Pen-Banner -> Lead-In -> Lap elevation profile and
  * shifted sprint/KOM segments so the map spans 0.00 km -> (leadInKm + lapKm) with
@@ -994,13 +1087,21 @@ export function buildRouteWithLeadIn(
   lapSegments: RouteSegmentInfo[],
   leadInKm: number,
   leadInElevationM: number,
-  leadInEndSegments?: RouteSegmentInfo[]
+  leadInEndSegments?: RouteSegmentInfo[],
+  leadInSegments: RouteSegmentInfo[] = [],
+  leadInProfile: RouteElevationPoint[] = [],
+  sourceLeadInKm = leadInKm
 ): { elevationProfile: RouteElevationPoint[]; segments: RouteSegmentInfo[] } {
   const cleanLeadIn = Math.max(0, Number(leadInKm.toFixed(3)));
   if (cleanLeadIn < 0.05) {
     return {
       elevationProfile: lapProfile.map((p) => ({ ...p })),
-      segments: lapSegments.map((s) => ({ ...s })),
+      segments: splitRouteSegments(
+        lapSegments,
+        false,
+        0,
+        lapProfile[lapProfile.length - 1]?.km ?? 0
+      ).lapSegments,
     };
   }
 
@@ -1008,18 +1109,38 @@ export function buildRouteWithLeadIn(
   const leadSteps = Math.max(8, Math.min(60, Math.round(cleanLeadIn * 14)));
   const leadPts: RouteElevationPoint[] = [];
 
-  // Smoothly connect Start Pen Banner (0.00 km) across leadInElevationM into the Lap Start Banner's exact altitude
+  const hasRealLeadInProfile =
+    sourceLeadInKm >= 0.05 && leadInProfile.length > 1;
   const climbSpan = Math.max(0, Math.min(leadInElevationM || 0, cleanLeadIn * 65));
   const startAlt = Math.max(2, Number((lapStartAlt - climbSpan * 0.55).toFixed(1)));
+
+  const sampleLeadInAlt = (km: number): number => {
+    if (!hasRealLeadInProfile) {
+      const frac = km / cleanLeadIn;
+      const wave =
+        climbSpan > 2
+          ? Math.sin(frac * Math.PI) * (climbSpan * 0.35) +
+            Math.sin(frac * Math.PI * 2.5) * Math.min(4, climbSpan * 0.12)
+          : 0;
+      return startAlt + (lapStartAlt - startAlt) * frac + wave;
+    }
+
+    const sourceKm = (km / cleanLeadIn) * sourceLeadInKm;
+    for (let i = 0; i < leadInProfile.length - 1; i++) {
+      const p0 = leadInProfile[i];
+      const p1 = leadInProfile[i + 1];
+      if (sourceKm <= p1.km) {
+        const span = Math.max(0.0001, p1.km - p0.km);
+        const frac = Math.max(0, Math.min(1, (sourceKm - p0.km) / span));
+        return p0.alt + frac * (p1.alt - p0.alt);
+      }
+    }
+    return leadInProfile[leadInProfile.length - 1].alt;
+  };
+
   for (let i = 0; i < leadSteps; i++) {
-    const frac = i / leadSteps;
-    const km = Number((frac * cleanLeadIn).toFixed(3));
-    const wave =
-      climbSpan > 2
-        ? Math.sin(frac * Math.PI) * (climbSpan * 0.35) +
-          Math.sin(frac * Math.PI * 2.5) * Math.min(4, climbSpan * 0.12)
-        : 0;
-    const alt = Number((startAlt + (lapStartAlt - startAlt) * frac + wave).toFixed(1));
+    const km = Number(((i / leadSteps) * cleanLeadIn).toFixed(3));
+    const alt = Number(sampleLeadInAlt(km).toFixed(1));
     leadPts.push({ km, alt, grade: 0 });
   }
   for (let i = 0; i < leadPts.length; i++) {
@@ -1037,6 +1158,27 @@ export function buildRouteWithLeadIn(
   }));
 
   const combinedSegments: RouteSegmentInfo[] = [];
+  const sourceLeadInScale =
+    sourceLeadInKm > 0.05 ? cleanLeadIn / sourceLeadInKm : 1;
+  for (const lSeg of leadInSegments) {
+    const fromKm = Number(
+      Math.max(0, Math.min(cleanLeadIn, lSeg.fromKm * sourceLeadInScale)).toFixed(3)
+    );
+    const toKm = Number(
+      Math.max(
+        fromKm + 0.02,
+        Math.min(cleanLeadIn, lSeg.toKm * sourceLeadInScale)
+      ).toFixed(3)
+    );
+    if (toKm > fromKm) {
+      combinedSegments.push({
+        ...lSeg,
+        fromKm,
+        toKm,
+        lengthM: Math.max(20, Math.round((toKm - fromKm) * 1000)),
+      });
+    }
+  }
   for (const lSeg of leadInEndSegments ?? []) {
     const fromKm = Number(Math.max(0, cleanLeadIn + lSeg.fromKm).toFixed(3));
     const toKm = Number(Math.max(fromKm + 0.05, cleanLeadIn + lSeg.toKm).toFixed(3));
@@ -1044,18 +1186,26 @@ export function buildRouteWithLeadIn(
       combinedSegments.push({ ...lSeg, fromKm, toKm });
     }
   }
+  const lapDistanceKm = lapProfile[lapProfile.length - 1]?.km ?? 0;
   for (const s of lapSegments) {
+    const fromKm = Math.max(0, Math.min(lapDistanceKm, s.fromKm));
+    const toKm = Math.max(fromKm, Math.min(lapDistanceKm, s.toKm));
+    if (toKm <= fromKm) continue;
     combinedSegments.push({
       ...s,
-      fromKm: Number((s.fromKm + cleanLeadIn).toFixed(3)),
-      toKm: Number((s.toKm + cleanLeadIn).toFixed(3)),
+      fromKm: Number((fromKm + cleanLeadIn).toFixed(3)),
+      toKm: Number((toKm + cleanLeadIn).toFixed(3)),
+      lengthM:
+        s.type === 'segment' && s.lengthM === 50
+          ? 50
+          : Math.max(50, Math.round((toKm - fromKm) * 1000)),
     });
   }
   combinedSegments.sort((a, b) => a.fromKm - b.fromKm);
 
   return {
     elevationProfile: [...leadPts, ...shiftedLapPts],
-    segments: combinedSegments,
+    segments: combinedSegments.sort((a, b) => a.fromKm - b.fromKm),
   };
 }
 
@@ -1069,7 +1219,7 @@ function buildBaselineProfile(
   let alt = 12;
 
   for (let i = 0; i <= count; i++) {
-    const km = Number(((i / count) * totalKm).toFixed(2));
+    const km = Number(((i / count) * totalKm).toFixed(3));
     const stepKm = totalKm / count;
 
     const activeSeg = routeSegs.find((seg) => km >= seg.fromKm && km <= seg.toKm);
@@ -1261,9 +1411,22 @@ export function findZwiftRoute(query: {
   }
 
   const totalKm = Math.max(1, match.distance || 20);
-  const routeSegs: RouteSegmentInfo[] = (match.segmentsOnRoute ?? []).map((entry) => {
+  const leadInKm = match.leadInDistance ?? 0;
+  const includesLeadIn = Boolean(
+    match.slug && routeStreamIncludesLeadIn(match.slug, totalKm, leadInKm)
+  );
+  const courseKm = totalKm + (includesLeadIn ? leadInKm : 0);
+  const routeStream = match.slug ? routeStreamMap[match.slug] : undefined;
+  const routeStreamDistance = routeStream?.distance;
+  const routeStreamDistanceM =
+    routeStreamDistance?.[Math.max(0, routeStreamDistance.length - 1)] ?? 0;
+  const courseScale =
+    routeStreamDistanceM > 0 ? (courseKm * 1000) / routeStreamDistanceM : 1;
+  const sourceRouteSegments: RouteSegmentInfo[] = (match.segmentsOnRoute ?? []).map((entry) => {
     const seg = segmentBySlug.get(entry.segment);
-    const rawSpanKm = Math.max(0, entry.to - entry.from);
+    const fromKm = entry.from * courseScale;
+    const toKm = entry.to * courseScale;
+    const rawSpanKm = Math.max(0, toKm - fromKm);
     const rawType = seg?.type ?? 'segment';
     const type: RouteSegmentInfo['type'] =
       entry.segment === 'fuego-flats-rev' ||
@@ -1277,7 +1440,7 @@ export function findZwiftRoute(query: {
     // Full-circuit lap timing entries (e.g. hilly-loop 0->9.1km, jarvis-lap 19.3->24.1km)
     // should render as a 50m loop banner marker rather than coloring the entire multi-km lap!
     if (type === 'segment' && rawSpanKm > 1.2) {
-      const bannerKm = entry.to > 0.2 ? Math.min(totalKm, entry.to) : totalKm;
+      const bannerKm = toKm > 0.2 ? Math.min(courseKm, toKm) : courseKm;
       return {
         name: seg?.name ?? entry.segment,
         slug: entry.segment,
@@ -1296,26 +1459,20 @@ export function findZwiftRoute(query: {
       name: seg?.name ?? entry.segment,
       slug: entry.segment,
       type,
-      fromKm: Number(entry.from.toFixed(3)),
-      toKm: Number(entry.to.toFixed(3)),
+      fromKm: Number(fromKm.toFixed(3)),
+      toKm: Number(toKm.toFixed(3)),
       lengthM,
       avgIncline: seg?.avgIncline ?? (type === 'climb' ? 5.2 : 0.2),
     };
   });
 
-  const existingSlugs = new Set(routeSegs.map((s) => s.slug));
   const declaredSlugs = new Set<string>(
     Array.isArray(match.segments) ? [...match.segments] : []
   );
-  const curated = match.slug ? CURATED_MISSING_ROUTE_SEGMENTS[match.slug] : undefined;
-  const curatedLap = curated
-    ? curated.lapSegments.filter((c) => !existingSlugs.has(c.slug))
-    : [];
-  const primarySegments = [...routeSegs, ...curatedLap];
   const extraArches = match.slug
-    ? detectArchSegmentsFromStream(match.slug, match.world, declaredSlugs, totalKm).filter(
+    ? detectArchSegmentsFromStream(match.slug, match.world, declaredSlugs, courseKm).filter(
         (cand) =>
-          !primarySegments.some(
+          !sourceRouteSegments.some(
             (p) =>
               (p.slug === cand.slug && Math.abs(p.fromKm - cand.fromKm) < 0.45) ||
               (p.type === cand.type &&
@@ -1324,19 +1481,32 @@ export function findZwiftRoute(query: {
           )
       )
     : [];
-  const allSegments = [...primarySegments, ...extraArches].sort(
+  const splitSourceSegments = splitRouteSegments(
+    [...sourceRouteSegments, ...extraArches],
+    includesLeadIn,
+    leadInKm,
+    totalKm
+  );
+  const existingSlugs = new Set(splitSourceSegments.lapSegments.map((s) => s.slug));
+  const curated = match.slug ? CURATED_MISSING_ROUTE_SEGMENTS[match.slug] : undefined;
+  const curatedLap = curated
+    ? curated.lapSegments.filter((c) => !existingSlugs.has(c.slug))
+    : [];
+  const allSegments = [...splitSourceSegments.lapSegments, ...curatedLap].sort(
     (a, b) => a.fromKm - b.fromKm
   );
 
   const elevationM = match.elevation ?? 50;
-  const realProfile = match.slug ? buildRealProfileFromStream(match.slug, totalKm) : null;
+  const realProfile = match.slug
+    ? buildRealProfileFromStream(match.slug, totalKm, leadInKm, includesLeadIn)
+    : null;
 
   return {
     id: match.id ?? 0,
     name: match.name,
     world: WORLD_DISPLAY[match.world] || match.world,
     totalKm,
-    leadInKm: match.leadInDistance ?? 0,
+    leadInKm,
     leadInFreeRideKm: match.leadInDistanceFreeRide ?? 0,
     leadInElevationM: (match as { leadInElevation?: number }).leadInElevation ?? 0,
     leadInElevationFreeRideM:
@@ -1346,7 +1516,10 @@ export function findZwiftRoute(query: {
     elevationM,
     lap: Boolean(match.lap),
     segments: allSegments,
+    leadInSegments: splitSourceSegments.leadInSegments,
+    leadInProfile: realProfile?.leadInProfile,
     leadInEndSegments: curated?.finishArchInLeadIn ? [curated.finishArchInLeadIn] : undefined,
-    baselineProfile: realProfile ?? buildBaselineProfile(totalKm, elevationM, allSegments),
+    baselineProfile:
+      realProfile?.lapProfile ?? buildBaselineProfile(totalKm, elevationM, allSegments),
   };
 }

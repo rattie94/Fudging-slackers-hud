@@ -169,7 +169,7 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
   return e('div', {
     onClickCapture: onWindowClick,
     onContextMenu,
-    style: { opacity: theme.windowOpacity, backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity), borderColor: theme.showBorders ? `${theme.borderColor}88` : 'transparent' },
+    style: { opacity: theme.windowOpacity, backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity), borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent', boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)' },
     className: 'group relative rounded-xl border overflow-hidden select-none ' + (standaloneWindow ? 'h-screen flex flex-col justify-center' : 'flex flex-col'),
   },
     e(HudWindowToolbar, {

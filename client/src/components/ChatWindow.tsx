@@ -127,8 +127,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       style={{
         opacity: theme.windowOpacity,
         backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
-        borderColor: theme.showBorders ? `${theme.borderColor}88` : 'transparent',
-        boxShadow: noBg ? 'none' : `0 0 20px ${theme.borderColor}35`,
+        borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent',
+        boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)',
       }}
       className={`group relative rounded-xl border overflow-hidden select-none ${
         standaloneWindow ? 'h-screen flex flex-col' : 'flex flex-col'

@@ -321,18 +321,18 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
       style={{
         opacity: theme.windowOpacity,
         backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
-        borderColor: theme.showBorders ? `${theme.borderColor}88` : 'transparent',
-        boxShadow: noBg ? 'none' : `0 0 24px ${theme.borderColor}35`,
+        borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent',
+        boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)',
       }}
-      className={`group rounded-2xl border text-zinc-100 flex flex-col overflow-hidden ${
+      className={`group rounded-xl border text-zinc-100 flex flex-col overflow-hidden ${
         standaloneWindow ? 'min-h-screen' : ''
       }`}
     >
       {/* Single Clean Window Header (auto-hide optional) */}
       <div
         style={{
-          backgroundColor: noBg ? 'rgba(19, 8, 26, 0.88)' : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 8)),
-          borderColor: `${theme.borderColor}35`,
+          backgroundColor: noBg ? 'rgba(13, 15, 22, 0.92)' : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 8)),
+          borderColor: 'rgba(255,255,255,0.1)',
         }}
         className={`items-center justify-between gap-2 border-b px-3.5 py-2 ${
           ''
@@ -533,7 +533,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
             const diff = teamPts - topOpp[1];
 
             return (
-              <div style={{ backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 6)), borderColor: theme.showBorders ? `${theme.borderColor}77` : 'transparent' }} className="rounded-lg border p-2.5 space-y-2 no-drag">
+              <div style={{ backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 6)), borderColor: theme.showBorders ? `${theme.borderColor}44` : 'transparent' }} className="rounded-lg border p-2.5 space-y-2 no-drag">
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/30 bg-black/60 px-2.5 py-1.5">
                   <div className="flex items-center gap-2">
                     <span className="rounded bg-amber-400/20 border border-amber-400/60 px-2 py-0.5 text-[10px] font-black text-amber-200">{myTeamTag || 'TEAM'}: {teamPts} PTS</span>
@@ -591,7 +591,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
             const projectedRank = winning ? Math.max(1, ladderRank - 1) : ladderRank + 1;
 
             return (
-              <div style={{ backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 6)), borderColor: theme.showBorders ? `${theme.borderColor}77` : 'transparent' }} className="rounded-lg border p-2.5 space-y-2 no-drag">
+              <div style={{ backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 6)), borderColor: theme.showBorders ? `${theme.borderColor}44` : 'transparent' }} className="rounded-lg border p-2.5 space-y-2 no-drag">
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-pink-500/30 bg-black/60 px-2.5 py-1.5">
                   <div className="flex items-center gap-2">
                     <span className="rounded bg-amber-400/20 border border-amber-400/60 px-2 py-0.5 text-[10px] font-black text-amber-200">{myTeamTag || 'SQUAD'}: {teamScore} PTS</span>
@@ -628,12 +628,14 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
             );
           })()}
           {raceFormat === 'tt' && (
-            <div style={{ backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 6)), borderColor: theme.showBorders ? `${theme.borderColor}77` : 'transparent' }} className="rounded-lg border p-2 text-[10.5px] text-purple-100">
+            <div style={{ backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 6)), borderColor: theme.showBorders ? `${theme.borderColor}44` : 'transparent' }} className="rounded-lg border p-2 text-[10.5px] text-zinc-300">
               Time Trial Mode (iTT / TTT — Max 8 Riders Per Team): Tracking solo/TTT split intervals ({Math.min(8, roster.length)}/8 active)
             </div>
           )}
         </div>
-        {(!isFocusedPopOut || raceFormat === 'chase') && (<>`n        {/* Matchup Row */}
+        {(!isFocusedPopOut || raceFormat === 'chase') && (
+          <>
+            {/* Matchup Row */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 flex-wrap">
             <select
@@ -996,14 +998,20 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
                               : { courseKmLocked: false }
                           );
                         }}
-                        title="Toggle between Locked 100 km and Live Route KM"
+                        title={
+                          config.courseKmLocked
+                            ? 'Use detected route distance instead of the locked ride distance'
+                            : 'Lock chase distance to 100 km for the full ride'
+                        }
                         className={`cursor-pointer rounded border px-1 text-[8px] font-black ${
                           config.courseKmLocked
                             ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-300'
                             : 'border-zinc-700 bg-zinc-900 text-zinc-400 hover:text-white'
                         }`}
                       >
-                        {config.courseKmLocked ? 'LOCK 100' : 'ROUTE KM'}
+                        {config.courseKmLocked
+                          ? `LOCK ${Math.round(config.courseTotalKm)}`
+                          : 'ROUTE KM'}
                       </button>
                     )}
                   </span>

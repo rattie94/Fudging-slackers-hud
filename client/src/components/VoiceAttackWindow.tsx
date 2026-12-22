@@ -141,7 +141,7 @@ export const VoiceAttackWindow: React.FC<{
   const noBg = theme.bgOpacity <= 1;
 
   return (
-    <div style={{ opacity: theme.windowOpacity, backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity), borderColor: theme.showBorders ? `${theme.borderColor}99` : 'transparent', boxShadow: noBg ? 'none' : `0 0 24px ${theme.borderColor}40` }} className={`rounded-2xl border p-3 text-white flex flex-col gap-2.5 ${standaloneWindow ? 'min-h-screen' : ''}`}>
+    <div style={{ opacity: theme.windowOpacity, backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity), borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent', boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)' }} className={`rounded-2xl border p-3 text-white flex flex-col gap-2.5 ${standaloneWindow ? 'min-h-screen' : ''}`}>
       <div className="flex items-center justify-between gap-2 border-b border-pink-500/30 pb-2 drag-region">
         <div className="flex items-center gap-2"><img src="/fs-logo.png" alt="FS" className="h-5 w-5 object-contain" /><span className="text-xs font-black uppercase tracking-wider text-amber-300">Beacon Chat</span></div>
         <div className="flex items-center gap-1.5 no-drag">

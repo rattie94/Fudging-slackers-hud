@@ -216,7 +216,7 @@ export const BikeAdvisorWindow: React.FC<BikeAdvisorWindowProps> = ({
   const showBar = !isObs && (barOpen || settingsOpen);
 
   return (
-    <div onClickCapture={onWindowClick} onContextMenu={onContextMenu} style={{ opacity: theme.windowOpacity, backgroundColor: containerBg, borderColor: theme.showBorders && !noBg ? `${theme.borderColor}88` : 'transparent', boxShadow: noBg ? 'none' : `0 0 18px ${theme.borderColor}30`, color: theme.textColor }} className={`group relative rounded-2xl border overflow-hidden select-none ${standaloneWindow ? 'min-h-screen flex flex-col' : ''}`}>
+    <div onClickCapture={onWindowClick} onContextMenu={onContextMenu} style={{ opacity: theme.windowOpacity, backgroundColor: containerBg, borderColor: theme.showBorders && !noBg ? `${theme.borderColor}55` : 'transparent', boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)', color: theme.textColor }} className={`group relative rounded-2xl border overflow-hidden select-none ${standaloneWindow ? 'min-h-screen flex flex-col' : ''}`}>
       <HudWindowToolbar title="Bike & Wheel Advisor" visible={showBar} settingsOpen={settingsOpen} onToggleSettings={() => setSettingsOpen((o) => !o)} onClose={onClose} standaloneWindow={standaloneWindow} borderColor={theme.borderColor} accentColor={theme.accentColor} />
       <div className="p-3 space-y-2.5 flex-1 flex flex-col justify-between">
         <div className="flex flex-wrap items-center justify-between gap-2">

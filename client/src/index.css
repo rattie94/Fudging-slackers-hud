@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+:root {
+  color-scheme: dark;
+  --hud-focus: #f5b700;
+}
+
 @layer base {
   html,
   body {
@@ -8,6 +13,8 @@
     color: #f4f4f5;
     margin: 0;
     overflow-x: hidden;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
   }
 
   .font-mono-tabular {
@@ -86,6 +93,25 @@
 
 .fs-attack-glow {
   animation: fs-attack-pulse 0.85s ease-in-out infinite;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--hud-focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* fs-hit-surface: ensure transparent Electron windows capture mouse clicks across full bounds when unlocked */

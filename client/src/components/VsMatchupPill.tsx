@@ -75,8 +75,8 @@ export const VsMatchupPill: React.FC<VsMatchupPillProps> = ({
       style={{
         opacity: theme.windowOpacity,
         backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
-        borderColor: theme.showBorders ? `${theme.borderColor}99` : 'transparent',
-        boxShadow: noBg ? 'none' : `0 0 18px ${theme.borderColor}40`,
+        borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent',
+        boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)',
       }}
       className={`group relative rounded-2xl border overflow-hidden select-none ${
         standaloneWindow ? 'min-h-screen flex flex-col justify-center' : ''

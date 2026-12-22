@@ -43,8 +43,8 @@ export const HeroGlowCards: React.FC<HeroGlowCardsProps> = ({
 
   const leftStroke = isCaught ? '#34d399' : gapLineColor;
   const rightStroke = timerLineColor;
-  const leftGlow = `drop-shadow(0 0 10px ${leftStroke}80)`;
-  const rightGlow = `drop-shadow(0 0 10px ${rightStroke}80)`;
+  const leftGlow = `drop-shadow(0 0 6px ${leftStroke}55)`;
+  const rightGlow = `drop-shadow(0 0 6px ${rightStroke}55)`;
 
   return (
     <div
@@ -69,7 +69,7 @@ export const HeroGlowCards: React.FC<HeroGlowCardsProps> = ({
             fill={noBg ? 'none' : bgColor}
             fillOpacity={clampedBgOpacity}
             stroke={leftStroke}
-            strokeWidth="2.4"
+            strokeWidth="1.8"
             strokeLinejoin="round"
           />
         </svg>
@@ -99,10 +99,10 @@ export const HeroGlowCards: React.FC<HeroGlowCardsProps> = ({
       {/* Center Laser Beam + Crosshair */}
       <div className="relative flex-1 flex items-center justify-center h-full -mx-3">
         <div
-          className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-[2.5px] rounded-full"
+          className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-[2px] rounded-full"
           style={{
             background: `linear-gradient(90deg, ${leftStroke} 0%, ${leftStroke} 30%, ${rightStroke} 70%, ${rightStroke} 100%)`,
-            boxShadow: `0 0 14px ${rightStroke}99, 0 0 12px ${leftStroke}88`,
+            boxShadow: `0 0 8px ${rightStroke}66, 0 0 7px ${leftStroke}55`,
           }}
         />
         {powerCard ? (
@@ -115,8 +115,8 @@ export const HeroGlowCards: React.FC<HeroGlowCardsProps> = ({
                   : rightStroke,
               boxShadow:
                 powerCard.deltaW !== null && powerCard.deltaW <= 5
-                  ? '0 0 14px rgba(52,211,153,0.55)'
-                  : `0 0 14px ${rightStroke}66`,
+                  ? '0 0 10px rgba(52,211,153,0.28)'
+                  : '0 4px 16px rgba(0,0,0,0.4)',
             }}
             className="relative z-10 mx-auto rounded-xl border px-3.5 py-1.5 text-center backdrop-blur-sm"
           >
@@ -172,7 +172,7 @@ export const HeroGlowCards: React.FC<HeroGlowCardsProps> = ({
             className="absolute h-10 w-[2.5px] rounded-full"
             style={{
               background: `linear-gradient(180deg, transparent 0%, ${leftStroke} 45%, ${rightStroke} 65%, transparent 100%)`,
-              boxShadow: `0 0 10px ${leftStroke}bf`,
+              boxShadow: `0 0 6px ${leftStroke}90`,
             }}
           />
         )}
@@ -194,7 +194,7 @@ export const HeroGlowCards: React.FC<HeroGlowCardsProps> = ({
             fill={noBg ? 'none' : bgColor}
             fillOpacity={clampedBgOpacity}
             stroke={rightStroke}
-            strokeWidth="2.4"
+            strokeWidth="1.8"
             strokeLinejoin="round"
           />
         </svg>

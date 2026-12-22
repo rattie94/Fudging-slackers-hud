@@ -417,11 +417,36 @@ export class ZwiftApiProvider {
       } else {
         this.engine.setActiveLapMode(1, true);
       }
+      let routeProgressKm = effectiveRiddenKm;
+      let routeProgressTotalKm = totalKm;
+      if (inEventNow && freshLoopMeta.lap && freshLoopMeta.lapKm > 0) {
+        const firstLapKm = freshLoopMeta.firstLapKm;
+        if (rawUdpKm > firstLapKm) {
+          const lapNum = 2 + Math.floor((rawUdpKm - firstLapKm) / freshLoopMeta.lapKm);
+          this.engine.setActiveLapMode(lapNum, false);
+          const lapProgressKm =
+            ((rawUdpKm - firstLapKm) % freshLoopMeta.lapKm + freshLoopMeta.lapKm) %
+            freshLoopMeta.lapKm;
+          routeProgressKm = Number(lapProgressKm.toFixed(3));
+          routeProgressTotalKm = freshLoopMeta.lapKm;
+        } else {
+          this.engine.setActiveLapMode(1, true);
+          routeProgressKm = Number(Math.max(0, Math.min(firstLapKm, rawUdpKm)).toFixed(3));
+          routeProgressTotalKm = firstLapKm;
+        }
+      }
+      this.engine.setRouteProgress(routeProgressKm, routeProgressTotalKm);
       const remainingKm =
         totalKm > 0 ? Number(Math.max(0, totalKm - effectiveRiddenKm).toFixed(3)) : 0;
+      const courseConfig = this.engine.getConfig();
+      const courseRemainingKm = courseConfig.courseKmLocked
+        ? Number(Math.max(0, courseConfig.courseTotalKm - rawUdpKm).toFixed(3))
+        : remainingKm;
       const cfgPatch: Partial<ReturnType<ChaseEngine['getConfig']>> = {
-        courseKm: remainingKm,
-        ...(nextTotalKm !== undefined ? { courseTotalKm: nextTotalKm } : {}),
+        courseKm: courseRemainingKm,
+        ...(!courseConfig.courseKmLocked && nextTotalKm !== undefined
+          ? { courseTotalKm: nextTotalKm }
+          : {}),
         ...(watchedUdp.power !== undefined ? { powerW: watchedUdp.power } : {}),
         ...(watchedUdp.speedKmh !== undefined ? { speedKmh: watchedUdp.speedKmh } : {}),
       };
@@ -1842,11 +1867,15 @@ export class ZwiftApiProvider {
         false,
         true
       );
-      if (cached.distanceInMeters && cached.distanceInMeters > 500) {
+      if (
+        !this.engine.getConfig().courseKmLocked &&
+        cached.distanceInMeters &&
+        cached.distanceInMeters > 500
+      ) {
         this.engine.updateConfig({
           courseTotalKm: Number((cached.distanceInMeters / 1000).toFixed(2)),
         });
-      } else if (cached.laps && cached.laps > 1) {
+      } else if (!this.engine.getConfig().courseKmLocked && cached.laps && cached.laps > 1) {
         const meta = this.engine.getRouteLoopMeta();
         if (meta.lapKm > 0) {
           this.engine.updateConfig({
@@ -2567,6 +2596,26 @@ export class ZwiftApiProvider {
           this.engine.setActiveLapMode(1, true);
         }
 
+        let routeProgressKm = effectiveRiddenKm;
+        let routeProgressTotalKm = totalKm;
+        if (inEventNow && freshLoopMeta.lap && freshLoopMeta.lapKm > 0) {
+          const firstLapKm = freshLoopMeta.firstLapKm;
+          if (rawRiddenKm > firstLapKm) {
+            const lapNum = 2 + Math.floor((rawRiddenKm - firstLapKm) / freshLoopMeta.lapKm);
+            this.engine.setActiveLapMode(lapNum, false);
+            const lapProgressKm =
+              ((rawRiddenKm - firstLapKm) % freshLoopMeta.lapKm + freshLoopMeta.lapKm) %
+              freshLoopMeta.lapKm;
+            routeProgressKm = Number(lapProgressKm.toFixed(3));
+            routeProgressTotalKm = freshLoopMeta.lapKm;
+          } else {
+            this.engine.setActiveLapMode(1, true);
+            routeProgressKm = Number(Math.max(0, Math.min(firstLapKm, rawRiddenKm)).toFixed(3));
+            routeProgressTotalKm = firstLapKm;
+          }
+        }
+        this.engine.setRouteProgress(routeProgressKm, routeProgressTotalKm);
+
         const remainingKm =
           totalKm > 0 ? Number(Math.max(0, totalKm - effectiveRiddenKm).toFixed(3)) : 0;
 
@@ -2574,6 +2623,10 @@ export class ZwiftApiProvider {
         const speedKmh = bestPlayer.speedKmh ?? 0;
         const heartrate = bestPlayer.heartrate ?? 0;
         const cadence = bestPlayer.cadenceRpm ?? 0;
+        const courseConfig = this.engine.getConfig();
+        const courseRemainingKm = courseConfig.courseKmLocked
+          ? Number(Math.max(0, courseConfig.courseTotalKm - rawRiddenKm).toFixed(3))
+          : remainingKm;
 
         if (bestPlayer.climbing !== undefined || WORLD_NAMES[activeWorldId]) {
           this.engine.setRouteMeta({
@@ -2594,8 +2647,10 @@ export class ZwiftApiProvider {
             eventSubgroupId:
               bestPlayer.groupId ?? (isWatchingOther ? watchedSubgroupId : me.eventSubgroupId) ?? 0,
           },
-          ...(nextTotalKm !== undefined ? { courseTotalKm: nextTotalKm } : {}),
-          ...(shouldUpdateCourseKm ? { courseRemainingKm: remainingKm } : {}),
+          ...(!courseConfig.courseKmLocked && nextTotalKm !== undefined
+            ? { courseTotalKm: nextTotalKm }
+            : {}),
+          ...(shouldUpdateCourseKm ? { courseRemainingKm } : {}),
         });
 
         const worldLabel = WORLD_NAMES[activeWorldId] || `World ${activeWorldId}`;

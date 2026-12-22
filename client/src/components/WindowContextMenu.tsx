@@ -152,14 +152,14 @@ export const HudWindowToolbar: React.FC<HudWindowToolbarProps> = ({
     <div
       data-hud-toolbar="1"
       style={{
-        backgroundColor: 'rgba(18, 6, 26, 0.94)',
-        borderColor: `${borderColor}55`,
+        backgroundColor: 'rgba(13, 15, 22, 0.94)',
+        borderColor: `${borderColor}38`,
       }}
       className={`${
         floating
           ? 'absolute top-0 left-0 right-0 z-40'
           : 'relative z-30 shrink-0'
-      } flex items-center justify-between gap-2 border-b px-2.5 py-1.5 backdrop-blur-md`}
+      } flex items-center justify-between gap-2 border-b border-white/10 px-3 py-1.5 backdrop-blur-md`}
     >
       <div
         className={`flex items-center gap-1.5 min-w-0 flex-1 pr-2 ${
@@ -169,18 +169,18 @@ export const HudWindowToolbar: React.FC<HudWindowToolbarProps> = ({
         <img
           src="/fs-logo.png"
           alt="FS"
-          className="h-3.5 w-3.5 object-contain shrink-0"
+          className="h-3 w-3 object-contain shrink-0 opacity-80"
           draggable={false}
         />
         <span
           style={{ color: accentColor }}
-          className="text-[11px] font-black tracking-wider uppercase truncate"
+          className="text-[10px] font-bold tracking-[0.1em] uppercase truncate"
         >
           {title}
         </span>
         {subtitle && (
-          <span className="text-[10px] font-mono-tabular font-semibold text-pink-200/80 truncate">
-            Â· {subtitle}
+          <span className="text-[10px] font-mono-tabular font-medium text-zinc-400 truncate">
+            · {subtitle}
           </span>
         )}
       </div>
@@ -192,8 +192,8 @@ export const HudWindowToolbar: React.FC<HudWindowToolbarProps> = ({
           title="Window Settings & Appearance"
           className={`cursor-pointer inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide transition ${
             settingsOpen
-              ? 'border-amber-400 bg-amber-500/25 text-amber-200 shadow-[0_0_10px_rgba(245,183,0,0.3)]'
-              : 'border-pink-500/45 bg-[#1b0924] text-zinc-100 hover:border-amber-400 hover:text-amber-200'
+              ? 'border-amber-400/45 bg-amber-500/10 text-amber-100'
+              : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:border-white/20 hover:bg-white/[0.08] hover:text-white'
           }`}
         >
           <Settings className="h-3 w-3" />
@@ -205,7 +205,7 @@ export const HudWindowToolbar: React.FC<HudWindowToolbarProps> = ({
             type="button"
             onClick={() => void onRefresh()}
             title="Refresh Live Data"
-            className="cursor-pointer rounded-md border border-pink-500/40 bg-[#1b0924] p-1 text-emerald-300 hover:border-emerald-400 transition"
+            className="cursor-pointer rounded-md border border-white/10 bg-white/[0.04] p-1 text-emerald-300 hover:border-emerald-400/40 hover:bg-emerald-500/10 transition"
           >
             <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
           </button>
@@ -216,7 +216,7 @@ export const HudWindowToolbar: React.FC<HudWindowToolbarProps> = ({
             type="button"
             onClick={onClose}
             title="Close Window"
-            className="cursor-pointer rounded-md border border-pink-500/40 bg-[#1b0924] p-1 text-zinc-300 hover:border-red-400 hover:text-red-400 transition"
+            className="cursor-pointer rounded-md border border-white/10 bg-white/[0.04] p-1 text-zinc-400 hover:border-red-400/40 hover:bg-red-500/10 hover:text-red-300 transition"
           >
             <X className="h-3 w-3" />
           </button>

@@ -73,8 +73,8 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
   const noBg = theme.bgOpacity <= 1;
   const cardBg = noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity);
   const headerBarBg = noBg
-    ? 'rgba(24, 7, 32, 0.78)'
-    : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 18));
+    ? 'rgba(16, 18, 25, 0.82)'
+    : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 10));
   const textShadow = getReadableTextShadow(theme.bgOpacity);
   const showBar = !isObs && (barOpen || settingsOpen);
 
@@ -126,7 +126,7 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
       <div
         style={{
           backgroundColor: cardBg,
-          borderColor: theme.showBorders ? `${theme.borderColor}77` : 'transparent',
+          borderColor: theme.showBorders ? `${theme.borderColor}33` : 'transparent',
           color: theme.textColor,
           textShadow,
         }}
@@ -137,7 +137,7 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
         <div
           style={{
             backgroundColor: headerBarBg,
-            borderColor: `${theme.borderColor}40`,
+            borderColor: `${theme.borderColor}30`,
           }}
           className="flex items-center justify-between gap-2 border-b px-2.5 py-1.5 text-xs font-extrabold"
         >
@@ -151,15 +151,15 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
         </div>
         <div className="px-2.5 py-1.5 space-y-1 text-[11px] font-mono-tabular">
           <div className="flex justify-between">
-            <span className="text-pink-100/75">Distance</span>
+            <span className="text-zinc-400">Distance</span>
             <span className="font-bold">{fmtDist(w.state.distanceKm)}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-pink-100/75">Climbing</span>
+            <span className="text-zinc-400">Climbing</span>
             <span className="font-bold">{fmtElev(rt.climbingM)}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-pink-100/75">Time</span>
+            <span className="text-zinc-400">Time</span>
             <span className="font-bold">{formatHms(w.state.elapsedSec)}</span>
           </div>
         </div>
@@ -169,7 +169,7 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
       <div
         style={{
           backgroundColor: cardBg,
-          borderColor: theme.showBorders ? `${theme.borderColor}77` : 'transparent',
+          borderColor: theme.showBorders ? `${theme.borderColor}33` : 'transparent',
           color: theme.textColor,
           textShadow,
         }}
@@ -178,7 +178,7 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
         <div
           style={{
             backgroundColor: headerBarBg,
-            borderColor: `${theme.borderColor}40`,
+            borderColor: `${theme.borderColor}30`,
             color: theme.accentColor,
           }}
           className="border-b px-2.5 py-1.5 text-center text-xs font-black tracking-wide truncate"
@@ -187,15 +187,15 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
         </div>
         <div className="px-2.5 py-1.5 space-y-1 text-[11px] font-mono-tabular">
           <div className="flex justify-between">
-            <span className="text-pink-100/75">Total distance</span>
+            <span className="text-zinc-400">Total distance</span>
             <span className="font-bold">{fmtDist(rt.totalKm)}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-pink-100/75">Elevation</span>
+            <span className="text-zinc-400">Elevation</span>
             <span className="font-bold">{fmtElev(rt.climbingM)}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-pink-100/75">Progress</span>
+            <span className="text-zinc-400">Progress</span>
             <span className="font-bold" style={{ color: theme.accentColor }}>
               {Math.min(100, Math.max(0, rt.progressPct)).toFixed(1)}%
             </span>
@@ -210,15 +210,15 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
             />
           </div>
           <div className="flex justify-between">
-            <span className="text-pink-100/75">Elapsed dist</span>
+            <span className="text-zinc-400">Elapsed dist</span>
             <span className="font-bold">{fmtDist(rt.riddenKm)}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-pink-100/75">Remaining</span>
+            <span className="text-zinc-400">Remaining</span>
             <span className="font-bold">{fmtDist(rt.remainingKm)}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-pink-100/75">Expected finish</span>
+            <span className="text-zinc-400">Expected finish</span>
             <span className="font-bold text-amber-300">
               {rt.expectedFinishSec ? formatHms(rt.expectedFinishSec) : '—'}
             </span>
@@ -230,7 +230,7 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
       <div
         style={{
           backgroundColor: cardBg,
-          borderColor: theme.showBorders ? `${theme.borderColor}77` : 'transparent',
+          borderColor: theme.showBorders ? `${theme.borderColor}33` : 'transparent',
           color: theme.textColor,
           textShadow,
         }}
@@ -239,7 +239,7 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
         <div
           style={{
             backgroundColor: headerBarBg,
-            borderColor: `${theme.borderColor}40`,
+            borderColor: `${theme.borderColor}30`,
             color: theme.accentColor,
           }}
           className="flex items-center justify-center gap-1.5 border-b px-2.5 py-1.5 text-xs font-black tracking-wide"

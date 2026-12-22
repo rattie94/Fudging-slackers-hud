@@ -778,7 +778,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                       >
                         {updatingApp
                           ? `Updating ${updateProgress?.progressPct ?? 0}%...`
-                          : `â¬† Download & Install v${updateInfo.latestVersion}`}
+                          : `Download & Install v${updateInfo.latestVersion}`}
                       </button>
                     )}
                     {updateInfo?.url && (
@@ -1449,7 +1449,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                   </span>
                 </div>
                 <div className="text-[11px] text-zinc-300 leading-snug">
-                  Connect 2+ computers over the internet with the same Room Code for sub-second 1Hz Chase Race gaps (Target Pen â†” Chaser Pen) and live FS Squad telemetry — no port forwarding needed.
+                  Connect 2+ computers over the internet with the same Room Code for sub-second 1Hz Chase Race gaps between Target and Chaser Pens, plus live FS Squad telemetry — no port forwarding needed.
                 </div>
                 <div className="grid grid-cols-[135px_1fr] items-center gap-2">
                   <span className="text-white/90 text-xs font-semibold">Room Code:</span>
@@ -2417,8 +2417,8 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                   keys: 'Ctrl + Shift + L',
                   action: 'Toggle Click-Through Lock (pass clicks to Zwift)',
                 },
-                { keys: 'â†‘ (Arrow Up)', action: 'Nudge Chase Gap +5 seconds' },
-                { keys: 'â†“ (Arrow Down)', action: 'Nudge Chase Gap -5 seconds' },
+                { keys: '↑ (Arrow Up)', action: 'Nudge Chase Gap +5 seconds' },
+                { keys: '↓ (Arrow Down)', action: 'Nudge Chase Gap -5 seconds' },
                 { keys: 'Space', action: 'Pause / Resume Chase Timer' },
               ].map((hk) => (
                 <div

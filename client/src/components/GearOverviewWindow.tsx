@@ -109,7 +109,7 @@ export const GearOverviewWindow: React.FC<GearOverviewWindowProps> = ({
 
 
   return (
-    <div onClickCapture={onWindowClick} onContextMenu={onContextMenu} style={{ opacity: theme.windowOpacity, backgroundColor: containerBg, borderColor: theme.showBorders && !noBg ? `${theme.borderColor}88` : 'transparent', boxShadow: noBg ? 'none' : `0 0 18px ${theme.borderColor}30`, color: theme.textColor }} className={`group relative rounded-2xl border overflow-hidden select-none ${standaloneWindow ? 'min-h-screen flex flex-col' : ''}`}>
+    <div onClickCapture={onWindowClick} onContextMenu={onContextMenu} style={{ opacity: theme.windowOpacity, backgroundColor: containerBg, borderColor: theme.showBorders && !noBg ? `${theme.borderColor}55` : 'transparent', boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)', color: theme.textColor }} className={`group relative rounded-2xl border overflow-hidden select-none ${standaloneWindow ? 'min-h-screen flex flex-col' : ''}`}>
       <HudWindowToolbar title="Gear Overview" visible={showBar} settingsOpen={settingsOpen} onToggleSettings={() => setSettingsOpen((o) => !o)} onClose={onClose} standaloneWindow={standaloneWindow} borderColor={theme.borderColor} accentColor={theme.accentColor} />
       <div className={compactOnly && !settingsOpen ? 'px-2 py-1.5 flex-1 flex items-center justify-center' : 'px-3 py-2.5 space-y-2.5 flex-1 flex flex-col justify-center'}>
         <div className={compactOnly && !settingsOpen ? 'flex items-center justify-center w-full' : 'flex items-center justify-between gap-2 w-full'}>
