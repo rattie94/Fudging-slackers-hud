@@ -12,7 +12,6 @@ concurrency:
 
 jobs:
   build-windows:
-    # Native windows-2022 + system 7-Zip (USE_SYSTEM_7ZA) to avoid the bundled 7za.exe deadlock.
     runs-on: windows-2022
     timeout-minutes: 25
     steps:
@@ -74,258 +73,7 @@ jobs:
           Copy-Item "build\appx\*.png" -Destination "$stage\assets\"
           $xml = (Get-Content "build\appx\AppxManifest.xml" -Raw).Replace("__VERSION__", $ver)
           [System.IO.File]::WriteAllText("$PWD\$stage\AppxManifest.xml", $xml, [System.Text.UTF8Encoding]::new($false))
-          $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "makeappx.exe" | Where-Object { name: Build & Package Fudging Slacker Hud (Windows, macOS, Linux & Android)
-
-on:
-  push:
-    branches: [main, master]
-    tags: ['v*']
-  workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
-
-jobs:
-  build-windows:
-    # Native windows-2022 + system 7-Zip (USE_SYSTEM_7ZA) to avoid the bundled 7za.exe deadlock.
-    runs-on: windows-2022
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install dependencies
-        run: npm run install:all
-
-      - name: Build Server, Client & Desktop
-        timeout-minutes: 5
-        shell: pwsh
-        run: |
-          npm run build
-          npm --prefix server prune --omit=dev
-          if (Test-Path "server\node_modules\zwift-chase-api") { Remove-Item "server\node_modules\zwift-chase-api" -Recurse -Force }
-
-      - name: Package Windows Installer
-        working-directory: desktop
-        timeout-minutes: 15
-        shell: pwsh
-        env:
-          CI: "true"
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-          NODE_OPTIONS: "--max-old-space-size=4096"
-        run: |
-          try { Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE -ErrorAction SilentlyContinue } catch {}
-          npx --no-install electron-builder --win --x64 --dir --publish never
-          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
-          $ver = $pkg.version
-          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
-          if (!(Test-Path $makensis)) { choco install nsis -y --no-progress }
-          & $makensis "/DAPP_VERSION=$ver" "build\build-installer.nsi"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-Item "release\Fudging-Slacker-Hud-Setup-$ver.exe" | Select-Object Name, Length
-
-      - name: Upload Windows Installer Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Fudging-Slacker-Hud-Windows
-          path: |
-            desktop/release/*.exe
-            !desktop/release/__uninstaller-*.exe
-
-      - name: Build Microsoft Store APPX
-        if: startsWith(github.ref, 'refs/tags/v')
-        working-directory: desktop
-        shell: pwsh
-        env:
-          CI: "true"
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: npx --no-install electron-builder --win appx --x64 --publish never
-
-      - name: Setup MSStore CLI
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: microsoft/microsoft-store-apppublisher@v1.4
-
-      - name: Publish to Microsoft Store
-        if: startsWith(github.ref, 'refs/tags/v')
-        working-directory: desktop
-        shell: pwsh
-        run: |
-          msstore reconfigure --tenantId ${{ secrets.TENANT }} --sellerId ${{ secrets.SELLER }} --clientId ${{ secrets.CLIENT }} --clientSecret ${{ secrets.SECRET }}
-          $pkg = Get-ChildItem -Path "release" -Filter "*.msix" | Select-Object -First 1
-          msstore publish $pkg.FullName -id ${{ secrets.STORE_ID }}
-
-  build-mac:
-    runs-on: macos-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install dependencies
-        run: npm run install:all
-
-      - name: Build & Package macOS DMG + ZIP
-        env:
-          SECRET_MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
-          SECRET_MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          npm run build
-          if [ -n "$SECRET_MAC_CSC_LINK" ]; then
-            export CSC_LINK="$SECRET_MAC_CSC_LINK"
-            export CSC_KEY_PASSWORD="$SECRET_MAC_CSC_KEY_PASSWORD"
-            if [ -n "$APPLE_ID" ]; then
-              npx --prefix desktop electron-builder --mac dmg zip -c.mac.notarize=true
-            else
-              npm --prefix desktop run dist:mac
-            fi
-          else
-            export CSC_IDENTITY_AUTO_DISCOVERY=false
-            npm --prefix desktop run dist:mac
-          fi
-
-      - name: Upload macOS DMG & ZIP Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: Fudging-Slacker-Hud-macOS
-          path: |
-            desktop/release/*.dmg
-            desktop/release/*.zip
-
-  build-linux:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install dependencies
-        run: npm run install:all
-
-      - name: Build Server, Client & Desktop
-        timeout-minutes: 5
-        run: |
-          npm run build
-          npm --prefix server prune --omit=dev
-          rm -rf server/node_modules/zwift-chase-api
-
-      - name: Package Linux AppImage & DEB
-        working-directory: desktop
-        timeout-minutes: 10
-        env:
-          CI: "true"
-          NODE_OPTIONS: "--max-old-space-size=4096"
-        run: |
-          npx --no-install electron-builder --linux AppImage deb --x64 --publish never
-
-      - name: Upload Linux AppImage & DEB Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: Fudging-Slacker-Hud-Linux
-          path: |
-            desktop/release/*.AppImage
-            desktop/release/*.deb
-
-  build-android:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Install Client & Build Web Bundle
-        run: |
-          npm --prefix client install
-          npm --prefix client run build
-
-      - name: Add Capacitor Android Platform
-        working-directory: client
-        run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
-          npx cap add android
-          npx cap sync android
-
-      - name: Configure Cleartext LAN Access & FS App Icon
-        working-directory: client
-        run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if ! grep -q "usesCleartextTraffic" "$MANIFEST"; then
-            sed -i 's/<application/<application android:usesCleartextTraffic="true"/' "$MANIFEST"
-          fi
-          # Only replace bitmap launcher icons inside density folders (NEVER mipmap-anydpi-v26!)
-          for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
-            dir="android/app/src/main/res/mipmap-${density}"
-            if [ -d "$dir" ]; then
-              rm -f "$dir"/ic_launcher*.webp
-              cp public/fs-logo.png "$dir/ic_launcher.png"
-              cp public/fs-logo.png "$dir/ic_launcher_round.png"
-              cp public/fs-logo.png "$dir/ic_launcher_foreground.png"
-            fi
-          done
-          BG_XML="android/app/src/main/res/values/ic_launcher_background.xml"
-          if [ -f "$BG_XML" ]; then
-            sed -i 's/#[0-9A-Fa-f]\{6\}/#120616/g' "$BG_XML"
-          fi
-
-      - name: Build Android APK
-        working-directory: client/android
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk Fudging-Slacker-Hud-Android.apk
-
-      - name: Upload Android APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Fudging-Slacker-Hud-Android
-          path: client/android/Fudging-Slacker-Hud-Android.apk
-
-  publish-release:
-    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.build-windows.result == 'success'
-    needs: [build-windows, build-mac, build-linux, build-android]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: release-artifacts
-
-      - name: Create GitHub Release with All Platform Installers
-        uses: softprops/action-gh-release@v2
-        with:
-          generate_release_notes: true
-          fail_on_unmatched_files: false
-          files: |
-            release-artifacts/Fudging-Slacker-Hud-Windows/*.exe
-            release-artifacts/Fudging-Slacker-Hud-macOS/*.dmg
-            release-artifacts/Fudging-Slacker-Hud-macOS/*.zip
-            release-artifacts/Fudging-Slacker-Hud-Linux/*.AppImage
-            release-artifacts/Fudging-Slacker-Hud-Linux/*.deb
-            release-artifacts/Fudging-Slacker-Hud-Android/*.apk
-            mods/*.fshud-mod.json
-
-.FullName -like "*\x64\makeappx.exe" } | Sort-Object FullName -Descending | Select-Object -First 1
+          $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "makeappx.exe" | Where-Object { $_.FullName -like "*\x64\makeappx.exe" } | Sort-Object FullName -Descending | Select-Object -First 1
           & $makeappx.FullName pack /o /d $stage /p "release\FudgingSlackerHud-$ver.msix"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -456,56 +204,28 @@ jobs:
           if ! grep -q "usesCleartextTraffic" "$MANIFEST"; then
             sed -i 's/<application/<application android:usesCleartextTraffic="true"/' "$MANIFEST"
           fi
-          # Only replace bitmap launcher icons inside density folders (NEVER mipmap-anydpi-v26!)
           for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
-            dir="android/app/src/main/res/mipmap-${density}"
-            if [ -d "$dir" ]; then
-              rm -f "$dir"/ic_launcher*.webp
-              cp public/fs-logo.png "$dir/ic_launcher.png"
-              cp public/fs-logo.png "$dir/ic_launcher_round.png"
-              cp public/fs-logo.png "$dir/ic_launcher_foreground.png"
-            fi
-          done
-          BG_XML="android/app/src/main/res/values/ic_launcher_background.xml"
-          if [ -f "$BG_XML" ]; then
-            sed -i 's/#[0-9A-Fa-f]\{6\}/#120616/g' "$BG_XML"
-          fi
+cd "C:\Users\adamj\.gemini\antigravity\scratch\zwift-chase-api"
 
-      - name: Build Android APK
-        working-directory: client/android
+# 1. Restore your original clean build.yml from commit 2501a8e
+git checkout 2501a8e -- .github/workflows/build.yml
+
+# 2. Swap only the Store build step to use Windows SDK makeappx.exe
+$ymlPath = "$PWD\.github\workflows\build.yml"
+$yml = Get-Content $ymlPath -Raw
+$old = "        env:`r`n          CI: `"true`"`r`n          CSC_IDENTITY_AUTO_DISCOVERY: `"false`"`r`n        run: npx --no-install electron-builder --win appx --x64 --publish never"
+if ($yml -notmatch [regex]::Escape($old)) { $old = $old.Replace("`r`n", "`n") }
+$new = @'
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk Fudging-Slacker-Hud-Android.apk
-
-      - name: Upload Android APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Fudging-Slacker-Hud-Android
-          path: client/android/Fudging-Slacker-Hud-Android.apk
-
-  publish-release:
-    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.build-windows.result == 'success'
-    needs: [build-windows, build-mac, build-linux, build-android]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: release-artifacts
-
-      - name: Create GitHub Release with All Platform Installers
-        uses: softprops/action-gh-release@v2
-        with:
-          generate_release_notes: true
-          fail_on_unmatched_files: false
-          files: |
-            release-artifacts/Fudging-Slacker-Hud-Windows/*.exe
-            release-artifacts/Fudging-Slacker-Hud-macOS/*.dmg
-            release-artifacts/Fudging-Slacker-Hud-macOS/*.zip
-            release-artifacts/Fudging-Slacker-Hud-Linux/*.AppImage
-            release-artifacts/Fudging-Slacker-Hud-Linux/*.deb
-            release-artifacts/Fudging-Slacker-Hud-Android/*.apk
-            mods/*.fshud-mod.json
-
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $ver = "$($pkg.version).0"
+          $stage = "release\store-stage"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          Copy-Item "release\win-unpacked" -Destination $stage -Recurse
+          New-Item -ItemType Directory -Force -Path "$stage\assets" | Out-Null
+          Copy-Item "build\appx\*.png" -Destination "$stage\assets\"
+          $xml = (Get-Content "build\appx\AppxManifest.xml" -Raw).Replace("__VERSION__", $ver)
+          [System.IO.File]::WriteAllText("$PWD\$stage\AppxManifest.xml", $xml, [System.Text.UTF8Encoding]::new($false))
+          $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "makeappx.exe" | Where-Object { $_.FullName -like "*\x64\makeappx.exe" } | Sort-Object FullName -Descending | Select-Object -First 1
+          & $makeappx.FullName pack /o /d $stage /p "release\FudgingSlackerHud-$ver.msix"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
