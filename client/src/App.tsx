@@ -1,29 +1,93 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { useChaseSocket } from './hooks/useChaseSocket';
 import { useBleTrainer } from './hooks/useBleTrainer';
 import { ConnectionModal } from './components/ConnectionModal';
 import { FudgingSlackersDock, type ModPanelId } from './components/FudgingSlackersDock';
-import { ChaseCardsWindow } from './components/ChaseCardsWindow';
-import { ChaseControlWindow } from './components/ChaseControlWindow';
-import { LiveDataWindow } from './components/LiveDataWindow';
-import { PowerZonesWindow } from './components/PowerZonesWindow';
-import { VsMatchupPill } from './components/VsMatchupPill';
-import { RouteInfoWindow } from './components/RouteInfoWindow';
-import { NearbyRidersWindow } from './components/NearbyRidersWindow';
-import { PelotonRadarWindow } from './components/PelotonRadarWindow';
-import { RouteSidebarWindow } from './components/RouteSidebarWindow';
-import { GroupsWindow } from './components/GroupsWindow';
-import { PackMapWindow } from './components/PackMapWindow';
-import { ChatWindow } from './components/ChatWindow';
-import { TttSquadWindow } from './components/TttSquadWindow';
-import { VoiceAttackWindow } from './components/VoiceAttackWindow';
-import { GearOverviewWindow } from './components/GearOverviewWindow';
-import { BikeAdvisorWindow } from './components/BikeAdvisorWindow';
-import { WorkoutIntervalPowerWindow } from './components/WorkoutIntervalPowerWindow';
-import { SettingsHubWindow, type ProfileStoreSnapshot } from './components/SettingsHubWindow';
+import type { ProfileStoreSnapshot } from './components/SettingsHubWindow';
 import { useGlobalHudPrefs } from './utils/panelTheme';
 import { useVoiceTacticalCallouts } from './utils/voiceAlerts';
 import { exportDiscordRaceCard } from './utils/discordCard';
+
+const ChaseCardsWindow = lazy(() =>
+  import('./components/ChaseCardsWindow').then((module) => ({ default: module.ChaseCardsWindow }))
+);
+const ChaseControlWindow = lazy(() =>
+  import('./components/ChaseControlWindow').then((module) => ({ default: module.ChaseControlWindow }))
+);
+const LiveDataWindow = lazy(() =>
+  import('./components/LiveDataWindow').then((module) => ({ default: module.LiveDataWindow }))
+);
+const PowerZonesWindow = lazy(() =>
+  import('./components/PowerZonesWindow').then((module) => ({ default: module.PowerZonesWindow }))
+);
+const VsMatchupPill = lazy(() =>
+  import('./components/VsMatchupPill').then((module) => ({ default: module.VsMatchupPill }))
+);
+const RouteInfoWindow = lazy(() =>
+  import('./components/RouteInfoWindow').then((module) => ({ default: module.RouteInfoWindow }))
+);
+const NearbyRidersWindow = lazy(() =>
+  import('./components/NearbyRidersWindow').then((module) => ({ default: module.NearbyRidersWindow }))
+);
+const PelotonRadarWindow = lazy(() =>
+  import('./components/PelotonRadarWindow').then((module) => ({ default: module.PelotonRadarWindow }))
+);
+const RouteSidebarWindow = lazy(() =>
+  import('./components/RouteSidebarWindow').then((module) => ({ default: module.RouteSidebarWindow }))
+);
+const GroupsWindow = lazy(() =>
+  import('./components/GroupsWindow').then((module) => ({ default: module.GroupsWindow }))
+);
+const PackMapWindow = lazy(() =>
+  import('./components/PackMapWindow').then((module) => ({ default: module.PackMapWindow }))
+);
+const ChatWindow = lazy(() =>
+  import('./components/ChatWindow').then((module) => ({ default: module.ChatWindow }))
+);
+const TttSquadWindow = lazy(() =>
+  import('./components/TttSquadWindow').then((module) => ({ default: module.TttSquadWindow }))
+);
+const VoiceAttackWindow = lazy(() =>
+  import('./components/VoiceAttackWindow').then((module) => ({ default: module.VoiceAttackWindow }))
+);
+const GearOverviewWindow = lazy(() =>
+  import('./components/GearOverviewWindow').then((module) => ({ default: module.GearOverviewWindow }))
+);
+const BikeAdvisorWindow = lazy(() =>
+  import('./components/BikeAdvisorWindow').then((module) => ({ default: module.BikeAdvisorWindow }))
+);
+const WorkoutIntervalPowerWindow = lazy(() =>
+  import('./components/WorkoutIntervalPowerWindow').then((module) => ({
+    default: module.WorkoutIntervalPowerWindow,
+  }))
+);
+const SettingsHubWindow = lazy(() =>
+  import('./components/SettingsHubWindow').then((module) => ({ default: module.SettingsHubWindow }))
+);
+
+function PanelLoadBoundary({
+  children,
+  standalone = false,
+}: {
+  children: ReactNode;
+  standalone?: boolean;
+}) {
+  return (
+    <Suspense
+      fallback={
+        <div
+          className={`flex items-center justify-center rounded-xl border border-white/10 bg-[#101219]/90 p-3 text-xs text-zinc-400 ${
+            standalone ? 'min-h-screen w-full' : 'min-h-16'
+          }`}
+        >
+          Loading HUD window...
+        </div>
+      }
+    >
+      {children}
+    </Suspense>
+  );
+}
 
 const ALL_MOD_PANELS: ModPanelId[] = [
   'chasecards',
@@ -317,56 +381,62 @@ export function App() {
         ? tabParam
         : 'about';
     return (
-      <SettingsHubWindow
-        telemetry={telemetry}
-        wsConnected={wsConnected}
-        apiBase={apiBase || window.location.origin}
-        ble={ble}
-        initialTab={validTab}
-        standaloneWindow
-        onUpdateConfig={updateConfig}
-        onRefresh={forceRefresh}
-        onClose={() => window.electronOverlay?.closeApp()}
-      />
+      <PanelLoadBoundary standalone>
+        <SettingsHubWindow
+          telemetry={telemetry}
+          wsConnected={wsConnected}
+          apiBase={apiBase || window.location.origin}
+          ble={ble}
+          initialTab={validTab}
+          standaloneWindow
+          onUpdateConfig={updateConfig}
+          onRefresh={forceRefresh}
+          onClose={() => window.electronOverlay?.closeApp()}
+        />
+      </PanelLoadBoundary>
     );
   }
 
   // Dedicated standalone floating HUD windows
   if (panelParam === 'chasecards') {
     return (
-      <ChaseCardsWindow
-        telemetry={telemetry}
-        standaloneWindow
-        onSendAction={sendAction}
-        onRefresh={forceRefresh}
-        onClose={() => window.electronOverlay?.closeApp()}
-      />
+      <PanelLoadBoundary standalone>
+        <ChaseCardsWindow
+          telemetry={telemetry}
+          standaloneWindow
+          onSendAction={sendAction}
+          onRefresh={forceRefresh}
+          onClose={() => window.electronOverlay?.closeApp()}
+        />
+      </PanelLoadBoundary>
     );
   }
 
   if (panelParam === 'chasehud' || panelParam === 'zrl' || panelParam === 'ladder' || panelParam === 'tt') {
     return (
       <>
-        <ChaseControlWindow
-          telemetry={telemetry}
-          initialFormat={panelParam === 'zrl' || panelParam === 'ladder' || panelParam === 'tt' ? panelParam : undefined}
-          wsConnected={wsConnected}
-          bleConnected={ble.connected}
-          apiBase={apiBase || window.location.origin}
-          standaloneWindow
-          initialSettingsOpen={openSettingsParam}
-          onUpdateConfig={updateConfig}
-          onSendAction={sendAction}
-          onUpdateMatchup={updateMatchup}
-          onAddRosterRider={addRosterRider}
-          onUpdateRosterPen={updateRosterPen}
-          onRemoveRosterRider={removeRosterRider}
-          onSetWatchTarget={setWatchTarget}
-          onRefresh={forceRefresh}
-          onOpenAuthModal={() => setModalOpen(true)}
-          onToggleChaseCards={() => void window.electronOverlay?.togglePanel('chasecards', false)}
-          onClose={() => window.electronOverlay?.closeApp()}
-        />
+        <PanelLoadBoundary standalone>
+          <ChaseControlWindow
+            telemetry={telemetry}
+            initialFormat={panelParam === 'zrl' || panelParam === 'ladder' || panelParam === 'tt' ? panelParam : undefined}
+            wsConnected={wsConnected}
+            bleConnected={ble.connected}
+            apiBase={apiBase || window.location.origin}
+            standaloneWindow
+            initialSettingsOpen={openSettingsParam}
+            onUpdateConfig={updateConfig}
+            onSendAction={sendAction}
+            onUpdateMatchup={updateMatchup}
+            onAddRosterRider={addRosterRider}
+            onUpdateRosterPen={updateRosterPen}
+            onRemoveRosterRider={removeRosterRider}
+            onSetWatchTarget={setWatchTarget}
+            onRefresh={forceRefresh}
+            onOpenAuthModal={() => setModalOpen(true)}
+            onToggleChaseCards={() => void window.electronOverlay?.togglePanel('chasecards', false)}
+            onClose={() => window.electronOverlay?.closeApp()}
+          />
+        </PanelLoadBoundary>
         <ConnectionModal
           open={modalOpen}
           onClose={() => setModalOpen(false)}
@@ -383,144 +453,207 @@ export function App() {
 
   if (panelParam === 'livedata') {
     return (
-      <LiveDataWindow
-        telemetry={telemetry}
-        standaloneWindow
-        initialSettingsOpen={openSettingsParam}
-        onRefresh={forceRefresh}
-        onClose={() => window.electronOverlay?.closeApp()}
-      />
+      <PanelLoadBoundary standalone>
+        <LiveDataWindow
+          telemetry={telemetry}
+          standaloneWindow
+          initialSettingsOpen={openSettingsParam}
+          onRefresh={forceRefresh}
+          onClose={() => window.electronOverlay?.closeApp()}
+        />
+      </PanelLoadBoundary>
     );
   }
 
   if (panelParam === 'powerzones') {
     return (
-      <PowerZonesWindow
-        telemetry={telemetry}
-        standaloneWindow
-        initialSettingsOpen={openSettingsParam}
-        onRefresh={forceRefresh}
-        onClose={() => window.electronOverlay?.closeApp()}
-      />
+      <PanelLoadBoundary standalone>
+        <PowerZonesWindow
+          telemetry={telemetry}
+          standaloneWindow
+          initialSettingsOpen={openSettingsParam}
+          onRefresh={forceRefresh}
+          onClose={() => window.electronOverlay?.closeApp()}
+        />
+      </PanelLoadBoundary>
     );
   }
 
   if (panelParam === 'packradar') {
     return (
-      <PelotonRadarWindow
-        telemetry={telemetry}
-        standaloneWindow
-        onWatchRider={(target) => void setWatchTarget(target)}
-        onRefresh={forceRefresh}
-        onClose={() => window.electronOverlay?.closeApp()}
-      />
+      <PanelLoadBoundary standalone>
+        <PelotonRadarWindow
+          telemetry={telemetry}
+          standaloneWindow
+          onWatchRider={(target) => void setWatchTarget(target)}
+          onRefresh={forceRefresh}
+          onClose={() => window.electronOverlay?.closeApp()}
+        />
+      </PanelLoadBoundary>
     );
   }
 
   if (panelParam === 'routecard') {
     return (
-      <RouteSidebarWindow
-        telemetry={telemetry}
-        standaloneWindow
-        onRefresh={forceRefresh}
-        onClose={() => window.electronOverlay?.closeApp()}
-      />
+      <PanelLoadBoundary standalone>
+        <RouteSidebarWindow
+          telemetry={telemetry}
+          standaloneWindow
+          onRefresh={forceRefresh}
+          onClose={() => window.electronOverlay?.closeApp()}
+        />
+      </PanelLoadBoundary>
     );
   }
 
   if (panelParam === 'groups') {
     return (
-      <GroupsWindow
-        telemetry={telemetry}
-        standaloneWindow
-        onRefresh={forceRefresh}
-        onClose={() => window.electronOverlay?.closeApp()}
-      />
+      <PanelLoadBoundary standalone>
+        <GroupsWindow
+          telemetry={telemetry}
+          standaloneWindow
+          onRefresh={forceRefresh}
+          onClose={() => window.electronOverlay?.closeApp()}
+        />
+      </PanelLoadBoundary>
     );
   }
 
   if (panelParam === 'map') {
     return (
-      <PackMapWindow
-        telemetry={telemetry}
-        standaloneWindow
-        onRefresh={forceRefresh}
-        onClose={() => window.electronOverlay?.closeApp()}
-      />
+      <PanelLoadBoundary standalone>
+        <PackMapWindow
+          telemetry={telemetry}
+          standaloneWindow
+          onRefresh={forceRefresh}
+          onClose={() => window.electronOverlay?.closeApp()}
+        />
+      </PanelLoadBoundary>
     );
   }
 
   if (panelParam === 'chat') {
     return (
-      <ChatWindow
-        telemetry={telemetry}
-        standaloneWindow
-        onRefresh={forceRefresh}
-        onClose={() => window.electronOverlay?.closeApp()}
-      />
+      <PanelLoadBoundary standalone>
+        <ChatWindow
+          telemetry={telemetry}
+          standaloneWindow
+          onRefresh={forceRefresh}
+          onClose={() => window.electronOverlay?.closeApp()}
+        />
+      </PanelLoadBoundary>
     );
   }
 
-  if (panelParam === 'bikeadvisor') { return (<BikeAdvisorWindow telemetry={telemetry} standaloneWindow initialSettingsOpen={openSettingsParam} onClose={() => window.electronOverlay?.closeApp()} />); }
-  if (panelParam === 'gears') { return (<GearOverviewWindow bleConnected={ble.connected} bleDeviceName={ble.deviceName} bleGear={ble.gear} bleAutoConnect={ble.autoConnect} onSetBleAutoConnect={ble.setAutoConnect} onConnectBle={ble.connect} onDisconnectBle={ble.disconnect} standaloneWindow initialSettingsOpen={openSettingsParam} onClose={() => window.electronOverlay?.closeApp()} />); }
-  if (panelParam === 'workout') { return (<WorkoutIntervalPowerWindow telemetry={telemetry} apiBase={apiBase || window.location.origin} standaloneWindow onClose={() => window.electronOverlay?.closeApp()} />); }
+  if (panelParam === 'bikeadvisor') {
+    return (
+      <PanelLoadBoundary standalone>
+        <BikeAdvisorWindow
+          telemetry={telemetry}
+          standaloneWindow
+          initialSettingsOpen={openSettingsParam}
+          onClose={() => window.electronOverlay?.closeApp()}
+        />
+      </PanelLoadBoundary>
+    );
+  }
+  if (panelParam === 'gears') {
+    return (
+      <PanelLoadBoundary standalone>
+        <GearOverviewWindow
+          bleConnected={ble.connected}
+          bleDeviceName={ble.deviceName}
+          bleGear={ble.gear}
+          bleAutoConnect={ble.autoConnect}
+          onSetBleAutoConnect={ble.setAutoConnect}
+          onConnectBle={ble.connect}
+          onDisconnectBle={ble.disconnect}
+          standaloneWindow
+          initialSettingsOpen={openSettingsParam}
+          onClose={() => window.electronOverlay?.closeApp()}
+        />
+      </PanelLoadBoundary>
+    );
+  }
+  if (panelParam === 'workout') {
+    return (
+      <PanelLoadBoundary standalone>
+        <WorkoutIntervalPowerWindow
+          telemetry={telemetry}
+          apiBase={apiBase || window.location.origin}
+          standaloneWindow
+          onClose={() => window.electronOverlay?.closeApp()}
+        />
+      </PanelLoadBoundary>
+    );
+  }
   if (panelParam === 'voice') {
     return (
-      <VoiceAttackWindow
-        telemetry={telemetry}
-        apiBase={apiBase || window.location.origin}
-        standaloneWindow
-        onSendAction={sendAction}
-        onClose={() => window.electronOverlay?.closeApp()}
-      />
+      <PanelLoadBoundary standalone>
+        <VoiceAttackWindow
+          telemetry={telemetry}
+          apiBase={apiBase || window.location.origin}
+          standaloneWindow
+          onSendAction={sendAction}
+          onClose={() => window.electronOverlay?.closeApp()}
+        />
+      </PanelLoadBoundary>
     );
   }
 
   if (panelParam === 'ttt') {
     return (
-      <TttSquadWindow
-        telemetry={telemetry}
-        apiBase={apiBase || window.location.origin}
-        standaloneWindow
-        onClose={() => window.electronOverlay?.closeApp()}
-      />
+      <PanelLoadBoundary standalone>
+        <TttSquadWindow
+          telemetry={telemetry}
+          apiBase={apiBase || window.location.origin}
+          standaloneWindow
+          onClose={() => window.electronOverlay?.closeApp()}
+        />
+      </PanelLoadBoundary>
     );
   }
 
   if (panelParam === 'vs') {
     return (
-      <VsMatchupPill
-        telemetry={telemetry}
-        standaloneWindow
-        onSwap={() => void updateMatchup({ swap: true })}
-        onRefresh={forceRefresh}
-        onClose={() => window.electronOverlay?.closeApp()}
-      />
+      <PanelLoadBoundary standalone>
+        <VsMatchupPill
+          telemetry={telemetry}
+          standaloneWindow
+          onSwap={() => void updateMatchup({ swap: true })}
+          onRefresh={forceRefresh}
+          onClose={() => window.electronOverlay?.closeApp()}
+        />
+      </PanelLoadBoundary>
     );
   }
 
   if (panelParam === 'route') {
     return (
-      <RouteInfoWindow
-        telemetry={telemetry}
-        apiBase={apiBase}
-        standaloneWindow
-        initialSettingsOpen={openSettingsParam}
-        onRefresh={forceRefresh}
-        onClose={() => window.electronOverlay?.closeApp()}
-      />
+      <PanelLoadBoundary standalone>
+        <RouteInfoWindow
+          telemetry={telemetry}
+          apiBase={apiBase}
+          standaloneWindow
+          initialSettingsOpen={openSettingsParam}
+          onRefresh={forceRefresh}
+          onClose={() => window.electronOverlay?.closeApp()}
+        />
+      </PanelLoadBoundary>
     );
   }
 
   if (panelParam === 'nearby') {
     return (
-      <NearbyRidersWindow
-        telemetry={telemetry}
-        standaloneWindow
-        onWatchRider={(target) => void setWatchTarget(target)}
-        onRefresh={forceRefresh}
-        onClose={() => window.electronOverlay?.closeApp()}
-      />
+      <PanelLoadBoundary standalone>
+        <NearbyRidersWindow
+          telemetry={telemetry}
+          standaloneWindow
+          onWatchRider={(target) => void setWatchTarget(target)}
+          onRefresh={forceRefresh}
+          onClose={() => window.electronOverlay?.closeApp()}
+        />
+      </PanelLoadBoundary>
     );
   }
 
@@ -666,163 +799,231 @@ export function App() {
 
         {/* Inline Settings Control Center in browser mode */}
         {!isElectron && settingsOpen && (
-          <SettingsHubWindow
-            telemetry={telemetry}
-            wsConnected={wsConnected}
-            apiBase={apiBase || window.location.origin}
-            ble={ble}
-            initialTab="about"
-            openPanelsFallback={openPanels}
-            onTogglePanelFallback={(id) => {
-              if (isModPanelId(id)) void handleTogglePanel(id, false);
-            }}
-            onUpdateConfig={updateConfig}
-            onRefresh={forceRefresh}
-            onClose={() => setSettingsOpen(false)}
-          />
+          <PanelLoadBoundary>
+            <SettingsHubWindow
+              telemetry={telemetry}
+              wsConnected={wsConnected}
+              apiBase={apiBase || window.location.origin}
+              ble={ble}
+              initialTab="about"
+              openPanelsFallback={openPanels}
+              onTogglePanelFallback={(id) => {
+                if (isModPanelId(id)) void handleTogglePanel(id, false);
+              }}
+              onUpdateConfig={updateConfig}
+              onRefresh={forceRefresh}
+              onClose={() => setSettingsOpen(false)}
+            />
+          </PanelLoadBoundary>
         )}
 
         {/* Inline Panel Previews when running in a web browser (non-Electron) */}
         {!isElectron && !panelsHidden && (
           <div className="space-y-3">
             {openPanels.packradar && (
-              <PelotonRadarWindow
-                telemetry={telemetry}
-                onWatchRider={(target) => void setWatchTarget(target)}
-                onRefresh={forceRefresh}
-                onClose={() => setOpenPanels((p) => ({ ...p, packradar: false }))}
-              />
+              <PanelLoadBoundary>
+                <PelotonRadarWindow
+                  telemetry={telemetry}
+                  onWatchRider={(target) => void setWatchTarget(target)}
+                  onRefresh={forceRefresh}
+                  onClose={() => setOpenPanels((p) => ({ ...p, packradar: false }))}
+                />
+              </PanelLoadBoundary>
             )}
 
             {openPanels.routecard && (
-              <RouteSidebarWindow
-                telemetry={telemetry}
-                onRefresh={forceRefresh}
-                onClose={() => setOpenPanels((p) => ({ ...p, routecard: false }))}
-              />
+              <PanelLoadBoundary>
+                <RouteSidebarWindow
+                  telemetry={telemetry}
+                  onRefresh={forceRefresh}
+                  onClose={() => setOpenPanels((p) => ({ ...p, routecard: false }))}
+                />
+              </PanelLoadBoundary>
             )}
 
             {openPanels.groups && (
-              <GroupsWindow
-                telemetry={telemetry}
-                onRefresh={forceRefresh}
-                onClose={() => setOpenPanels((p) => ({ ...p, groups: false }))}
-              />
+              <PanelLoadBoundary>
+                <GroupsWindow
+                  telemetry={telemetry}
+                  onRefresh={forceRefresh}
+                  onClose={() => setOpenPanels((p) => ({ ...p, groups: false }))}
+                />
+              </PanelLoadBoundary>
             )}
 
             {openPanels.map && (
-              <PackMapWindow
-                telemetry={telemetry}
-                onRefresh={forceRefresh}
-                onClose={() => setOpenPanels((p) => ({ ...p, map: false }))}
-              />
+              <PanelLoadBoundary>
+                <PackMapWindow
+                  telemetry={telemetry}
+                  onRefresh={forceRefresh}
+                  onClose={() => setOpenPanels((p) => ({ ...p, map: false }))}
+                />
+              </PanelLoadBoundary>
             )}
 
             {openPanels.chat && (
-              <ChatWindow
-                telemetry={telemetry}
-                onRefresh={forceRefresh}
-                onClose={() => setOpenPanels((p) => ({ ...p, chat: false }))}
-              />
+              <PanelLoadBoundary>
+                <ChatWindow
+                  telemetry={telemetry}
+                  onRefresh={forceRefresh}
+                  onClose={() => setOpenPanels((p) => ({ ...p, chat: false }))}
+                />
+              </PanelLoadBoundary>
             )}
 
             {openPanels.ttt && (
-              <TttSquadWindow
-                telemetry={telemetry}
-                apiBase={apiBase || window.location.origin}
-                onClose={() => setOpenPanels((p) => ({ ...p, ttt: false }))}
-              />
+              <PanelLoadBoundary>
+                <TttSquadWindow
+                  telemetry={telemetry}
+                  apiBase={apiBase || window.location.origin}
+                  onClose={() => setOpenPanels((p) => ({ ...p, ttt: false }))}
+                />
+              </PanelLoadBoundary>
             )}
 
             {openPanels.chasecards && (
-              <ChaseCardsWindow
-                telemetry={telemetry}
-                onSendAction={sendAction}
-                onRefresh={forceRefresh}
-                onClose={() => setOpenPanels((p) => ({ ...p, chasecards: false }))}
-              />
+              <PanelLoadBoundary>
+                <ChaseCardsWindow
+                  telemetry={telemetry}
+                  onSendAction={sendAction}
+                  onRefresh={forceRefresh}
+                  onClose={() => setOpenPanels((p) => ({ ...p, chasecards: false }))}
+                />
+              </PanelLoadBoundary>
             )}
 
             {openPanels.chasehud && (
-              <ChaseControlWindow
-                telemetry={telemetry}
-                wsConnected={wsConnected}
-                bleConnected={ble.connected}
-                apiBase={apiBase || window.location.origin}
-                initialSettingsOpen={inlineSettingsPanel === 'chasehud'}
-                onUpdateConfig={updateConfig}
-                onSendAction={sendAction}
-                onUpdateMatchup={updateMatchup}
-                onAddRosterRider={addRosterRider}
-                onUpdateRosterPen={updateRosterPen}
-                onRemoveRosterRider={removeRosterRider}
-                onSetWatchTarget={setWatchTarget}
-                onRefresh={forceRefresh}
-                onOpenAuthModal={() => setModalOpen(true)}
-                onToggleChaseCards={() => void handleTogglePanel('chasecards', false)}
-                onClose={() => {
-                  setOpenPanels((p) => ({ ...p, chasehud: false }));
-                  if (inlineSettingsPanel === 'chasehud') setInlineSettingsPanel(null);
-                }}
-              />
+              <PanelLoadBoundary>
+                <ChaseControlWindow
+                  telemetry={telemetry}
+                  wsConnected={wsConnected}
+                  bleConnected={ble.connected}
+                  apiBase={apiBase || window.location.origin}
+                  initialSettingsOpen={inlineSettingsPanel === 'chasehud'}
+                  onUpdateConfig={updateConfig}
+                  onSendAction={sendAction}
+                  onUpdateMatchup={updateMatchup}
+                  onAddRosterRider={addRosterRider}
+                  onUpdateRosterPen={updateRosterPen}
+                  onRemoveRosterRider={removeRosterRider}
+                  onSetWatchTarget={setWatchTarget}
+                  onRefresh={forceRefresh}
+                  onOpenAuthModal={() => setModalOpen(true)}
+                  onToggleChaseCards={() => void handleTogglePanel('chasecards', false)}
+                  onClose={() => {
+                    setOpenPanels((p) => ({ ...p, chasehud: false }));
+                    if (inlineSettingsPanel === 'chasehud') setInlineSettingsPanel(null);
+                  }}
+                />
+              </PanelLoadBoundary>
             )}
 
             {openPanels.livedata && (
-              <LiveDataWindow
-                telemetry={telemetry}
-                initialSettingsOpen={inlineSettingsPanel === 'livedata'}
-                onRefresh={forceRefresh}
-                onClose={() => {
-                  setOpenPanels((p) => ({ ...p, livedata: false }));
-                  if (inlineSettingsPanel === 'livedata') setInlineSettingsPanel(null);
-                }}
-              />
+              <PanelLoadBoundary>
+                <LiveDataWindow
+                  telemetry={telemetry}
+                  initialSettingsOpen={inlineSettingsPanel === 'livedata'}
+                  onRefresh={forceRefresh}
+                  onClose={() => {
+                    setOpenPanels((p) => ({ ...p, livedata: false }));
+                    if (inlineSettingsPanel === 'livedata') setInlineSettingsPanel(null);
+                  }}
+                />
+              </PanelLoadBoundary>
             )}
 
             {openPanels.powerzones && (
-              <PowerZonesWindow
-                telemetry={telemetry}
-                initialSettingsOpen={inlineSettingsPanel === 'powerzones'}
-                onRefresh={forceRefresh}
-                onClose={() => {
-                  setOpenPanels((p) => ({ ...p, powerzones: false }));
-                  if (inlineSettingsPanel === 'powerzones') setInlineSettingsPanel(null);
-                }}
-              />
+              <PanelLoadBoundary>
+                <PowerZonesWindow
+                  telemetry={telemetry}
+                  initialSettingsOpen={inlineSettingsPanel === 'powerzones'}
+                  onRefresh={forceRefresh}
+                  onClose={() => {
+                    setOpenPanels((p) => ({ ...p, powerzones: false }));
+                    if (inlineSettingsPanel === 'powerzones') setInlineSettingsPanel(null);
+                  }}
+                />
+              </PanelLoadBoundary>
             )}
 
-            {openPanels.bikeadvisor && (<BikeAdvisorWindow telemetry={telemetry} initialSettingsOpen={inlineSettingsPanel === 'bikeadvisor'} onClose={() => { setOpenPanels((p) => ({ ...p, bikeadvisor: false })); if (inlineSettingsPanel === 'bikeadvisor') setInlineSettingsPanel(null); }} />)}
-            {openPanels.gears && (<GearOverviewWindow bleConnected={ble.connected} bleDeviceName={ble.deviceName} bleGear={ble.gear} bleAutoConnect={ble.autoConnect} onSetBleAutoConnect={ble.setAutoConnect} onConnectBle={ble.connect} onDisconnectBle={ble.disconnect} initialSettingsOpen={inlineSettingsPanel === 'gears'} onClose={() => { setOpenPanels((p) => ({ ...p, gears: false })); if (inlineSettingsPanel === 'gears') setInlineSettingsPanel(null); }} />)}
-            {openPanels.workout && (<WorkoutIntervalPowerWindow telemetry={telemetry} apiBase={apiBase || window.location.origin} onClose={() => { setOpenPanels((p) => ({ ...p, workout: false })); if (inlineSettingsPanel === 'workout') setInlineSettingsPanel(null); }} />)}
+            {openPanels.bikeadvisor && (
+              <PanelLoadBoundary>
+                <BikeAdvisorWindow
+                  telemetry={telemetry}
+                  initialSettingsOpen={inlineSettingsPanel === 'bikeadvisor'}
+                  onClose={() => {
+                    setOpenPanels((p) => ({ ...p, bikeadvisor: false }));
+                    if (inlineSettingsPanel === 'bikeadvisor') setInlineSettingsPanel(null);
+                  }}
+                />
+              </PanelLoadBoundary>
+            )}
+            {openPanels.gears && (
+              <PanelLoadBoundary>
+                <GearOverviewWindow
+                  bleConnected={ble.connected}
+                  bleDeviceName={ble.deviceName}
+                  bleGear={ble.gear}
+                  bleAutoConnect={ble.autoConnect}
+                  onSetBleAutoConnect={ble.setAutoConnect}
+                  onConnectBle={ble.connect}
+                  onDisconnectBle={ble.disconnect}
+                  initialSettingsOpen={inlineSettingsPanel === 'gears'}
+                  onClose={() => {
+                    setOpenPanels((p) => ({ ...p, gears: false }));
+                    if (inlineSettingsPanel === 'gears') setInlineSettingsPanel(null);
+                  }}
+                />
+              </PanelLoadBoundary>
+            )}
+            {openPanels.workout && (
+              <PanelLoadBoundary>
+                <WorkoutIntervalPowerWindow
+                  telemetry={telemetry}
+                  apiBase={apiBase || window.location.origin}
+                  onClose={() => {
+                    setOpenPanels((p) => ({ ...p, workout: false }));
+                    if (inlineSettingsPanel === 'workout') setInlineSettingsPanel(null);
+                  }}
+                />
+              </PanelLoadBoundary>
+            )}
+
             {openPanels.vs && (
-              <VsMatchupPill
-                telemetry={telemetry}
-                onSwap={() => void updateMatchup({ swap: true })}
-                onRefresh={forceRefresh}
-                onClose={() => setOpenPanels((p) => ({ ...p, vs: false }))}
-              />
+              <PanelLoadBoundary>
+                <VsMatchupPill
+                  telemetry={telemetry}
+                  onSwap={() => void updateMatchup({ swap: true })}
+                  onRefresh={forceRefresh}
+                  onClose={() => setOpenPanels((p) => ({ ...p, vs: false }))}
+                />
+              </PanelLoadBoundary>
             )}
 
             {openPanels.route && (
-              <RouteInfoWindow
-                telemetry={telemetry}
-                apiBase={apiBase}
-                initialSettingsOpen={inlineSettingsPanel === 'route'}
-                onRefresh={forceRefresh}
-                onClose={() => {
-                  setOpenPanels((p) => ({ ...p, route: false }));
-                  if (inlineSettingsPanel === 'route') setInlineSettingsPanel(null);
-                }}
-              />
+              <PanelLoadBoundary>
+                <RouteInfoWindow
+                  telemetry={telemetry}
+                  apiBase={apiBase}
+                  initialSettingsOpen={inlineSettingsPanel === 'route'}
+                  onRefresh={forceRefresh}
+                  onClose={() => {
+                    setOpenPanels((p) => ({ ...p, route: false }));
+                    if (inlineSettingsPanel === 'route') setInlineSettingsPanel(null);
+                  }}
+                />
+              </PanelLoadBoundary>
             )}
 
             {openPanels.nearby && (
-              <NearbyRidersWindow
-                telemetry={telemetry}
-                onWatchRider={(target) => void setWatchTarget(target)}
-                onRefresh={forceRefresh}
-                onClose={() => setOpenPanels((p) => ({ ...p, nearby: false }))}
-              />
+              <PanelLoadBoundary>
+                <NearbyRidersWindow
+                  telemetry={telemetry}
+                  onWatchRider={(target) => void setWatchTarget(target)}
+                  onRefresh={forceRefresh}
+                  onClose={() => setOpenPanels((p) => ({ ...p, nearby: false }))}
+                />
+              </PanelLoadBoundary>
             )}
           </div>
         )}

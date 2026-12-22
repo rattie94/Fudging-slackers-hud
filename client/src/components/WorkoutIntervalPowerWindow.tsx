@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, ExternalLink, RefreshCw, Timer, X, Zap } from 'lucide-react';
 import type { ChaseTelemetry, ZwiftEventInfo } from '../types';
-import { useGlobalHudPrefs, usePanelTheme } from '../utils/panelTheme';
+import { hexToRgba, isObsBroadcastMode, useGlobalHudPrefs, usePanelTheme } from '../utils/panelTheme';
 import { speakTacticalCallout } from '../utils/voiceAlerts';
-import { CornerResizeGrip } from './WindowContextMenu';
+import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
+import { PanelAppearanceBar } from './PanelAppearanceBar';
 
 interface WorkoutIntervalPowerWindowProps {
   telemetry: ChaseTelemetry;
@@ -34,7 +35,10 @@ export const WorkoutIntervalPowerWindow: React.FC<WorkoutIntervalPowerWindowProp
   standaloneWindow = false,
   onClose,
 }) => {
-  const { theme } = usePanelTheme('workout', {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const isObs = isObsBroadcastMode();
+  const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
+  const { theme, updateTheme, resetTheme } = usePanelTheme('workout', {
     bgColor: '#0f172a',
     bgOpacity: 94,
     borderColor: '#8b5cf6',
@@ -55,6 +59,8 @@ export const WorkoutIntervalPowerWindow: React.FC<WorkoutIntervalPowerWindowProp
   const [eventsError, setEventsError] = useState<string | null>(null);
   const [eventSearch, setEventSearch] = useState('');
   const normalizedApiBase = useMemo(() => apiBase.replace(/\/$/, ''), [apiBase]);
+  const showBar = !isObs && (barOpen || settingsOpen);
+  const noBg = theme.bgOpacity <= 1;
 
   useEffect(() => {
     if (!activeInterval) return;
@@ -128,14 +134,42 @@ export const WorkoutIntervalPowerWindow: React.FC<WorkoutIntervalPowerWindowProp
   );
 
   return (
-    <div className="flex h-full w-full flex-col">
+    <div
+      onClickCapture={onWindowClick}
+      onContextMenu={onContextMenu}
+      style={{
+        opacity: theme.windowOpacity,
+        backgroundColor: noBg ? 'rgba(15, 23, 42, 0.02)' : hexToRgba(theme.bgColor, theme.bgOpacity),
+        borderColor: theme.showBorders && !noBg ? `${theme.borderColor}55` : 'transparent',
+        boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)',
+        color: theme.textColor,
+      }}
+      className={`group relative flex h-full w-full flex-col overflow-hidden rounded-2xl border ${
+        standaloneWindow ? 'min-h-screen' : ''
+      }`}
+    >
+      <HudWindowToolbar
+        title="Workout Interval & Power Announcer"
+        visible={showBar}
+        settingsOpen={settingsOpen}
+        onToggleSettings={() => setSettingsOpen((open) => !open)}
+        onClose={onClose}
+        standaloneWindow={standaloneWindow}
+        borderColor={theme.borderColor}
+        accentColor={theme.accentColor}
+      />
       <div
-        style={{ opacity: theme.windowOpacity, borderColor: `${theme.borderColor}55` }}
-        className="flex items-center justify-between border-b bg-[#12061a]/95 px-3 py-2"
+        style={{
+          borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent',
+          backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, Math.min(100, theme.bgOpacity + 2)),
+        }}
+        className="flex items-center justify-between border-b px-3 py-2"
       >
         <div
           style={{ color: theme.accentColor }}
-          className="flex items-center gap-2 text-xs font-black uppercase tracking-wide"
+          className={`flex items-center gap-2 text-xs font-black uppercase tracking-wide ${
+            showBar ? 'hidden' : ''
+          }`}
         >
           <Zap className="h-4 w-4 text-violet-300" />
           Workout Interval &amp; Power Announcer
@@ -151,7 +185,7 @@ export const WorkoutIntervalPowerWindow: React.FC<WorkoutIntervalPowerWindowProp
         >
           Voice: {voiceOn ? 'ON' : 'OFF'}
         </button>
-        {onClose && (
+        {onClose && !showBar && (
           <button
             type="button"
             onClick={onClose}
@@ -164,6 +198,13 @@ export const WorkoutIntervalPowerWindow: React.FC<WorkoutIntervalPowerWindowProp
       </div>
 
       <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4">
+        {settingsOpen && (
+          <PanelAppearanceBar
+            theme={theme}
+            onChange={updateTheme}
+            onReset={resetTheme}
+          />
+        )}
         <div className="flex items-center justify-between rounded-lg border border-violet-400/35 bg-black/35 px-3 py-2">
           <div>
             <div className="text-[10px] font-bold uppercase tracking-wide text-zinc-400">Ride mode</div>
@@ -320,7 +361,7 @@ export const WorkoutIntervalPowerWindow: React.FC<WorkoutIntervalPowerWindowProp
           callouts. Zwift does not currently provide interval targets or duration in this HUD's telemetry.
         </div>
       </div>
-      <CornerResizeGrip standaloneWindow={standaloneWindow} />
+      <CornerResizeGrip standaloneWindow={standaloneWindow} visible={showBar} />
     </div>
   );
 };
