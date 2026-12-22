@@ -1,5 +1,5 @@
 import { HudInstructionsButton, HudTooltip } from './HudTooltip';
-import { installModFromManifest, isModEnabled, loadInstalledMods, toggleInstalledMod, uninstallInstalledMod, BEACON_CHAT_MOD_PACKAGE, KICKR_GEAR_MOD_PACKAGE, BIKE_ADVISOR_MOD_PACKAGE, type InstalledHudMod } from '../utils/modRegistry';
+import { installModFromManifest, isModEnabled, loadInstalledMods, toggleInstalledMod, uninstallInstalledMod, BEACON_CHAT_MOD_PACKAGE, KICKR_GEAR_MOD_PACKAGE, BIKE_ADVISOR_MOD_PACKAGE, WORKOUT_INTERVAL_POWER_MOD_PACKAGE, type InstalledHudMod } from '../utils/modRegistry';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -105,7 +105,7 @@ export interface SettingsHubWindowProps {
   onClose?: () => void;
 }
 
-const HUD_WINDOW_CATALOG: Array<{ id: string; label: string; category: string }> = [
+const getHudWindowCatalog = (): Array<{ id: string; label: string; category: string }> => [
   { id: 'livedata', label: 'Live Data Strip', category: 'Core' },
   { id: 'powerzones', label: 'Power Zone Bars (Z1–Z7)', category: 'Core' },
   { id: 'packradar', label: 'Peloton Rider Strip (Top)', category: 'Peloton' },
@@ -117,6 +117,7 @@ const HUD_WINDOW_CATALOG: Array<{ id: string; label: string; category: string }>
   { id: 'chat', label: 'Live Chat Feed', category: 'Social' },
   { id: 'ttt', label: 'TTT Rotation & FS Squad', category: 'Team' },
   ...(isModEnabled('beacon-chat') ? [{ id: 'voice', label: 'Beacon Chat [MOD]', category: 'Mod' }] : []),
+  ...(isModEnabled('workout-interval-power') ? [{ id: 'workout', label: 'Workout Interval Announcer [MOD]', category: 'Mod' }] : []),
   { id: 'chasecards', label: 'Chase Gap & Timer Cards', category: 'Chase' },
   { id: 'chasehud', label: 'Chase Control & Roster', category: 'Chase' },
   { id: 'vs', label: 'VS Head-to-Head Pill', category: 'Chase' },
@@ -240,10 +241,33 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
   const [clickThrough, setClickThrough] = useState(false);
   const [panelsHidden, setPanelsHidden] = useState(false);
   const [installedMods, setInstalledMods] = useState<InstalledHudMod[]>(() => loadInstalledMods());
+  const [modFileDragOver, setModFileDragOver] = useState(false);
   const modFileRef = useRef<HTMLInputElement | null>(null);
+  const hudWindowCatalog = getHudWindowCatalog();
 
   const flash = (ok: boolean, text: string) => {
     setStatusBanner({ ok, text });
+  };
+
+  const installModFile = async (file?: File) => {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.json')) {
+      flash(false, 'Choose a .fshud-mod.json file.');
+      return;
+    }
+
+    try {
+      const parsed = JSON.parse(await file.text());
+      const result = installModFromManifest(parsed);
+      if (!result.ok) {
+        flash(false, result.error || 'Invalid mod package');
+        return;
+      }
+      setInstalledMods(loadInstalledMods());
+      flash(true, `Installed mod: ${result.mod?.name}`);
+    } catch (error) {
+      flash(false, error instanceof Error ? `Could not read mod file: ${error.message}` : 'Could not read mod file.');
+    }
   };
 
   // Sync Electron open windows, lock positions, profiles
@@ -1885,7 +1909,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                 <span className="text-right">Actions / OBS</span>
               </div>
               <div className="max-h-56 overflow-y-auto divide-y divide-pink-500/15">
-                {HUD_WINDOW_CATALOG.map((w) => {
+                {hudWindowCatalog.map((w) => {
                   const isOpen = effectiveOpen(w.id);
                   const obsUrl = `${(lanUrl || apiBase).replace(/\/$/, '')}/?panel=${w.id}&obs=1`;
                   return (
@@ -1967,7 +1991,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                   onChange={(e) => setAddPanelChoice(e.target.value)}
                   className="flex-1 rounded bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-900"
                 >
-                  {HUD_WINDOW_CATALOG.map((w) => (
+                  {hudWindowCatalog.map((w) => (
                     <option key={w.id} value={w.id}>
                       {w.label} ({w.category})
                     </option>
@@ -2151,10 +2175,31 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
 
         {/* ================= MODS TAB (SAUCE-STYLE PLUGINS) ================= */}
         {tab === 'mods' && (
-          <div className="space-y-4 text-xs">
+          <div
+            className={`space-y-4 rounded-xl text-xs transition-colors ${
+              modFileDragOver ? 'bg-amber-500/10 ring-2 ring-amber-400/80' : ''
+            }`}
+            onDragOver={(event) => {
+              if (!Array.from(event.dataTransfer.types).includes('Files')) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = 'copy';
+              setModFileDragOver(true);
+            }}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                setModFileDragOver(false);
+              }
+            }}
+            onDrop={(event) => {
+              if (!Array.from(event.dataTransfer.types).includes('Files')) return;
+              event.preventDefault();
+              setModFileDragOver(false);
+              void installModFile(event.dataTransfer.files[0]);
+            }}
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="font-extrabold uppercase tracking-wider text-amber-300">
-                INSTALLABLE HUD MODS (.FSHUD-MOD.JSON):
+                INSTALLABLE HUD MODS (.FSHUD-MOD.JSON) — DROP A FILE HERE OR:
               </div>
               <div className="flex items-center gap-2">
                 <input
@@ -2162,22 +2207,10 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                   type="file"
                   accept=".json,.fshud-mod.json"
                   className="hidden"
-                  onChange={async (ev) => {
-                    const file = ev.target.files?.[0];
-                    ev.target.value = '';
-                    if (!file) return;
-                    try {
-                      const parsed = JSON.parse(await file.text());
-                      const res = installModFromManifest(parsed);
-                      if (res.ok) {
-                        setInstalledMods(loadInstalledMods());
-                        flash(true, `Installed mod: ${res.mod?.name}`);
-                      } else {
-                        flash(false, res.error || 'Invalid mod package');
-                      }
-                    } catch {
-                      flash(false, 'Could not parse .fshud-mod.json file');
-                    }
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = '';
+                    void installModFile(file);
                   }}
                 />
                 <button
@@ -2385,7 +2418,72 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
      </div>
    </div>
 
-   {installedMods.filter((m) => m.id !== BEACON_CHAT_MOD_PACKAGE.id && m.id !== KICKR_GEAR_MOD_PACKAGE.id && m.id !== BIKE_ADVISOR_MOD_PACKAGE.id).map((m) => (
+   {/* Official Optional Mod Card: Workout Interval & Power Announcer */}
+   <div className="rounded-xl border border-violet-400/45 bg-black/40 p-3.5 space-y-2">
+     <div className="flex flex-wrap items-center justify-between gap-2">
+       <div>
+         <div className="flex items-center gap-2">
+           <span className="text-sm font-black text-white">{WORKOUT_INTERVAL_POWER_MOD_PACKAGE.name}</span>
+           <span className="rounded border border-violet-400/50 bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-mono-tabular text-violet-200">
+             v{WORKOUT_INTERVAL_POWER_MOD_PACKAGE.version}
+           </span>
+         </div>
+         <div className="text-[11px] text-zinc-300 mt-0.5">{WORKOUT_INTERVAL_POWER_MOD_PACKAGE.description}</div>
+       </div>
+       <div className="flex items-center gap-1.5">
+         {installedMods.some((m) => m.id === WORKOUT_INTERVAL_POWER_MOD_PACKAGE.id) ? (
+           <>
+             <button
+               type="button"
+               onClick={() => {
+                 toggleInstalledMod(WORKOUT_INTERVAL_POWER_MOD_PACKAGE.id);
+                 setInstalledMods(loadInstalledMods());
+               }}
+               className={`cursor-pointer rounded px-2.5 py-1.5 text-xs font-black ${
+                 installedMods.find((m) => m.id === WORKOUT_INTERVAL_POWER_MOD_PACKAGE.id)?.enabled
+                   ? 'bg-emerald-500/25 border border-emerald-400 text-emerald-200'
+                   : 'bg-zinc-800 border border-zinc-600 text-zinc-300'
+               }`}
+             >
+               {installedMods.find((m) => m.id === WORKOUT_INTERVAL_POWER_MOD_PACKAGE.id)?.enabled ? 'ENABLED' : 'DISABLED'}
+             </button>
+             <button
+               type="button"
+               onClick={() => { if (window.electronOverlay?.openPanel) { void window.electronOverlay.openPanel('workout', false); } else { onTogglePanelFallback?.('workout'); } }}
+               className="cursor-pointer rounded bg-pink-600 px-2.5 py-1.5 text-xs font-black text-white hover:bg-pink-500"
+             >
+               Open Mod
+             </button>
+             <button
+               type="button"
+               onClick={() => {
+                 uninstallInstalledMod(WORKOUT_INTERVAL_POWER_MOD_PACKAGE.id);
+                 setInstalledMods(loadInstalledMods());
+                 flash(true, 'Mod uninstalled.');
+               }}
+               className="cursor-pointer rounded border border-red-500/50 bg-red-950/50 px-2.5 py-1.5 text-xs font-bold text-red-300 hover:bg-red-900/60"
+             >
+               Uninstall
+             </button>
+           </>
+         ) : (
+           <button
+             type="button"
+             onClick={() => {
+               installModFromManifest(WORKOUT_INTERVAL_POWER_MOD_PACKAGE);
+               setInstalledMods(loadInstalledMods());
+               flash(true, 'Workout Interval & Power Announcer installed! Open it from Panels -> Workout Interval Announcer [MOD].');
+             }}
+             className="cursor-pointer rounded bg-emerald-400 px-3 py-1.5 text-xs font-black text-zinc-950 hover:bg-emerald-300 transition"
+           >
+             + Install Mod
+           </button>
+         )}
+       </div>
+     </div>
+   </div>
+
+   {installedMods.filter((m) => m.id !== BEACON_CHAT_MOD_PACKAGE.id && m.id !== KICKR_GEAR_MOD_PACKAGE.id && m.id !== BIKE_ADVISOR_MOD_PACKAGE.id && m.id !== WORKOUT_INTERVAL_POWER_MOD_PACKAGE.id).map((m) => (
               <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-white/15 bg-black/35 p-3">
                 <div>
                   <div className="font-bold text-white">{m.name} <span className="text-zinc-400">v{m.version}</span></div>

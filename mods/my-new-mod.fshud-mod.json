@@ -1,0 +1,10 @@
+{
+  "manifestVersion": 1,
+  "id": "workout-interval-power",
+  "panelId": "workout",
+  "name": "Workout Interval & Power Announcer",
+  "version": "1.0.0",
+  "author": "Fudging Slackers",
+  "description": "Announces configured interval target power and duration, and pulls upcoming Zwift events. Use the interval timer during workouts or Free Ride.",
+  "category": "Training & Coaching"
+}

@@ -54,6 +54,35 @@ export const KICKR_GEAR_MOD_PACKAGE: Omit<InstalledHudMod, 'enabled' | 'installe
   category: 'Hardware & Telemetry',
 };
 
+export const WORKOUT_INTERVAL_POWER_MOD_PACKAGE: Omit<InstalledHudMod, 'enabled' | 'installedAt'> = {
+  manifestVersion: 1,
+  id: 'workout-interval-power',
+  panelId: 'workout',
+  name: 'Workout Interval & Power Announcer',
+  version: '1.0.0',
+  author: 'Fudging Slackers',
+  description: 'Announces workout intervals and power information via voice alerts during Zwift rides.',
+  category: 'Training & Coaching',
+  commands: [
+    {
+      id: 'workout-interval-start',
+      phrase: 'Workout interval started',
+      shortcut: '',
+      category: 'Custom',
+      voiceEnabled: true,
+      sentence: 'Interval started - {duration} minutes'
+    },
+    {
+      id: 'power-level-alert',
+      phrase: 'Power level alert',
+      shortcut: '',
+      category: 'Custom',
+      voiceEnabled: true,
+      sentence: 'Current power is {power} watts'
+    }
+  ]
+};
+
 export function loadInstalledMods(): InstalledHudMod[] {
   try {
     const raw = localStorage.getItem(MODS_KEY);
@@ -122,5 +151,7 @@ export function uninstallInstalledMod(modId: string): void {
     void window.electronOverlay?.closePanel?.('gears');
   } else if (modId === 'bike-wheel-advisor') {
     void window.electronOverlay?.closePanel?.('bikeadvisor');
+  } else if (modId === 'workout-interval-power') {
+    void window.electronOverlay?.closePanel?.('workout');
   }
 }

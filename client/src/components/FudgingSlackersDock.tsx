@@ -29,6 +29,7 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import {
   getReadableTextShadow,
@@ -36,6 +37,7 @@ import {
   useGlobalHudPrefs,
   usePanelTheme,
 } from '../utils/panelTheme';
+import { CornerResizeGrip, useWindowDrag } from './WindowContextMenu';
 
 export type ModPanelId =
   | 'chasecards'
@@ -51,7 +53,7 @@ export type ModPanelId =
   | 'map'
   | 'chat'
   | 'ttt'
-  | 'voice' | 'gears' | 'bikeadvisor' | 'zrl' | 'ladder' | 'tt';
+  | 'voice' | 'gears' | 'bikeadvisor' | 'workout' | 'zrl' | 'ladder' | 'tt';
 
 interface FudgingSlackersDockProps {
   statusText: string;
@@ -112,14 +114,16 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
   availableUpdateVersion,
   onPanelsMenuChange,
 }) => {
+  useWindowDrag(isElectron, true);
   const [panelsOpen, setPanelsOpen] = useState(false);
   useEffect(() => { setVoiceModActive(isModEnabled('beacon-chat')); setGearModActive(isModEnabled('kickr-gear-overview'));
-      setBikeModActive(isModEnabled('bike-wheel-advisor')); }, [panelsOpen]);
+      setBikeModActive(isModEnabled('bike-wheel-advisor')); setWorkoutModActive(isModEnabled('workout-interval-power')); }, [panelsOpen]);
   const [voiceModActive, setVoiceModActive] = useState(() => isModEnabled('beacon-chat'));
   const [bikeModActive, setBikeModActive] = useState(() => isModEnabled('bike-wheel-advisor'));
   const [gearModActive, setGearModActive] = useState(() => isModEnabled('kickr-gear-overview'));
+  const [workoutModActive, setWorkoutModActive] = useState(() => isModEnabled('workout-interval-power'));
   useEffect(() => { const sync = () => setVoiceModActive(isModEnabled('beacon-chat')); setGearModActive(isModEnabled('kickr-gear-overview'));
-      setBikeModActive(isModEnabled('bike-wheel-advisor')); window.addEventListener('fs-mods-updated', sync); window.addEventListener('storage', sync); const off = window.electronOverlay?.onThemeUpdated?.(sync); return () => { window.removeEventListener('fs-mods-updated', sync); window.removeEventListener('storage', sync); off?.(); }; }, []);
+      setBikeModActive(isModEnabled('bike-wheel-advisor')); setWorkoutModActive(isModEnabled('workout-interval-power')); window.addEventListener('fs-mods-updated', sync); window.addEventListener('storage', sync); const off = window.electronOverlay?.onThemeUpdated?.(sync); return () => { window.removeEventListener('fs-mods-updated', sync); window.removeEventListener('storage', sync); off?.(); }; }, []);
   const [refreshing, setRefreshing] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const { prefs, updatePrefs } = useGlobalHudPrefs();
@@ -184,6 +188,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
     ...(bikeModActive ? [{ id: 'bikeadvisor' as ModPanelId, label: 'Bike & Wheel Advisor [MOD]', icon: Bike, color: 'text-cyan-300' }] : []),
     ...(gearModActive ? [{ id: 'gears' as ModPanelId, label: 'Gear Overview [MOD]', icon: Cog, color: 'text-amber-300' }] : []),
     ...(voiceModActive ? [{ id: 'voice' as ModPanelId, label: 'Beacon Chat [MOD]', icon: Mic, color: 'text-emerald-300' }] : []),
+    ...(workoutModActive ? [{ id: 'workout' as ModPanelId, label: 'Workout Interval Announcer [MOD]', icon: Zap, color: 'text-violet-300' }] : []),
   ];
 
   const noBg = theme.bgOpacity <= 1;
@@ -389,6 +394,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
         </button>
       </div>
       </div>
+      <CornerResizeGrip standaloneWindow={isElectron} visible minWidth={740} minHeight={68} />
     </div>
   );
 };

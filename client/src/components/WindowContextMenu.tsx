@@ -1,10 +1,86 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Settings, X } from 'lucide-react';
 
+export function useWindowDrag(enabled = true, dragRegionOnly = false) {
+  useEffect(() => {
+    if (!enabled) return;
+    const api = (window as unknown as {
+      electronOverlay?: {
+        getSelfBounds?: () => Promise<{ x: number; y: number; width: number; height: number } | null>;
+        setSelfBounds?: (bounds: { x: number; y: number; width: number; height: number }) => Promise<void>;
+        getLockPositions?: () => Promise<boolean>;
+      };
+    }).electronOverlay;
+    if (!api?.getSelfBounds || !api?.setSelfBounds) return;
+
+    let pointerDown = false;
+    let dragging = false;
+    let requestId = 0;
+    let startMouseX = 0;
+    let startMouseY = 0;
+    let startBounds: { x: number; y: number; width: number; height: number } | null = null;
+
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('button, input, select, textarea, label, a, [role="button"], [data-resize-grip="1"], [data-hud-settings="1"], .no-drag')) {
+        return;
+      }
+      if (dragRegionOnly && !target?.closest('.drag-region')) return;
+
+      pointerDown = true;
+      startMouseX = e.screenX;
+      startMouseY = e.screenY;
+      const currentRequestId = ++requestId;
+      void (async () => {
+        if (await api.getLockPositions?.()) {
+          if (currentRequestId === requestId) pointerDown = false;
+          return;
+        }
+        const bounds = await api.getSelfBounds!();
+        if (!pointerDown || currentRequestId !== requestId || !bounds) return;
+        startBounds = bounds;
+        dragging = true;
+      })();
+    };
+
+    const onMouseMove = (e: MouseEvent) => {
+      if (!dragging || !startBounds) return;
+      const totalDx = e.screenX - startMouseX;
+      const totalDy = e.screenY - startMouseY;
+      if (Math.abs(totalDx) + Math.abs(totalDy) < 4) return;
+      void api.setSelfBounds!({
+        x: Math.round(startBounds.x + totalDx),
+        y: Math.round(startBounds.y + totalDy),
+        width: startBounds.width,
+        height: startBounds.height,
+      });
+    };
+
+    const onMouseUp = () => {
+      requestId += 1;
+      pointerDown = false;
+      dragging = false;
+      startBounds = null;
+    };
+
+    window.addEventListener('mousedown', onMouseDown, true);
+    window.addEventListener('mousemove', onMouseMove, true);
+    window.addEventListener('mouseup', onMouseUp, true);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown, true);
+      window.removeEventListener('mousemove', onMouseMove, true);
+      window.removeEventListener('mouseup', onMouseUp, true);
+    };
+  }, [enabled, dragRegionOnly]);
+}
+
 export function useRightClickBar(keepOpen = false) {
   const [barOpen, setBarOpen] = useState(false);
   const lastActivityRef = useRef<number>(Date.now());
   const lastRightClickRef = useRef<number>(0);
+
+  useWindowDrag();
 
   const triggerRightClickToggle = useCallback(() => {
     const now = Date.now();
@@ -43,62 +119,6 @@ export function useRightClickBar(keepOpen = false) {
       window.removeEventListener('contextmenu', onContextPrevent, true);
     };
   }, [triggerRightClickToggle]);
-
-  useEffect(() => {
-    const api = (window as unknown as {
-      electronOverlay?: {
-        getSelfBounds?: () => Promise<{ x: number; y: number; width: number; height: number } | null>;
-        setSelfBounds?: (b: { x: number; y: number; width: number; height: number }) => Promise<void>;
-      };
-    }).electronOverlay;
-    if (!api?.getSelfBounds || !api?.setSelfBounds) return;
-    let dragging = false;
-    let moved = false;
-    let startMouseX = 0;
-    let startMouseY = 0;
-    let startBounds: { x: number; y: number; width: number; height: number } | null = null;
-
-    const onMouseDown = async (e: MouseEvent) => {
-      if (e.button !== 0) return;
-      const target = e.target as HTMLElement | null;
-      if (target?.closest('button, input, select, textarea, label, a, [role="button"], [data-resize-grip="1"], [data-hud-settings="1"], .no-drag')) {
-        return;
-      }
-      dragging = true;
-      moved = false;
-      startMouseX = e.screenX;
-      startMouseY = e.screenY;
-      startBounds = await api.getSelfBounds!();
-    };
-
-    const onMouseMove = (e: MouseEvent) => {
-      if (!dragging || !startBounds) return;
-      const totalDx = e.screenX - startMouseX;
-      const totalDy = e.screenY - startMouseY;
-      if (!moved && Math.abs(totalDx) + Math.abs(totalDy) < 4) return;
-      moved = true;
-      void api.setSelfBounds!({
-        x: Math.round(startBounds.x + totalDx),
-        y: Math.round(startBounds.y + totalDy),
-        width: startBounds.width,
-        height: startBounds.height,
-      });
-    };
-
-    const onMouseUp = () => {
-      dragging = false;
-      startBounds = null;
-    };
-
-    window.addEventListener('mousedown', onMouseDown, true);
-    window.addEventListener('mousemove', onMouseMove, true);
-    window.addEventListener('mouseup', onMouseUp, true);
-    return () => {
-      window.removeEventListener('mousedown', onMouseDown, true);
-      window.removeEventListener('mousemove', onMouseMove, true);
-      window.removeEventListener('mouseup', onMouseUp, true);
-    };
-  }, []);
 
   const onContextMenu = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
@@ -236,13 +256,16 @@ type ResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 export const CornerResizeGrip: React.FC<{
   standaloneWindow?: boolean;
   visible?: boolean;
-}> = ({ standaloneWindow = false, visible = false }) => {
+  minWidth?: number;
+  minHeight?: number;
+}> = ({ standaloneWindow = false, visible = false, minWidth = 190, minHeight = 68 }) => {
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   if (!standaloneWindow || !isElectron) return null;
 
   const startResize = (edge: ResizeEdge) => async (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (await window.electronOverlay?.getLockPositions?.()) return;
     const startMouseX = e.screenX;
     const startMouseY = e.screenY;
     const init = (await window.electronOverlay?.getSelfBounds?.()) ?? {
@@ -252,8 +275,6 @@ export const CornerResizeGrip: React.FC<{
       height: window.outerHeight,
     };
 
-    const minW = 190;
-    const minH = 68;
     let rafId = 0;
     let pending: { x: number; y: number; width: number; height: number } | null = null;
 
@@ -275,18 +296,18 @@ export const CornerResizeGrip: React.FC<{
       let { x, y, width, height } = init;
 
       if (edge.includes('e')) {
-        width = Math.max(minW, init.width + dx);
+        width = Math.max(minWidth, init.width + dx);
       }
       if (edge.includes('s')) {
-        height = Math.max(minH, init.height + dy);
+        height = Math.max(minHeight, init.height + dy);
       }
       if (edge.includes('w')) {
-        const nextW = Math.max(minW, init.width - dx);
+        const nextW = Math.max(minWidth, init.width - dx);
         x = init.x + (init.width - nextW);
         width = nextW;
       }
       if (edge.includes('n')) {
-        const nextH = Math.max(minH, init.height - dy);
+        const nextH = Math.max(minHeight, init.height - dy);
         y = init.y + (init.height - nextH);
         height = nextH;
       }

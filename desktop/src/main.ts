@@ -38,7 +38,7 @@ type PanelId =
   | 'map'
   | 'chat'
   | 'ttt'
-  | 'voice' | 'gears' | 'bikeadvisor' | 'zrl' | 'ladder' | 'tt';
+  | 'voice' | 'gears' | 'bikeadvisor' | 'workout' | 'zrl' | 'ladder' | 'tt';
 
 const ALL_PANEL_IDS: PanelId[] = [
   'settings',
@@ -55,6 +55,7 @@ const ALL_PANEL_IDS: PanelId[] = [
   'voice',
   'gears',
   'bikeadvisor',
+  'workout',
   'zrl',
   'ladder',
   'tt',
@@ -106,6 +107,7 @@ const PANEL_DEFAULTS: Record<
   ttt: { title: 'Fudging Slacker Hud - TTT & Squad', width: 340, height: 320, minW: 280, minH: 220 },
   voice: { title: 'Fudging Slacker Beacon Chat', width: 560, height: 500, minW: 360, minH: 300 },
   bikeadvisor: { title: 'Bike & Wheel Advisor', width: 680, height: 455, minW: 420, minH: 320 },
+  workout: { title: 'Workout Interval & Power Announcer', width: 420, height: 540, minW: 320, minH: 360 },
   zrl: { title: 'Fudging Slacker Hud - ZRL Live Points', width: 640, height: 380, minW: 380, minH: 240 },
   ladder: { title: 'Fudging Slacker Hud - Club Ladder', width: 640, height: 380, minW: 380, minH: 240 },
   tt: { title: 'Fudging Slacker Hud - Time Trial', width: 580, height: 220, minW: 360, minH: 150 },
