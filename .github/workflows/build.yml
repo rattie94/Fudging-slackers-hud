@@ -79,7 +79,7 @@ jobs:
         shell: pwsh
         run: |
           msstore reconfigure --tenantId ${{ secrets.TENANT }} --sellerId ${{ secrets.SELLER }} --clientId ${{ secrets.CLIENT }} --clientSecret ${{ secrets.SECRET }}
-          $pkg = Get-ChildItem -Path "release" -Filter "*.appx" | Select-Object -First 1
+          $pkg = Get-ChildItem -Path "release" -Filter "*.msix" | Select-Object -First 1
           msstore publish $pkg.FullName -id ${{ secrets.STORE_ID }}
 
   build-mac:

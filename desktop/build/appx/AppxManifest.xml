@@ -22,7 +22,7 @@
   </Resources>
 
   <Applications>
-    <Application Id="FudgingSlackerHud" Executable="app\Fudging Slackers Hud For Zwift.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="FudgingSlackerHud" Executable="Fudging Slackers Hud For Zwift.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="Fudging Slackers Hud For Zwift"
         Description="Fudging Slacker Hud - Standalone Zwift Chase Telemetry and Floating Always-on-Top HUD"
