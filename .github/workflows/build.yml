@@ -1,4 +1,4 @@
-name: Build & Package Fudging Slacker Hud (Windows, macOS, Linux & Android)
+﻿name: Build & Package Fudging Slacker Hud (Windows, macOS, Linux & Android)
 
 on:
   push:
@@ -59,6 +59,28 @@ jobs:
           path: |
             desktop/release/*.exe
             !desktop/release/__uninstaller-*.exe
+
+      - name: Build Microsoft Store APPX
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: desktop
+        shell: pwsh
+        env:
+          CI: "true"
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npx --no-install electron-builder --win appx --x64 --publish never
+
+      - name: Setup MSStore CLI
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: microsoft/microsoft-store-apppublisher@v1.4
+
+      - name: Publish to Microsoft Store
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          msstore reconfigure --tenantId ${{ secrets.TENANT }} --sellerId ${{ secrets.SELLER }} --clientId ${{ secrets.CLIENT }} --clientSecret ${{ secrets.SECRET }}
+          $pkg = Get-ChildItem -Path "release" -Filter "*.appx" | Select-Object -First 1
+          msstore publish $pkg.FullName -id ${{ secrets.STORE_ID }}
 
   build-mac:
     runs-on: macos-latest
@@ -226,3 +248,4 @@ jobs:
             release-artifacts/Fudging-Slacker-Hud-Linux/*.deb
             release-artifacts/Fudging-Slacker-Hud-Android/*.apk
             mods/*.fshud-mod.json
+

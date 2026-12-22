@@ -1,142 +1,156 @@
-{
-  "name": "fudging-slacker-hud",
-  "version": "1.2.5",
-  "description": "Fudging Slacker Hud — Standalone Zwift Chase Telemetry & Floating Always-on-Top HUD",
-  "homepage": "https://github.com/rattie94/Fudging-slackers-hud",
-  "author": "Fudging Slacker Hud <fudgingslacker@users.noreply.github.com>",
-  "private": true,
-  "type": "module",
-  "main": "dist/main.js",
-  "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "start": "electron .",
-    "dist:win": "electron-builder --win nsis",
-    "dist:mac": "electron-builder --mac dmg zip",
-    "dist:linux": "electron-builder --linux AppImage deb"
-  },
-  "build": {
-    "appId": "com.fudgingslacker.hud",
-    "productName": "Fudging Slacker Hud",
-    "compression": "normal",
-    "afterPack": "scripts/afterPack.cjs",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "dist/**/*"
-    ],
-    "extraResources": [
-      {
-        "from": "build/icon.png",
-        "to": "icon.png"
-      },
-      {
-        "from": "build/icon.ico",
-        "to": "fs-app-icon.ico"
-      },
-      {
-        "from": "../server/dist",
-        "to": "server/dist"
-      },
-      {
-        "from": "../server/node_modules",
-        "to": "server/node_modules",
-        "filter": [
-          "**/*",
-          "!zwift-chase-api",
-          "!zwift-chase-api/**"
-        ]
-      },
-      {
-        "from": "../server/package.json",
-        "to": "server/package.json"
-      },
-      {
-        "from": "../client/dist",
-        "to": "client/dist"
-      }
-    ],
-    "win": {
-      "icon": "build/icon.ico",
-      "signAndEditExecutable": false,
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ]
-    },
-    "nsis": {
-      "oneClick": true,
-      "perMachine": false,
-      "differentialPackage": false,
-      "useZip": true,
-      "runAfterFinish": true,
-      "deleteAppDataOnUninstall": false,
-      "createDesktopShortcut": "always",
-      "createStartMenuShortcut": true,
-      "installerIcon": "build/icon.ico",
-      "uninstallerIcon": "build/icon.ico",
-      "installerHeaderIcon": "build/icon.ico",
-      "include": "build/installer.nsh",
-      "artifactName": "Fudging-Slacker-Hud-Setup-${version}.exe"
-    },
-    "mac": {
-      "icon": "build/icon.png",
-      "category": "public.app-category.sports",
-      "hardenedRuntime": true,
-      "gatekeeperAssess": false,
-      "entitlements": "build/entitlements.mac.plist",
-      "entitlementsInherit": "build/entitlements.mac.plist",
-      "extendInfo": {
-        "NSBluetoothAlwaysUsageDescription": "Fudging Slacker Hud connects to your BLE smart trainer or power meter."
-      },
-      "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "arm64",
-            "x64"
-          ]
-        },
-        {
-          "target": "zip",
-          "arch": [
-            "arm64",
-            "x64"
-          ]
-        }
-      ],
-      "artifactName": "Fudging-Slacker-Hud-${version}-${arch}.${ext}"
-    },
-    "linux": {
-      "icon": "build/icon.png",
-      "category": "Sports",
-      "executableName": "fudging-slacker-hud",
-      "maintainer": "Fudging Slackers <fudgingslacker@users.noreply.github.com>",
-      "target": [
-        {
-          "target": "AppImage",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "deb",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "artifactName": "Fudging-Slacker-Hud-${version}-${arch}.${ext}"
-    }
-  },
-  "devDependencies": {
-    "electron": "^35.0.0",
-    "electron-builder": "^25.1.8",
-    "rcedit": "^5.0.2",
-    "typescript": "^5.7.3"
-  }
+﻿{
+    "name":  "fudging-slacker-hud",
+    "version":  "1.2.5",
+    "description":  "Fudging Slacker Hud â€” Standalone Zwift Chase Telemetry \u0026 Floating Always-on-Top HUD",
+    "homepage":  "https://github.com/rattie94/Fudging-slackers-hud",
+    "author":  "Fudging Slacker Hud \u003cfudgingslacker@users.noreply.github.com\u003e",
+    "private":  true,
+    "type":  "module",
+    "main":  "dist/main.js",
+    "scripts":  {
+                    "build":  "tsc -p tsconfig.json",
+                    "start":  "electron .",
+                    "dist:win":  "electron-builder --win nsis",
+                    "dist:mac":  "electron-builder --mac dmg zip",
+                    "dist:linux":  "electron-builder --linux AppImage deb"
+                },
+    "build":  {
+                  "appId":  "com.fudgingslacker.hud",
+                  "productName":  "Fudging Slacker Hud",
+                  "compression":  "normal",
+                  "afterPack":  "scripts/afterPack.cjs",
+                  "directories":  {
+                                      "output":  "release"
+                                  },
+                  "files":  [
+                                "dist/**/*"
+                            ],
+                  "extraResources":  [
+                                         {
+                                             "from":  "build/icon.png",
+                                             "to":  "icon.png"
+                                         },
+                                         {
+                                             "from":  "build/icon.ico",
+                                             "to":  "fs-app-icon.ico"
+                                         },
+                                         {
+                                             "from":  "../server/dist",
+                                             "to":  "server/dist"
+                                         },
+                                         {
+                                             "from":  "../server/node_modules",
+                                             "to":  "server/node_modules",
+                                             "filter":  [
+                                                            "**/*",
+                                                            "!zwift-chase-api",
+                                                            "!zwift-chase-api/**"
+                                                        ]
+                                         },
+                                         {
+                                             "from":  "../server/package.json",
+                                             "to":  "server/package.json"
+                                         },
+                                         {
+                                             "from":  "../client/dist",
+                                             "to":  "client/dist"
+                                         }
+                                     ],
+                  "win":  {
+                              "icon":  "build/icon.ico",
+                              "signAndEditExecutable":  false,
+                              "target":  [
+                                             {
+                                                 "target":  "nsis",
+                                                 "arch":  [
+                                                              "x64"
+                                                          ]
+                                             },
+                                             {
+                                                 "target":  "appx",
+                                                 "arch":  [
+                                                              "x64"
+                                                          ]
+                                             }
+                                         ]
+                          },
+                  "nsis":  {
+                               "oneClick":  true,
+                               "perMachine":  false,
+                               "differentialPackage":  false,
+                               "useZip":  true,
+                               "runAfterFinish":  true,
+                               "deleteAppDataOnUninstall":  false,
+                               "createDesktopShortcut":  "always",
+                               "createStartMenuShortcut":  true,
+                               "installerIcon":  "build/icon.ico",
+                               "uninstallerIcon":  "build/icon.ico",
+                               "installerHeaderIcon":  "build/icon.ico",
+                               "include":  "build/installer.nsh",
+                               "artifactName":  "Fudging-Slacker-Hud-Setup-${version}.exe"
+                           },
+                  "mac":  {
+                              "icon":  "build/icon.png",
+                              "category":  "public.app-category.sports",
+                              "hardenedRuntime":  true,
+                              "gatekeeperAssess":  false,
+                              "entitlements":  "build/entitlements.mac.plist",
+                              "entitlementsInherit":  "build/entitlements.mac.plist",
+                              "extendInfo":  {
+                                                 "NSBluetoothAlwaysUsageDescription":  "Fudging Slacker Hud connects to your BLE smart trainer or power meter."
+                                             },
+                              "target":  [
+                                             {
+                                                 "target":  "dmg",
+                                                 "arch":  [
+                                                              "arm64",
+                                                              "x64"
+                                                          ]
+                                             },
+                                             {
+                                                 "target":  "zip",
+                                                 "arch":  [
+                                                              "arm64",
+                                                              "x64"
+                                                          ]
+                                             }
+                                         ],
+                              "artifactName":  "Fudging-Slacker-Hud-${version}-${arch}.${ext}"
+                          },
+                  "linux":  {
+                                "icon":  "build/icon.png",
+                                "category":  "Sports",
+                                "executableName":  "fudging-slacker-hud",
+                                "maintainer":  "Fudging Slackers \u003cfudgingslacker@users.noreply.github.com\u003e",
+                                "target":  [
+                                               {
+                                                   "target":  "AppImage",
+                                                   "arch":  [
+                                                                "x64"
+                                                            ]
+                                               },
+                                               {
+                                                   "target":  "deb",
+                                                   "arch":  [
+                                                                "x64"
+                                                            ]
+                                               }
+                                           ],
+                                "artifactName":  "Fudging-Slacker-Hud-${version}-${arch}.${ext}"
+                            },
+                  "appx":  {
+                               "displayName":  "Fudging Slackers Hud For Zwift",
+                               "publisher":  "CN=292AB006-03B9-4CF0-AA57-14F09B4CBCBD",
+                               "identityName":  "FudgingSlacker.FudgingSlackersHudForZwift",
+                               "applicationId":  "FudgingSlackerHud",
+                               "backgroundColor":  "#120616",
+                               "publisherDisplayName":  "Fudging Slacker"
+                           }
+              },
+    "devDependencies":  {
+                            "electron":  "^35.0.0",
+                            "electron-builder":  "^25.1.8",
+                            "rcedit":  "^5.0.2",
+                            "typescript":  "^5.7.3"
+                        }
 }
