@@ -1,7 +1,7 @@
 {
     "name":  "fudging-slacker-hud",
     "version":  "1.2.5",
-    "description":  "Fudging Slacker Hud â€” Standalone Zwift Chase Telemetry \u0026 Floating Always-on-Top HUD",
+    "description":  "Fudging Slacker Hud Ã¢â‚¬â€ Standalone Zwift Chase Telemetry \u0026 Floating Always-on-Top HUD",
     "homepage":  "https://github.com/rattie94/Fudging-slackers-hud",
     "author":  "Fudging Slacker Hud \u003cfudgingslacker@users.noreply.github.com\u003e",
     "private":  true,
@@ -16,7 +16,7 @@
                 },
     "build":  {
                   "appId":  "com.fudgingslacker.hud",
-                  "productName":  "Fudging Slacker Hud",
+                  "productName":  "Fudging Slackers Hud For Zwift",
                   "compression":  "normal",
                   "afterPack":  "scripts/afterPack.cjs",
                   "directories":  {
@@ -139,10 +139,10 @@
                                 "artifactName":  "Fudging-Slacker-Hud-${version}-${arch}.${ext}"
                             },
                   "appx":  {
-                               "displayName":  "Fudging Slackers Hud For Zwift",
                                "publisher":  "CN=292AB006-03B9-4CF0-AA57-14F09B4CBCBD",
                                "identityName":  "FudgingSlacker.FudgingSlackersHudForZwift",
                                "applicationId":  "FudgingSlackerHud",
+                               "showNameOnTiles":  true,
                                "backgroundColor":  "#120616",
                                "publisherDisplayName":  "Fudging Slacker"
                            }
