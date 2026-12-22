@@ -1,4 +1,4 @@
-﻿name: Build & Package Fudging Slacker Hud (Windows, macOS, Linux & Android)
+name: Build & Package Fudging Slacker Hud (Windows, macOS, Linux & Android)
 
 on:
   push:
