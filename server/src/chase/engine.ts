@@ -2357,7 +2357,7 @@ export class ChaseEngine {
   public triggerTttRotate() {
     this.tttPullElapsedSec = 0;
     this.tttRotationCount += 1;
-    this.pushTacticalAlert('ttt_rotate', 'info', 'ROTATE NOW!', `Pull #${this.tttRotationCount} complete â€” next rider up!`);
+    this.pushTacticalAlert('ttt_rotate', 'info', 'ROTATE NOW!', `Pull #${this.tttRotationCount} complete — next rider up!`);
   }
 
   public resetTtt() {
@@ -2569,7 +2569,7 @@ export class ChaseEngine {
       );
     }
 
-    // Detect split opening right in front of you â€” ONLY when the SAME rider physically ahead pulls away
+    // Detect split opening right in front of you — ONLY when the SAME rider physically ahead pulls away
     // (never triggers on riders behind you or when you overtake a rider!)
     const mySpeedKmh = this.watching.state.speed || this.config.speedKmh || 0;
     const aheadRiders = others
@@ -2619,7 +2619,7 @@ export class ChaseEngine {
           'ttt_rotate',
           'warn',
           'TTT ROTATE NOW!',
-          `Pull hit ${this.tttPullTargetSec}s â€” swing off cleanly`
+          `Pull hit ${this.tttPullTargetSec}s — swing off cleanly`
         );
       }
       const dropped = blob.filter((r) => r.offsetM < -10);
@@ -2628,7 +2628,7 @@ export class ChaseEngine {
           'ttt_drop',
           'danger',
           `RIDER SLIPPING: ${dropped[0].fullName}`,
-          `${Math.abs(Math.round(dropped[0].offsetM))}m off the back â€” ease 0.2 w/kg`
+          `${Math.abs(Math.round(dropped[0].offsetM))}m off the back — ease 0.2 w/kg`
         );
       }
     }

@@ -107,7 +107,7 @@ export interface SettingsHubWindowProps {
 
 const getHudWindowCatalog = (): Array<{ id: string; label: string; category: string }> => [
   { id: 'livedata', label: 'Live Data Strip', category: 'Core' },
-  { id: 'powerzones', label: 'Power Zone Bars (Z1â€“Z7)', category: 'Core' },
+  { id: 'powerzones', label: 'Power Zone Bars (Z1–Z7)', category: 'Core' },
   { id: 'packradar', label: 'Peloton Rider Strip (Top)', category: 'Peloton' },
   { id: 'nearby', label: 'Zwifters Nearby (Race v2)', category: 'Peloton' },
   { id: 'routecard', label: 'Overview (Route & Rider)', category: 'Route' },
@@ -827,7 +827,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                       <div className="text-[10px] font-mono-tabular text-emerald-200">
                         {updateProgress.status === 'installing'
                           ? 'Launching installer & closing HUD...'
-                          : `Downloading ${updateInfo?.assetName || 'installer'} â€” ${updateProgress.progressPct}%${
+                          : `Downloading ${updateInfo?.assetName || 'installer'} — ${updateProgress.progressPct}%${
                               updateProgress.totalBytes > 0
                                 ? ` (${(updateProgress.downloadedBytes / 1048576).toFixed(1)} / ${(updateProgress.totalBytes / 1048576).toFixed(1)} MB)`
                                 : ''
@@ -868,7 +868,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                         {showMainEmail ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                       </button>
                       <span className="font-mono-tabular text-white/90 truncate">
-                        {showMainEmail ? username : 'â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢'}
+                        {showMainEmail ? username : '••••••••••••••••••'}
                       </span>
                       <button
                         type="button"
@@ -911,7 +911,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                         {showMonitorEmail ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                       </button>
                       <span className="font-mono-tabular text-white/90 truncate">
-                        {showMonitorEmail ? monitorUsername : 'â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢'}
+                        {showMonitorEmail ? monitorUsername : '••••••••••••••••••'}
                       </span>
                       <button
                         type="button"
@@ -946,7 +946,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                     }`}
                   >
                     {relayStatus?.state === 'streaming'
-                      ? `CONNECTED Â· ${relayStatus.nearbyTracked} RIDERS`
+                      ? `CONNECTED · ${relayStatus.nearbyTracked} RIDERS`
                       : telemetry.source === 'zwift'
                         ? 'CONNECTED'
                         : telemetry.source.toUpperCase()}
@@ -993,7 +993,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                       required
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢"
+                      placeholder="••••••••"
                       className="w-full rounded border border-white/20 bg-black/50 px-2.5 py-1.5 text-xs text-white focus:border-amber-400 focus:outline-none"
                     />
                   </div>
@@ -1017,7 +1017,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                       type="password"
                       value={monitorPassword}
                       onChange={(e) => setMonitorPassword(e.target.value)}
-                      placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢"
+                      placeholder="••••••••"
                       className="w-full rounded border border-white/20 bg-black/50 px-2.5 py-1.5 text-xs text-white focus:border-pink-400 focus:outline-none"
                     />
                   </div>
@@ -1052,13 +1052,13 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                     Direct Zwift Encrypted Game Relay
                   </span>
                   <span>
-                    #{relayStatus.watchingRiderId ?? 'â€”'} Â· W{relayStatus.worldId}
+                    #{relayStatus.watchingRiderId ?? '—'} · W{relayStatus.worldId}
                   </span>
                 </div>
                 <div className="grid grid-cols-3 gap-2 text-white/90">
                   <div>
                     <span className="text-white/50 text-[10px] block">RELAY ID</span>
-                    {relayStatus.relayId ?? 'â€”'}
+                    {relayStatus.relayId ?? '—'}
                   </div>
                   <div>
                     <span className="text-white/50 text-[10px] block">TX / RX</span>
@@ -1073,8 +1073,8 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                 </div>
                 {(relayStatus.tcpHost || relayStatus.udpHost) && (
                   <div className="text-[10px] text-white/60 truncate">
-                    TCP: {relayStatus.tcpHost ?? 'â€”'} ({relayStatus.tcpRx ?? 0}) Â· UDP:{' '}
-                    {relayStatus.udpHost ?? 'â€”'} ({relayStatus.udpRx ?? 0})
+                    TCP: {relayStatus.tcpHost ?? '—'} ({relayStatus.tcpRx ?? 0}) · UDP:{' '}
+                    {relayStatus.udpHost ?? '—'} ({relayStatus.udpRx ?? 0})
                   </div>
                 )}
                 {relayStatus.lastError && (
@@ -1347,7 +1347,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                     onChange={(e) => setWPrimeKjInput(e.target.value)}
                     className="w-24 rounded border border-pink-500/45 bg-black/50 px-2 py-1 text-xs font-mono-tabular text-white focus:border-amber-400 focus:outline-none"
                   />
-                  <span className="text-[11px] text-pink-200/80">kJ (e.g. 15â€“25)</span>
+                  <span className="text-[11px] text-pink-200/80">kJ (e.g. 15–25)</span>
                 </div>
               </div>
 
@@ -1454,7 +1454,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
               <div className="rounded-lg border border-emerald-400/40 bg-emerald-950/25 p-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-black uppercase tracking-wider text-emerald-300">
-                    Ã°Å¸Å’Â Live Net-Connect (Multi-PC Time Tracking)
+                    ðŸŒ Live Net-Connect (Multi-PC Time Tracking)
                   </span>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase ${
@@ -1466,14 +1466,14 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                     }`}
                   >
                     {telemetry?.netSync?.connected
-                      ? `ONLINE Â· ${telemetry.netSync.peerCount} PC${telemetry.netSync.peerCount === 1 ? '' : 's'}`
+                      ? `ONLINE · ${telemetry.netSync.peerCount} PC${telemetry.netSync.peerCount === 1 ? '' : 's'}`
                       : telemetry?.netSync?.connecting
                         ? 'CONNECTING...'
                         : 'OFFLINE'}
                   </span>
                 </div>
                 <div className="text-[11px] text-zinc-300 leading-snug">
-                  Connect 2+ computers over the internet with the same Room Code for sub-second 1Hz Chase Race gaps between Target and Chaser Pens, plus live FS Squad telemetry â€” no port forwarding needed.
+                  Connect 2+ computers over the internet with the same Room Code for sub-second 1Hz Chase Race gaps between Target and Chaser Pens, plus live FS Squad telemetry — no port forwarding needed.
                 </div>
                 <div className="grid grid-cols-[135px_1fr] items-center gap-2">
                   <span className="text-white/90 text-xs font-semibold">Room Code:</span>
@@ -1623,7 +1623,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                   className="w-48 rounded bg-white px-2 py-1 text-xs font-semibold text-zinc-900"
                 >
                   <option value="disabled">Disabled</option>
-                  <option value="enabled">Enabled (88â€“94% FTP)</option>
+                  <option value="enabled">Enabled (88–94% FTP)</option>
                 </select>
               </div>
 
@@ -2199,7 +2199,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="font-extrabold uppercase tracking-wider text-amber-300">
-                INSTALLABLE HUD MODS (.FSHUD-MOD.JSON) â€” DROP A FILE HERE OR:
+                INSTALLABLE HUD MODS (.FSHUD-MOD.JSON) — DROP A FILE HERE OR:
               </div>
               <div className="flex items-center gap-2">
                 <input
@@ -2275,7 +2275,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                               : 'bg-zinc-800 border border-zinc-600 text-zinc-300 hover:border-sky-400'
                           }`}
                         >
-                          {pinnedToPanel ? 'In Panel ✓' : '+ Add to Panel'}
+                          {pinnedToPanel ? 'In Panel ?' : '+ Add to Panel'}
                         </button>
                         <button
                           type="button"
@@ -2325,8 +2325,8 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                   keys: 'Ctrl + Shift + L',
                   action: 'Toggle Click-Through Lock (pass clicks to Zwift)',
                 },
-                { keys: 'â†‘ (Arrow Up)', action: 'Nudge Chase Gap +5 seconds' },
-                { keys: 'â†“ (Arrow Down)', action: 'Nudge Chase Gap -5 seconds' },
+                { keys: '↑ (Arrow Up)', action: 'Nudge Chase Gap +5 seconds' },
+                { keys: '↓ (Arrow Down)', action: 'Nudge Chase Gap -5 seconds' },
                 { keys: 'Space', action: 'Pause / Resume Chase Timer' },
               ].map((hk) => (
                 <div
@@ -2388,7 +2388,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
 
       {/* Clean Brand Footer */}
       <div className="border-t border-white/10 bg-black/35 px-4 py-2 text-center text-[10px] text-white/60 tracking-wide">
-        Fudging Slacker Hud v{updateInfo?.currentVersion || '1.1.6'} &nbsp;Â·&nbsp; Standalone Zwift Telemetry &amp; Chase Overlay
+        Fudging Slacker Hud v{updateInfo?.currentVersion || '1.1.6'} &nbsp;·&nbsp; Standalone Zwift Telemetry &amp; Chase Overlay
       </div>
     </div>
   );

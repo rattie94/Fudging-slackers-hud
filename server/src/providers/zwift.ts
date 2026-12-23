@@ -1170,7 +1170,7 @@ export class ZwiftApiProvider {
       return fetch(`${ZWIFT_API_BASE}${path}`, {
         headers: {
           Authorization: `Bearer ${token}`,
-          Accept: 'application/json',
+          Accept: 'application/json, text/plain, */*',
           'User-Agent': 'Zwift/1.0 (FudgingSlackerHud)',
         },
       });
@@ -1200,7 +1200,7 @@ export class ZwiftApiProvider {
     }
 
     if (!res.ok) {
-      throw new Error(`Zwift API ${path} returned ${res.status}`);
+      const errTxt = await res.text().catch(() => ''); throw new Error(`Zwift API ${path} returned ${res.status}${errTxt ? ': ' + errTxt.slice(0, 140) : ''}`);
     }
     return (await res.json()) as T;
   }
@@ -1443,37 +1443,151 @@ export class ZwiftApiProvider {
   }
 
   public async lookupProfile(zwiftId: number) {
-    return this.zwiftFetch<{
-      id: number;
-      firstName: string;
-      lastName: string;
-      weight?: number;
-      weightInGrams?: number;
-      riding?: boolean;
-      worldId?: number;
-      eventSubgroupId?: number;
-      imageSrc?: string | null;
-      imageSrcLarge?: string | null;
+    const raw = await this.zwiftFetch<{
+      id: number; firstName: string; lastName: string; weight?: number; weightInGrams?: number;
+      height?: number; heightInMillimeters?: number; ftp?: number; age?: number; countryAlpha3?: string;
+      riding?: boolean; worldId?: number; eventSubgroupId?: number; imageSrc?: string | null; imageSrcLarge?: string | null;
+      totalDistance?: number; totalDistanceClimbed?: number; followersCount?: number;
+      competitionMetrics?: { racingScore?: number; category?: string; categoryWomen?: string; zFtp?: number };
     }>(`/profiles/${zwiftId}`, Boolean(this.monitorTokens));
-  }
 
+    const weightKg = parseZwiftWeightKg(raw);
+    const heightCm =
+      raw.heightInMillimeters && raw.heightInMillimeters > 500
+        ? Math.round(raw.heightInMillimeters / 10)
+        : raw.height && raw.height > 80
+          ? Math.round(raw.height > 500 ? raw.height / 10 : raw.height)
+          : null;
+    const ftp = raw.ftp && raw.ftp > 0 ? Math.round(raw.ftp) : null;
+    const zFtp = raw.competitionMetrics?.zFtp && raw.competitionMetrics.zFtp > 0 ? Math.round(raw.competitionMetrics.zFtp) : null;
+    const racingScore = raw.competitionMetrics?.racingScore && raw.competitionMetrics.racingScore > 0 ? Math.round(raw.competitionMetrics.racingScore) : null;
+    const category = raw.competitionMetrics?.category || raw.competitionMetrics?.categoryWomen || null;
+
+    const ws = this.engine.getTelemetry().watching;
+    let livePower: number | null = null, liveWkg: number | null = null, liveSpeedKmh: number | null = null, liveHr: number | null = null;
+    if (ws.id === zwiftId) {
+      livePower = ws.state.power > 0 ? Math.round(ws.state.power) : null;
+      liveWkg = livePower && weightKg && weightKg > 30 ? Number((livePower / weightKg).toFixed(2)) : null;
+      liveSpeedKmh = ws.state.speed > 0 ? Number(ws.state.speed.toFixed(1)) : null;
+      liveHr = ws.state.heartrate && ws.state.heartrate > 0 ? Math.round(ws.state.heartrate) : null;
+    } else {
+      const relaySt = this.gameRelay?.getLiveStates?.()?.find((e) => e.state.id === zwiftId)?.state;
+      const worldSt = !relaySt && raw.riding && raw.worldId
+        ? await this.fetchRelayPlayerState(raw.worldId, zwiftId).catch(() => null)
+        : null;
+      const st = relaySt ?? worldSt;
+      if (st) {
+        if (st.power && st.power > 0) livePower = Math.round(st.power);
+        if (livePower && weightKg && weightKg > 30) liveWkg = Number((livePower / weightKg).toFixed(2));
+        if (st.speedKmh && st.speedKmh > 0) liveSpeedKmh = Number(st.speedKmh.toFixed(1));
+        if (st.heartrate && st.heartrate > 0) liveHr = Math.round(st.heartrate);
+      }
+    }
+
+    return {
+      ...raw,
+      fullName: `${raw.firstName ?? ''} ${raw.lastName ?? ''}`.trim() || `Rider #${raw.id}`,
+      weightKg, heightCm, ftp, zFtp, racingScore, category,
+      careerKm: raw.totalDistance && raw.totalDistance > 0 ? Math.round(raw.totalDistance / 1000) : null,
+      careerClimbM: raw.totalDistanceClimbed && raw.totalDistanceClimbed > 0 ? Math.round(raw.totalDistanceClimbed) : null,
+      avatarUrl: raw.imageSrcLarge || raw.imageSrc || null,
+      live: { powerWatts: livePower, wkg: liveWkg, speedKmh: liveSpeedKmh, heartRateBpm: liveHr },
+    };
+  }
+  private async fetchSubgroupEntrantsList(subgroupId: number) {
+    type EntrantRow = { id: number; firstName?: string; lastName?: string; weight?: number; weightInGrams?: number };
+    const extractRows = (raw: unknown): EntrantRow[] => {
+      if (Array.isArray(raw)) return raw as EntrantRow[];
+      if (raw && typeof raw === 'object') {
+        const obj = raw as Record<string, unknown>;
+        for (const key of ['entries', 'entrants', 'data', 'riders', 'items']) {
+          if (Array.isArray(obj[key])) return obj[key] as EntrantRow[];
+        }
+      }
+      return [];
+    };
+
+    // Zwift requires BOTH type= and participation= query params and limit <= 50
+    const merged = new Map<number, EntrantRow>();
+    for (const combo of [
+      'type=all&participation=all',
+      'type=all&participation=signed_up',
+      'type=all&participation=participating',
+    ]) {
+      merged.clear();
+      for (let start = 0; start < 500; start += 50) {
+        const q = `/events/subgroups/entrants/${subgroupId}?${combo}&start=${start}&limit=50`;
+        const raw = await this.zwiftFetch<unknown>(q).catch(() => null);
+        const rows = extractRows(raw);
+        for (const row of rows) {
+          if (row?.id) merged.set(row.id, row);
+        }
+        if (rows.length < 50) break;
+      }
+      if (merged.size > 0) break;
+    }
+    return Array.from(merged.values());
+  }
   public async importEventEntrants(eventId?: number) {
-    const targetEventId = eventId ?? this.activeEvent?.id;
+    let targetEventId = eventId ?? this.activeEvent?.id;
+    const tel = this.engine.getTelemetry();
     const liveSubgroupId =
-      this.engine.getTelemetry().watching.state.eventSubgroupId ||
+      tel.watching.state.eventSubgroupId ||
       this.lastAutoResolvedSubgroupId ||
       this.chaserSubgroupId ||
       this.targetSubgroupId;
 
+    // Resolve parent eventId from liveSubgroupId so ALL pens (A, B, C, D, E) are pulled
     if (!targetEventId && liveSubgroupId && liveSubgroupId > 0) {
-      const entrants = await this.zwiftFetch<
-        Array<{ id: number; firstName?: string; lastName?: string; weightInGrams?: number }>
-      >(`/events/subgroups/entrants/${liveSubgroupId}?type=participating&limit=200`).catch(async () =>
-        this.zwiftFetch<Array<{ id: number; firstName?: string; lastName?: string; weightInGrams?: number }>>(
-          `/events/subgroups/entrants/${liveSubgroupId}?limit=200`
-        ).catch(() => [])
-      );
-      const imported: Array<{ id: number; name: string; pen: string }> = [];
+      const sgDetail = await this.zwiftFetch<{ eventId?: number }>(
+        `/events/subgroups/${liveSubgroupId}`
+      ).catch(() => null);
+      if (sgDetail?.eventId) {
+        targetEventId = sgDetail.eventId;
+      } else {
+        const upcoming = await this.listEvents().catch(() => []);
+        const matchedEv = upcoming.find((ev) => ev.subgroups?.some((s) => s.id === liveSubgroupId));
+        if (matchedEv) targetEventId = matchedEv.id;
+      }
+    }
+
+    const importedMap = new Map<number, { id: number; name: string; pen: string }>();
+    const sgLabelMap = new Map<number, string>();
+
+    if (targetEventId) {
+      let subgroups: Array<{ id: number; subgroupLabel: string }> =
+        this.activeEvent?.id === targetEventId && this.activeEvent.subgroups?.length
+          ? this.activeEvent.subgroups.map((s) => ({ id: s.id, subgroupLabel: s.subgroupLabel }))
+          : [];
+      if (subgroups.length === 0) {
+        const ev = await this.zwiftFetch<{
+          eventSubgroups?: Array<{
+            id: number;
+            subgroupLabel: string;
+          }>;
+        }>(`/events/${targetEventId}`).catch(() => null);
+        subgroups = ev?.eventSubgroups ?? [];
+      }
+
+      for (const sg of subgroups) {
+        const penLabel = (sg.subgroupLabel || 'PEN').replace(/^PEN\s+/i, '').trim().toUpperCase();
+        sgLabelMap.set(sg.id, penLabel);
+        const entrants = await this.fetchSubgroupEntrantsList(sg.id);
+        for (const e of entrants) {
+          const name = `${e.firstName ?? ''} ${e.lastName ?? ''}`.trim() || `ZWIFT #${e.id}`;
+          const weightKg = parseZwiftWeightKg(e);
+          this.engine.addRosterRider({
+            id: e.id,
+            name: name.toUpperCase(),
+            pen: penLabel,
+            weightKg,
+            status: 'Ready',
+          });
+          importedMap.set(e.id, { id: e.id, name, pen: penLabel });
+        }
+      }
+    } else if (liveSubgroupId && liveSubgroupId > 0) {
+      const entrants = await this.fetchSubgroupEntrantsList(liveSubgroupId);
       for (const e of entrants) {
         const name = `${e.firstName ?? ''} ${e.lastName ?? ''}`.trim() || `ZWIFT #${e.id}`;
         const weightKg = parseZwiftWeightKg(e);
@@ -1484,51 +1598,58 @@ export class ZwiftApiProvider {
           weightKg,
           status: 'Ready',
         });
-        imported.push({ id: e.id, name, pen: 'PEN' });
+        importedMap.set(e.id, { id: e.id, name, pen: 'PEN' });
       }
-      this.onBroadcast();
-      return imported;
     }
 
-    if (!targetEventId) {
-      throw new Error('Join an event pen in Zwift or select an event in Connections first');
+    // Also pull any live riders physically detected in the event pens via gameRelay or watched rider
+    const candidates: Array<{ id: number; fullName: string; sgId: number; weightKg: number }> = [
+      {
+        id: tel.watching.id,
+        fullName: tel.watching.fullName,
+        sgId: tel.watching.state?.eventSubgroupId ?? 0,
+        weightKg: tel.watching.weightKg ?? 75,
+      },
+    ];
+    const relayMap = this.gameRelay?.getLiveStates?.();
+    if (relayMap) {
+      for (const entry of relayMap.values()) {
+        const st = entry.state;
+        if (!st.id) continue;
+        const cached = this.profileCache.get(st.id);
+        candidates.push({
+          id: st.id,
+          fullName: cached?.fullName || `ZWIFT #${st.id}`,
+          sgId: st.groupId ?? 0,
+          weightKg: cached?.weightKg && cached.weightKg > 30 ? cached.weightKg : 75,
+        });
+      }
     }
-    const ev = await this.zwiftFetch<{
-      eventSubgroups?: Array<{
-        id: number;
-        subgroupLabel: string;
-      }>;
-    }>(`/events/${targetEventId}`);
-
-    const imported: Array<{ id: number; name: string; pen: string }> = [];
-    for (const sg of ev.eventSubgroups ?? []) {
-      const entrants = await this.zwiftFetch<
-        Array<{
-          id: number;
-          firstName?: string;
-          lastName?: string;
-          weight?: number;
-          weightInGrams?: number;
-        }>
-      >(`/events/subgroups/entrants/${sg.id}?limit=200`).catch(() => []);
-
-      for (const e of entrants) {
-        const name = `${e.firstName ?? ''} ${e.lastName ?? ''}`.trim() || `ZWIFT #${e.id}`;
-        const weightKg = parseZwiftWeightKg(e);
+    for (const r of candidates) {
+      const matchesEvent =
+        (sgLabelMap.size > 0 && sgLabelMap.has(r.sgId)) ||
+        (liveSubgroupId && liveSubgroupId > 0 && r.sgId === liveSubgroupId);
+      if (matchesEvent && r.id > 0 && !importedMap.has(r.id)) {
+        const penLabel = sgLabelMap.get(r.sgId) || 'PEN';
+        const name = (r.fullName || `ZWIFT #${r.id}`).trim();
         this.engine.addRosterRider({
-          id: e.id,
+          id: r.id,
           name: name.toUpperCase(),
-          pen: sg.subgroupLabel,
-          weightKg,
+          pen: penLabel,
+          weightKg: r.weightKg > 30 ? r.weightKg : 75,
           status: 'Ready',
         });
-        imported.push({ id: e.id, name, pen: sg.subgroupLabel });
+        importedMap.set(r.id, { id: r.id, name, pen: penLabel });
       }
     }
-    this.onBroadcast();
-    return imported;
-  }
 
+    if (importedMap.size === 0 && !targetEventId && (!liveSubgroupId || liveSubgroupId <= 0)) {
+      throw new Error('Join an event pen in Zwift or select an event in Pull Events first');
+    }
+
+    this.onBroadcast();
+    return Array.from(importedMap.values());
+  }
   public async selectEvent(
     eventId: number,
     chaserPenLabel = 'C',

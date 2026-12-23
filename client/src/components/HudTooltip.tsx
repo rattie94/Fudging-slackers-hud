@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { HelpCircle, X } from 'lucide-react';
 
 export interface GuideStep {
@@ -9,7 +9,7 @@ export interface GuideStep {
 }
 
 /**
- * Wraps any button or control with a crisp floating hover tooltip explaining what it does.
+ * Wraps any button or control with a crisp floating hover tooltip clamped inside the window bounds.
  */
 export const HudTooltip: React.FC<{
   tip: string;
@@ -17,8 +17,33 @@ export const HudTooltip: React.FC<{
   position?: 'top' | 'bottom';
 }> = ({ tip, children, position = 'top' }) => {
   const [open, setOpen] = useState(false);
+  const [offsetX, setOffsetX] = useState(0);
+  const wrapRef = useRef<HTMLSpanElement | null>(null);
+  const tipRef = useRef<HTMLSpanElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (!open || !wrapRef.current || !tipRef.current) {
+      setOffsetX(0);
+      return;
+    }
+    const wrapRect = wrapRef.current.getBoundingClientRect();
+    const tipRect = tipRef.current.getBoundingClientRect();
+    const vw = window.innerWidth || document.documentElement.clientWidth || 400;
+    const pad = 8;
+    const idealLeft = wrapRect.left + wrapRect.width / 2 - tipRect.width / 2;
+    const idealRight = idealLeft + tipRect.width;
+    let shift = 0;
+    if (idealRight > vw - pad) {
+      shift = vw - pad - idealRight;
+    } else if (idealLeft + shift < pad) {
+      shift = pad - idealLeft;
+    }
+    setOffsetX(Math.round(shift));
+  }, [open, tip]);
+
   return (
     <span
+      ref={wrapRef}
       className="relative inline-flex"
       onMouseEnter={() => setOpen(true)}
       onMouseLeave={() => setOpen(false)}
@@ -26,8 +51,10 @@ export const HudTooltip: React.FC<{
       {children}
       {open && tip && (
         <span
+          ref={tipRef}
           role="tooltip"
-          className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-[80] w-56 rounded-lg border border-amber-400/75 bg-[#160822]/98 px-2.5 py-1.5 text-[10.5px] font-medium leading-snug text-zinc-100 shadow-[0_6px_24px_rgba(0,0,0,0.85)] whitespace-normal text-center ${
+          style={{ transform: `translateX(calc(-50% + ${offsetX}px))` }}
+          className={`pointer-events-none absolute left-1/2 z-[80] w-56 max-w-[calc(100vw-16px)] rounded-lg border border-amber-400/75 bg-[#160822]/98 px-2.5 py-1.5 text-[10.5px] font-medium leading-snug text-zinc-100 shadow-[0_6px_24px_rgba(0,0,0,0.85)] whitespace-normal break-words text-center ${
             position === 'bottom' ? 'top-full mt-1.5' : 'bottom-full mb-1.5'
           }`}
         >
@@ -69,19 +96,19 @@ export const HudInstructionsButton: React.FC<{
       {open && (
         <div
           data-hud-settings="1"
-          className="rounded-xl border border-amber-400/60 bg-[#120618]/98 p-3 text-xs text-zinc-100 shadow-2xl space-y-2.5 no-drag"
+          className="fixed inset-x-2 top-11 z-[90] max-h-[calc(100vh-52px)] overflow-y-auto rounded-xl border border-amber-400/60 bg-[#120618]/98 p-3 text-xs text-zinc-100 shadow-2xl space-y-2.5 no-drag"
         >
           <div className="flex items-center justify-between gap-2 border-b border-pink-500/30 pb-1.5">
-            <div>
-              <div className="text-[11px] font-black uppercase tracking-wider text-amber-300">
+            <div className="min-w-0">
+              <div className="text-[11px] font-black uppercase tracking-wider text-amber-300 break-words">
                 {title} — Clickable How-To Guide
               </div>
-              <div className="text-[10.5px] text-zinc-300">{summary}</div>
+              <div className="text-[10.5px] text-zinc-300 break-words">{summary}</div>
             </div>
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="cursor-pointer rounded border border-zinc-700 bg-black/50 p-1 text-zinc-300 hover:border-red-400 hover:text-red-300"
+              className="cursor-pointer shrink-0 rounded border border-zinc-700 bg-black/50 p-1 text-zinc-300 hover:border-red-400 hover:text-red-300"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -101,7 +128,7 @@ export const HudInstructionsButton: React.FC<{
                       : 'border-white/10 bg-black/40 text-zinc-300 hover:border-pink-400/60'
                   }`}
                 >
-                  <div className="text-[10.5px] font-black text-amber-300">
+                  <div className="text-[10.5px] font-black text-amber-300 break-words">
                     {idx + 1}. {st.title}
                   </div>
                 </button>
@@ -111,7 +138,7 @@ export const HudInstructionsButton: React.FC<{
 
           {steps[activeIdx] && (
             <div className="rounded-lg border border-pink-500/35 bg-black/55 p-2.5 space-y-2">
-              <div className="text-[11px] leading-relaxed text-zinc-100">
+              <div className="text-[11px] leading-relaxed text-zinc-100 break-words">
                 {steps[activeIdx].detail}
               </div>
               {steps[activeIdx].onAction && (

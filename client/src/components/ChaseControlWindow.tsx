@@ -136,6 +136,33 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
   const [newRiderPen, setNewRiderPen] = useState('C');
   const [addingRider, setAddingRider] = useState(false);
   const [rosterError, setRosterError] = useState<string | null>(null);
+  const [rosterSearch, setRosterSearch] = useState('');
+  const [profileRiderId, setProfileRiderId] = useState<number | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileDetails, setProfileDetails] = useState<{
+    id: number; fullName: string; avatarUrl?: string | null; countryAlpha3?: string;
+    weightKg?: number | null; heightCm?: number | null; ftp?: number | null; zFtp?: number | null;
+    racingScore?: number | null; category?: string | null; riding?: boolean; careerKm?: number | null; careerClimbM?: number | null;
+    live?: { powerWatts?: number | null; wkg?: number | null; speedKmh?: number | null; heartRateBpm?: number | null };
+  } | null>(null);
+
+  React.useEffect(() => {
+    if (profileRiderId === null) { setProfileDetails(null); return; }
+    let dead = false;
+    setProfileLoading(true);
+    const loadProfile = () => {
+      void fetch(`${apiBase}/api/zwift/rider/${profileRiderId}`)
+        .then((r) => r.json())
+        .then((d: { success?: boolean; profile?: typeof profileDetails }) => {
+          if (!dead && d?.success && d.profile) setProfileDetails(d.profile);
+        })
+        .catch(() => {})
+        .finally(() => { if (!dead) setProfileLoading(false); });
+    };
+    loadProfile();
+    const iv = window.setInterval(loadProfile, 2000);
+    return () => { dead = true; window.clearInterval(iv); };
+  }, [apiBase, profileRiderId]);
   const [importingEvent, setImportingEvent] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const { theme, updateTheme, resetTheme } = usePanelTheme(initialFormat ?? 'chasehud', {
@@ -193,6 +220,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
       setImportingEvent(false);
     }
   };
+
 
   const handleSelectChip = (rider: RosterRider) => {
     const clean = rider.pen.toUpperCase();
@@ -252,6 +280,19 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
   const [eventsList, setEventsList] = useState<ZwiftEventInfo[]>([]);
   const [eventSearch, setEventSearch] = useState('');
   const [selectedEventTitle, setSelectedEventTitle] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    const activeSubgroup = telemetry.watching?.state?.eventSubgroupId ?? 0;
+    if (!selectedEventTitle && activeSubgroup <= 0) return;
+    const timer = window.setInterval(() => {
+      void fetch(`${apiBase}/api/roster/import-event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      }).catch(() => {});
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [apiBase, selectedEventTitle, telemetry.watching?.state?.eventSubgroupId]);
   const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(showSettings || styleOpen);
 
   const handlePullEvents = async () => {
@@ -287,7 +328,14 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
       await fetch(`${apiBase}/api/zwift/select-event`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ eventId: ev.id, chaserPen: config.chaserPen, targetPen: config.targetPen }),
+        body: JSON.stringify((() => {
+          const labels = (ev.subgroups ?? []).map((s) => s.subgroupLabel.replace(/^PEN\s+/i, '').trim().toUpperCase()).filter(Boolean);
+          const curC = config.chaserPen.replace(/^PEN\s+/i, '').trim().toUpperCase();
+          const curT = config.targetPen.replace(/^PEN\s+/i, '').trim().toUpperCase();
+          const cPen = labels.includes(curC) ? curC : (labels[0] || curC);
+          const tPen = labels.includes(curT) ? curT : (labels[labels.length - 1] || labels[0] || curT);
+          return { eventId: ev.id, chaserPen: cPen, targetPen: tPen };
+        })()),
       });
       await handleImportEventRoster();
     } catch {}
@@ -639,7 +687,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 flex-wrap">
             <select
-              value={matchup.targetRiderId !== null ? String(matchup.targetRiderId) : `PEN:${config.targetPen}`}
+              value={matchup.targetRiderId !== null ? String(matchup.targetRiderId) : `PEN:${config.targetPen.replace(/^PEN\s+/i, '').trim().toUpperCase()}`}
               onChange={(e) => {
                 const v = e.target.value;
                 if (v.startsWith('PEN:')) {
@@ -670,7 +718,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
             </span>
 
             <select
-              value={matchup.chaserRiderId !== null ? String(matchup.chaserRiderId) : `PEN:${config.chaserPen}`}
+              value={matchup.chaserRiderId !== null ? String(matchup.chaserRiderId) : `PEN:${config.chaserPen.replace(/^PEN\s+/i, '').trim().toUpperCase()}`}
               onChange={(e) => {
                 const v = e.target.value;
                 if (v.startsWith('PEN:')) {
@@ -1038,29 +1086,31 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
           </div>
         )}
 
-        {/* Roster Quick Chips */}
+        {/* Roster Quick Chips (single compact row, opens Rider Profile Card on click) */}
         {roster.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            {roster.map((r) => {
-              const isSelected =
-                r.id === matchup.targetRiderId || r.id === matchup.chaserRiderId;
-              return (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => handleSelectChip(r)}
-                  className={`rounded-md border px-2.5 py-1 text-[11px] font-bold tracking-wide uppercase transition ${getPenChipStyle(
-                    r.pen,
-                    isSelected
-                  )}`}
-                >
-                  {r.name} · {r.pen}
-                </button>
-              );
-            })}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 shrink-0">
+            {roster
+              .filter((r) => penFilter === 'ALL' || r.pen.toUpperCase() === penFilter)
+              .slice(0, 24)
+              .map((r) => {
+                const isSelected =
+                  r.id === matchup.targetRiderId || r.id === matchup.chaserRiderId || r.id === profileRiderId;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => setProfileRiderId((cur) => (cur === r.id ? null : r.id))}
+                    className={`cursor-pointer shrink-0 rounded-md border px-2.5 py-1 text-[11px] font-bold tracking-wide uppercase transition ${getPenChipStyle(
+                      r.pen,
+                      isSelected
+                    )}`}
+                  >
+                    {r.name} · {r.pen}
+                  </button>
+                );
+              })}
           </div>
         )}
-
         {/* Roster Input + List */}
         {showRoster && (
           <div className="space-y-2 pt-1 flex-1 flex flex-col min-h-0">
@@ -1110,15 +1160,94 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
               </div>
             )}
 
+            <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-white/10 bg-[#141020] px-2 py-1.5">
+              <div className="flex flex-wrap items-center gap-1">
+                {(['ALL', 'A', 'B', 'C', 'D', 'E'] as const).map((p) => {
+                  const count = p === 'ALL' ? roster.length : roster.filter((r) => r.pen.toUpperCase() === p).length;
+                  if (p !== 'ALL' && count === 0) return null;
+                  return (
+                    <button key={p} type="button" onClick={() => setPenFilter(p)} className={`cursor-pointer rounded px-2 py-0.5 text-[10px] font-black uppercase ${penFilter === p ? 'bg-pink-600 text-white' : 'bg-black/45 text-zinc-300 border border-white/10'}`}>
+                      {p === 'ALL' ? `All (${count})` : `Pen ${p} (${count})`}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-center gap-1.5 flex-1 min-w-[150px] justify-end">
+                <input type="text" value={rosterSearch} onChange={(e) => setRosterSearch(e.target.value)} placeholder="Search name/ID..." className="h-7 flex-1 max-w-[170px] rounded border border-zinc-700 bg-black/50 px-2 text-[11px] text-zinc-100" />
+                {roster.length > 0 && (
+                  <button type="button" onClick={() => { setProfileRiderId(null); roster.forEach((r) => void onRemoveRosterRider(r.id)); }} className="cursor-pointer rounded border border-red-500/45 bg-red-950/40 px-2 py-1 text-[10px] font-bold text-red-300">Clear All</button>
+                )}
+              </div>
+            </div>
+            {(() => {
+              const pr = profileRiderId !== null ? roster.find((r) => r.id === profileRiderId) : null;
+              if (!pr) return null;
+              const pd = profileDetails?.id === pr.id ? profileDetails : null;
+              const wt = pd?.weightKg ?? pr.weightKg ?? null;
+              const pwr = pd?.live?.powerWatts ?? (pr.wkg > 0 && wt ? Math.round(pr.wkg * wt) : null);
+              const wkg = pd?.live?.wkg ?? (pr.wkg > 0 ? pr.wkg : null);
+              const spd = pd?.live?.speedKmh ?? (pr.speedKmh > 0 ? pr.speedKmh : null);
+              const hr = pd?.live?.heartRateBpm ?? null;
+              const ftp = pd?.ftp ?? pd?.zFtp ?? null;
+              const ftpWkg = ftp && wt && wt > 30 ? (ftp / wt).toFixed(2) : null;
+              const isWatching = telemetry.watching.id === pr.id;
+              const isChaser = matchup.chaserRiderId === pr.id;
+              const isTarget = matchup.targetRiderId === pr.id;
+              const ini = pr.name.replace(/[^A-Z0-9 ]/gi, '').trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() || 'ZW';
+              return (
+                <div onClick={() => setProfileRiderId(null)} className="fixed inset-0 z-[95] flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 no-drag">
+                  <div onClick={(e) => e.stopPropagation()} className="w-[92%] max-w-[540px] rounded-2xl border-2 border-pink-500/70 bg-gradient-to-b from-[#1e0d2e] to-[#11081a] p-5 text-white shadow-[0_24px_65px_rgba(0,0,0,0.95)] space-y-4">
+                    <div className="flex items-start gap-3">
+                      <div className="relative h-20 w-20 shrink-0 rounded-full border-2 border-amber-400 bg-[#28123d] overflow-hidden flex items-center justify-center shadow-lg">
+                        {pd?.avatarUrl ? <img src={pd.avatarUrl} alt={pr.name} className="h-full w-full object-cover" /> : <span className="text-base font-black text-amber-300">{ini}</span>}
+                        {pd?.riding && <span title="Riding Now" className="absolute bottom-0.5 right-0.5 h-3 w-3 rounded-full border-2 border-[#11081a] bg-emerald-400" />}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className={`text-lg font-black uppercase truncate ${getPenTextColor(pr.pen)}`}>{pr.name}</div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] font-mono-tabular text-zinc-300">
+                              <span className="rounded border border-amber-400/55 bg-amber-500/15 px-1.5 py-0.5 font-black text-amber-300">PEN {pr.pen.toUpperCase()}</span>
+                              {pd?.category && <span className="rounded border border-pink-400/50 bg-pink-500/15 px-1.5 py-0.5 font-black text-pink-200">CAT {pd.category}</span>}
+                              {pd?.countryAlpha3 && <span className="rounded bg-white/10 px-1.5 py-0.5 font-bold uppercase">{pd.countryAlpha3}</span>}
+                              <span className="text-zinc-400">#{pr.id}</span>
+                            </div>
+                          </div>
+                          <button type="button" onClick={() => setProfileRiderId(null)} className="cursor-pointer rounded-lg border border-zinc-700 bg-black/50 p-1 text-zinc-300"><X className="h-3.5 w-3.5" /></button>
+                        </div>
+                        {profileLoading && <div className="mt-1 text-[10px] text-amber-300/80 font-mono-tabular">Loading Zwift profile...</div>}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2.5 rounded-xl border border-white/10 bg-black/45 p-3.5 text-center font-mono-tabular">
+                      <div><div className="text-[9px] uppercase text-zinc-400">Weight</div><div className="text-sm font-black text-amber-300">{wt && wt > 0 ? `${wt.toFixed(1)} kg` : '--'}</div></div>
+                      <div><div className="text-[9px] uppercase text-zinc-400">Height</div><div className="text-sm font-black text-zinc-100">{pd?.heightCm ? `${pd.heightCm} cm` : '--'}</div></div>
+                      <div><div className="text-[9px] uppercase text-zinc-400">Racing Score</div><div className="text-sm font-black text-cyan-300">{pd?.racingScore ?? '--'}</div></div>
+                      <div className="pt-1 border-t border-white/5"><div className="text-[9px] uppercase text-zinc-400">FTP / zFTP</div><div className="text-sm font-black text-pink-300">{ftp ? `${ftp}W` : '--'}{ftpWkg ? <span className="text-[9.5px] text-zinc-400"> ({ftpWkg})</span> : ''}</div></div>
+                      <div className="pt-1 border-t border-white/5"><div className="text-[9px] uppercase text-zinc-400">{pwr ? 'Live Power' : 'Total Dist'}</div><div className="text-sm font-black text-emerald-300">{pwr ? `${pwr}W` : pd?.careerKm ? `${pd.careerKm.toLocaleString()} km` : 'Offline'}{wkg ? <span className="text-[9.5px] text-emerald-200"> ({wkg.toFixed(1)})</span> : ''}</div></div>
+                      <div className="pt-1 border-t border-white/5"><div className="text-[9px] uppercase text-zinc-400">{spd || hr ? 'Speed / HR' : 'Total Climb'}</div><div className="text-sm font-black text-sky-300">{spd ? `${spd.toFixed(1)}k` : pd?.careerClimbM ? `${pd.careerClimbM.toLocaleString()} m` : '--'}{hr ? <span className="text-[9.5px] text-rose-300"> · {hr}♥</span> : ''}</div></div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <button type="button" onClick={() => void onUpdateMatchup({ chaserRiderId: pr.id })} className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-[10.5px] font-black uppercase ${isChaser ? 'bg-amber-400 text-zinc-950' : 'border border-amber-400/50 bg-amber-500/15 text-amber-200'}`}>{isChaser ? 'Chaser ✓' : 'Set Chaser'}</button>
+                      <button type="button" onClick={() => void onUpdateMatchup({ targetRiderId: pr.id })} className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-[10.5px] font-black uppercase ${isTarget ? 'bg-pink-500 text-white' : 'border border-pink-400/50 bg-pink-500/15 text-pink-200'}`}>{isTarget ? 'Target ✓' : 'Set Target'}</button>
+                      <button type="button" onClick={() => void onSetWatchTarget(pr.id)} className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-[10.5px] font-black uppercase inline-flex items-center gap-1 ${isWatching ? 'bg-emerald-500/30 border border-emerald-400 text-emerald-200' : 'border border-zinc-700 bg-black/50 text-zinc-200'}`}><Eye className="h-3 w-3" />{isWatching ? 'Watching' : 'Watch'}</button>
+                      <select value={pr.pen} onChange={(e) => void onUpdateRosterPen(pr.id, e.target.value)} className="h-8 rounded-lg border border-zinc-700 bg-black/60 px-2 text-[10.5px] font-bold text-zinc-200 cursor-pointer">
+                        {['A', 'B', 'C', 'D', 'E'].map((p) => <option key={p} value={p}>Pen {p}</option>)}
+                      </select>
+                      <button type="button" onClick={() => { void onRemoveRosterRider(pr.id); setProfileRiderId(null); }} className="cursor-pointer ml-auto rounded-lg border border-red-500/50 bg-red-950/50 px-2.5 py-1.5 text-[10.5px] font-bold text-red-300">Remove</button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
             <div className="space-y-1.5 overflow-y-auto pr-0.5">
-              {roster.filter((rider) => penFilter === 'ALL' || rider.pen.toUpperCase() === penFilter).map((rider) => (
+              {roster.filter((rider) => (penFilter === 'ALL' || rider.pen.toUpperCase() === penFilter) && (!rosterSearch.trim() || rider.name.toLowerCase().includes(rosterSearch.trim().toLowerCase()) || String(rider.id).includes(rosterSearch.trim()))).map((rider) => (
                 <div
                   key={rider.id}
                   className="flex items-center justify-between rounded-md border border-zinc-800/70 bg-[#120f19]/90 px-3.5 py-2 hover:border-zinc-700 transition"
                 >
                   <button
                     type="button"
-                    onClick={() => handleSelectChip(rider)}
+                    onClick={() => setProfileRiderId((cur) => (cur === rider.id ? null : rider.id))}
                     className={`text-left text-xs font-bold tracking-wide uppercase ${getPenTextColor(
                       rider.pen
                     )}`}

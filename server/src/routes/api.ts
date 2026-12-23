@@ -456,6 +456,23 @@ export function createApiRouter(
     res.json({ success: true, telemetry: engine.getTelemetry() });
   });
 
+  router.get('/zwift/rider/:id', async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isFinite(id) || id <= 0) {
+      res.status(400).json({ success: false, error: 'Invalid rider ID' });
+      return;
+    }
+    try {
+      const profile = await zwift.lookupProfile(id);
+      res.json({ success: true, profile });
+    } catch (err) {
+      res.status(400).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'Unable to load Zwift rider profile',
+      });
+    }
+  });
+
   router.post('/roster/import-event', async (req, res) => {
     const { eventId } = (req.body ?? {}) as { eventId?: number };
     try {

@@ -74,11 +74,11 @@ const CATALOG: Record<Exclude<CourseProfile, 'auto'>, CourseRecommendation> = {
     categoryLabel: 'GRAVEL / JUNGLE DIRT',
     badgeColor: '#22c55e',
     stock: [
-      { rank: '#1 DIRT / JUNGLE', frame: 'Specialized Crux (or Canyon Grail)', wheels: 'Zipp 303 Firecrest (or ENVE G23)', level: 'Lvl 12+', minLevel: 12, drops: '650k + 450k', note: 'Gravel frame + gravel wheels massively outperform road bikes on Jungle & dirt sectors.' },
+      { rank: '#1 DIRT / JUNGLE', frame: 'Surly Midnight Special (or Specialized Crux)', wheels: 'Zipp 303 Firecrest (or ENVE G23)', level: 'Lvl 10+', minLevel: 10, drops: '382k + 450k', note: 'Fastest gravel frame in Zwift on dirt, Jungle & mixed gravel courses.' },
       { rank: '#2 MTB OPTION', frame: 'Scott Spark RC (or Specialized Epic)', wheels: 'MTB Stock Wheels', level: 'Lvl 6+', minLevel: 6, drops: '530k', note: 'Fastest on pure dirt loops like Jungle Circuit & Serpentine 8.' },
     ],
     upgraded: [
-      { rank: '#1 STAGE 5 GRAVEL', frame: 'Specialized Crux (Stage 5)', wheels: 'ENVE G23', level: 'Lvl 20+', minLevel: 20, drops: '650k + Stage 5', note: 'Stage 5 Crux dominates mixed tarmac + dirt routes (Dust in the Wind / Mayan).' },
+      { rank: '#1 STAGE 5 GRAVEL', frame: 'Surly Midnight Special (Stage 5)', wheels: 'ENVE G23', level: 'Lvl 10+', minLevel: 10, drops: '382k + Stage 5', note: 'Stage 5 Surly Midnight Special dominates dirt & gravel races over road/MTB frames.' },
       { rank: '#2 PURE DIRT', frame: 'Specialized Epic S-Works (Stage 5)', wheels: 'Roval Control SL', level: 'Lvl 15+', minLevel: 15, drops: '850k + Stage 5', note: 'Fastest possible setup when 70%+ of the route is dirt.' },
     ],
   },
@@ -145,22 +145,40 @@ export const BikeAdvisorWindow: React.FC<BikeAdvisorWindowProps> = ({
   const handleSelectEvent = async (ev: ZwiftEventInfo) => {
     setSelectedEventName(ev.name);
     setEventsOpen(false);
-    if (/time[\s_-]?trial|\bitt\b|\btt\b/i.test(ev.name)) {
+    if (/time[\s_-]?trial|\bitt\b|\btt\b|\bttt\b|duathlon/i.test(ev.name)) {
       setOverrideProfile('tt');
     } else {
       setOverrideProfile('auto');
     }
+    setPreviewRoute(null);
     const sg = ev.subgroups?.[0];
+    const candidateRouteName = (ev as unknown as { route?: string; routeName?: string }).routeName || (ev as unknown as { route?: string }).route || '';
     try {
-      if (sg?.routeId) {
-        const res = await fetch(`${apiBase}/api/route/select`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: sg.routeId }),
-        });
-        const data = (await res.json()) as { success?: boolean; telemetry?: ChaseTelemetry };
-        if (res.ok && data.telemetry?.route) {
-          setPreviewRoute(data.telemetry.route);
+      if (sg?.routeId || candidateRouteName) {
+        const res = await fetch(`${apiBase}/api/routes`);
+        const data = (await res.json()) as {
+          routes?: Array<{ id?: number; name: string; worldName?: string; distanceKm: number; elevationM: number }>;
+        };
+        const match = (data.routes ?? []).find(
+          (rt) =>
+            (sg?.routeId && rt.id === sg.routeId) ||
+            (candidateRouteName && rt.name.toLowerCase() === candidateRouteName.toLowerCase())
+        );
+        if (match) {
+          const fakeProfile =
+            match.distanceKm > 0 && match.elevationM > 0
+              ? [
+                  { km: 0, alt: 0, grade: 0 },
+                  { km: match.distanceKm, alt: match.elevationM, grade: (match.elevationM / (match.distanceKm * 1000)) * 100 },
+                ]
+              : [];
+          setPreviewRoute({
+            ...telemetry.route,
+            routeName: match.name,
+            worldName: match.worldName || telemetry.route.worldName,
+            totalKm: match.distanceKm,
+            elevationProfile: fakeProfile,
+          });
         }
       }
     } catch {
@@ -168,17 +186,10 @@ export const BikeAdvisorWindow: React.FC<BikeAdvisorWindowProps> = ({
     }
   };
 
-  const handleClearPreview = async () => {
+  const handleClearPreview = () => {
     setSelectedEventName(null);
     setPreviewRoute(null);
     setOverrideProfile('auto');
-    try {
-      await fetch(`${apiBase}/api/route/select`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ auto: true }),
-      });
-    } catch {}
   };
   const isObs = isObsBroadcastMode();
   const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
@@ -188,7 +199,7 @@ export const BikeAdvisorWindow: React.FC<BikeAdvisorWindowProps> = ({
 
   const routeAnalysis = useMemo(() => {
     const r = previewRoute ?? telemetry.route;
-    const name = r?.routeName || 'Free Ride / Detecting Route';
+    const name = previewRoute?.routeName || selectedEventName || r?.routeName || 'Free Ride / Detecting Route';
     const world = r?.worldName || 'Watopia';
     const distKm = r?.totalKm > 0 ? r.totalKm : 0;
     const pts = r?.elevationProfile || [];
@@ -200,13 +211,13 @@ export const BikeAdvisorWindow: React.FC<BikeAdvisorWindowProps> = ({
       if (pts[i].grade > maxGrade) maxGrade = pts[i].grade;
     }
     const mPerKm = distKm > 0 ? gainM / distKm : 0;
-    const isGravelName = /jungle|serpentine|dust in the wind|mayan|gravel|dirt/i.test(name);
+    const isGravelName = /jungle|serpentine|dust in the wind|mayan|gravel|dirt|mud|valley/i.test(`${name} ${selectedEventName || ''}`);
     let detected: Exclude<CourseProfile, 'auto'> = 'rolling';
     if (isGravelName) detected = 'gravel';
     else if (mPerKm >= (effectiveWeightKg >= 80 ? 19 : effectiveWeightKg <= 62 ? 25 : 22) || (gainM >= 500 && mPerKm >= 16)) detected = 'climb';
     else if (mPerKm > 0 && mPerKm < 10.5) detected = 'flat';
     return { name, world, distKm, gainM: Math.round(gainM), mPerKm: Math.round(mPerKm), detected };
-  }, [previewRoute, telemetry.route, effectiveWeightKg]);
+  }, [previewRoute, selectedEventName, telemetry.route, effectiveWeightKg]);
 
   const activeProfile: Exclude<CourseProfile, 'auto'> = overrideProfile === 'auto' ? routeAnalysis.detected : overrideProfile;
   const rec = CATALOG[activeProfile];
@@ -218,7 +229,7 @@ export const BikeAdvisorWindow: React.FC<BikeAdvisorWindowProps> = ({
   return (
     <div onClickCapture={onWindowClick} onContextMenu={onContextMenu} style={{ opacity: theme.windowOpacity, backgroundColor: containerBg, borderColor: theme.showBorders && !noBg ? `${theme.borderColor}55` : 'transparent', boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)', color: theme.textColor }} className={`group relative rounded-2xl border overflow-hidden select-none ${standaloneWindow ? 'min-h-screen flex flex-col' : ''}`}>
       <HudWindowToolbar title="Bike & Wheel Advisor" visible={showBar} settingsOpen={settingsOpen} onToggleSettings={() => setSettingsOpen((o) => !o)} onClose={onClose} standaloneWindow={standaloneWindow} borderColor={theme.borderColor} accentColor={theme.accentColor} />
-      <div className="p-3 space-y-2.5 flex-1 flex flex-col justify-between">
+      <div className="p-3 space-y-2.5 flex-1 flex flex-col justify-start">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="flex items-center gap-1.5">

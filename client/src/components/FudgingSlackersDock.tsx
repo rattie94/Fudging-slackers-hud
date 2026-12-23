@@ -232,7 +232,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
           <button
             type="button"
             onClick={onOpenSettingsHub}
-            title={`New update v${availableUpdateVersion} available ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â click to download & install through the HUD`}
+            title={`New update v${availableUpdateVersion} available — click to download & install through the HUD`}
             className="cursor-pointer inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-2 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/20 transition shrink-0"
           >
             <span>Update v{availableUpdateVersion}</span>

@@ -69,7 +69,7 @@ export const VoiceAttackWindow: React.FC<{
   const [wakeWord, setWakeWord] = useState('');
   const [chatKey, setChatKey] = useState('m');
   const [speakConfirm, setSpeakConfirm] = useState(false);
-  const [lastStatus, setLastStatus] = useState('Ready ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â Click Edit or Guide to add chat cards, hotkeys & voice triggers');
+  const [lastStatus, setLastStatus] = useState('Ready â€” Click Edit or Guide to add chat cards, hotkeys & voice triggers');
   const [lastFiredId, setLastFiredId] = useState<string | null>(null);
   const [newProfileName, setNewProfileName] = useState('');
   const [newPhrase, setNewPhrase] = useState('');
@@ -78,7 +78,7 @@ export const VoiceAttackWindow: React.FC<{
   useEffect(() => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(profileMap)); } catch {} }, [profileMap]);  const fireMacro = useCallback(async (cmd: VoiceMacroCommand) => {
     setLastFiredId(cmd.id);
     setTimeout(() => setLastFiredId((cur) => (cur === cmd.id ? null : cur)), 1400);
-    setLastStatus(`Sent [${activeProfile} ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· ${cmd.phrase}]: "${cmd.sentence}"`);
+    setLastStatus(`Sent [${activeProfile} Â· ${cmd.phrase}]: "${cmd.sentence}"`);
     if (speakConfirm && 'speechSynthesis' in window) {
       try { window.speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(cmd.phrase); u.rate = 1.15; window.speechSynthesis.speak(u); } catch {}
     }
@@ -117,7 +117,7 @@ export const VoiceAttackWindow: React.FC<{
     if (!listening) return;
     const SR = (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown }).SpeechRecognition
       || (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition;
-    if (!SR) { setLastStatus('SpeechRecognition unavailable ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â use 1-click cards or hotkeys!'); setListening(false); return; }
+    if (!SR) { setLastStatus('SpeechRecognition unavailable â€” use 1-click cards or hotkeys!'); setListening(false); return; }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const rec = new SR() as any;
     rec.continuous = true; rec.interimResults = false; rec.lang = 'en-US';
@@ -191,7 +191,7 @@ export const VoiceAttackWindow: React.FC<{
         </div>
       </div>
 
-      <div className="rounded-lg border border-amber-400/30 bg-[#190c22]/85 px-2.5 py-1.5 text-[11px] font-mono-tabular text-amber-200 truncate">{lastStatus}</div>
+      <div className="rounded-lg border border-amber-400/30 bg-[#190c22]/85 px-2.5 py-1.5 text-[11px] font-mono-tabular text-amber-200 break-words leading-snug">{lastStatus}</div>
 
       {visibleCommands.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center rounded-xl border border-dashed border-pink-500/35 bg-black/30 p-6 text-center gap-2 no-drag">
