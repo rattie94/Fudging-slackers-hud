@@ -1,4 +1,4 @@
-import { isModEnabled } from '../utils/modRegistry';
+import { isModInDockPanel } from '../utils/modRegistry';
 import { HudInstructionsButton, HudTooltip } from './HudTooltip';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -116,14 +116,14 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
 }) => {
   useWindowDrag(isElectron, true);
   const [panelsOpen, setPanelsOpen] = useState(false);
-  useEffect(() => { setVoiceModActive(isModEnabled('beacon-chat')); setGearModActive(isModEnabled('kickr-gear-overview'));
-      setBikeModActive(isModEnabled('bike-wheel-advisor')); setWorkoutModActive(isModEnabled('workout-interval-power')); }, [panelsOpen]);
-  const [voiceModActive, setVoiceModActive] = useState(() => isModEnabled('beacon-chat'));
-  const [bikeModActive, setBikeModActive] = useState(() => isModEnabled('bike-wheel-advisor'));
-  const [gearModActive, setGearModActive] = useState(() => isModEnabled('kickr-gear-overview'));
-  const [workoutModActive, setWorkoutModActive] = useState(() => isModEnabled('workout-interval-power'));
-  useEffect(() => { const sync = () => setVoiceModActive(isModEnabled('beacon-chat')); setGearModActive(isModEnabled('kickr-gear-overview'));
-      setBikeModActive(isModEnabled('bike-wheel-advisor')); setWorkoutModActive(isModEnabled('workout-interval-power')); window.addEventListener('fs-mods-updated', sync); window.addEventListener('storage', sync); const off = window.electronOverlay?.onThemeUpdated?.(sync); return () => { window.removeEventListener('fs-mods-updated', sync); window.removeEventListener('storage', sync); off?.(); }; }, []);
+  useEffect(() => { setVoiceModActive(isModInDockPanel('beacon-chat')); setGearModActive(isModInDockPanel('kickr-gear-overview'));
+      setBikeModActive(isModInDockPanel('bike-wheel-advisor')); setWorkoutModActive(isModInDockPanel('workout-interval-power')); }, [panelsOpen]);
+  const [voiceModActive, setVoiceModActive] = useState(() => isModInDockPanel('beacon-chat'));
+  const [bikeModActive, setBikeModActive] = useState(() => isModInDockPanel('bike-wheel-advisor'));
+  const [gearModActive, setGearModActive] = useState(() => isModInDockPanel('kickr-gear-overview'));
+  const [workoutModActive, setWorkoutModActive] = useState(() => isModInDockPanel('workout-interval-power'));
+  useEffect(() => { const sync = () => setVoiceModActive(isModInDockPanel('beacon-chat')); setGearModActive(isModInDockPanel('kickr-gear-overview'));
+      setBikeModActive(isModInDockPanel('bike-wheel-advisor')); setWorkoutModActive(isModInDockPanel('workout-interval-power')); window.addEventListener('fs-mods-updated', sync); window.addEventListener('storage', sync); const off = window.electronOverlay?.onThemeUpdated?.(sync); return () => { window.removeEventListener('fs-mods-updated', sync); window.removeEventListener('storage', sync); off?.(); }; }, []);
   const [refreshing, setRefreshing] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const { prefs, updatePrefs } = useGlobalHudPrefs();
@@ -232,7 +232,7 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
           <button
             type="button"
             onClick={onOpenSettingsHub}
-            title={`New update v${availableUpdateVersion} available — click to download & install through the HUD`}
+            title={`New update v${availableUpdateVersion} available ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â click to download & install through the HUD`}
             className="cursor-pointer inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-2 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/20 transition shrink-0"
           >
             <span>Update v{availableUpdateVersion}</span>

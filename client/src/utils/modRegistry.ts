@@ -8,6 +8,7 @@ export interface InstalledHudMod {
   description: string;
   category: string;
   enabled: boolean;
+  inDockPanel?: boolean;
   installedAt: number;
   commands?: Array<{
     id: string;
@@ -125,6 +126,7 @@ export function installModFromManifest(rawObj: unknown): { ok: boolean; error?: 
     description: String(p.description || ''),
     category: String(p.category || 'Mod'),
     enabled: true,
+    inDockPanel: true,
     installedAt: Date.now(),
     commands: Array.isArray(p.commands) ? p.commands : undefined,
   };
@@ -154,4 +156,22 @@ export function uninstallInstalledMod(modId: string): void {
   } else if (modId === 'workout-interval-power') {
     void window.electronOverlay?.closePanel?.('workout');
   }
+}
+
+export function isModInDockPanel(modId: string): boolean {
+  const mods = loadInstalledMods();
+  const match =
+    modId === 'beacon-chat' || modId === 'voiceattack-quickchat'
+      ? mods.find((m) => m.id === 'beacon-chat' || m.id === 'voiceattack-quickchat')
+      : mods.find((m) => m.id === modId);
+  return Boolean(match && match.enabled && match.inDockPanel !== false);
+}
+
+export function toggleModInDockPanel(modId: string): void {
+  const mods = loadInstalledMods().map((m) =>
+    m.id === modId || (modId === 'beacon-chat' && m.id === 'voiceattack-quickchat')
+      ? { ...m, inDockPanel: m.inDockPanel === false ? true : false }
+      : m
+  );
+  saveInstalledMods(mods);
 }

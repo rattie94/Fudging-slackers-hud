@@ -348,7 +348,7 @@ function ensureWindowsDesktopShortcut() {
       shell.writeShortcutLink(shortcutPath, 'create', {
         target: process.execPath,
         cwd: path.dirname(process.execPath),
-        description: 'Fudging Slacker Hud â€” Standalone Zwift Tactical & Chase Overlay',
+        description: 'Fudging Slacker Hud ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â Standalone Zwift Tactical & Chase Overlay',
         icon,
         iconIndex: 0,
       });
@@ -865,7 +865,7 @@ ipcMain.handle('overlay:activateProfile', async (_evt, profileId: string) => {
 
   const wanted = new Set<PanelId>(target.openPanels.filter((p) => HUD_PANEL_IDS.includes(p)));
   for (const [id, win] of Array.from(panelWindows.entries())) {
-    if (id === 'settings') continue;
+    if (id === 'settings' || id === 'voice' || id === 'gears' || id === 'workout' || id === 'bikeadvisor') continue;
     if (!wanted.has(id) && !win.isDestroyed()) {
       win.close();
     }

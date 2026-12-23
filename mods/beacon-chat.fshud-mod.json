@@ -1,0 +1,27 @@
+{
+  "manifestVersion": 1,
+  "id": "beacon-chat",
+  "panelId": "voice",
+  "name": "Beacon Chat",
+  "version": "1.0.0",
+  "author": "Fudging Slackers",
+  "description": "Voice-activated commands + 1-click & hotkey Zwift group chat soundboard (M -> sentence -> Enter) with Sunride ride-leader presets and custom macro editor.",
+  "category": "Social & Voice",
+  "commands": [
+    { "id": "gm", "phrase": "Good morning", "shortcut": "G", "category": "Ride Leader", "voiceEnabled": true, "sentence": "Good morning afternoon or evening. Welcome to our Sunride ride." },
+    { "id": "avg", "phrase": "Average", "shortcut": "P", "category": "Ride Leader", "voiceEnabled": true, "sentence": "The average pace for the ride will be between 2.2-2.5" },
+    { "id": "red", "phrase": "Red", "shortcut": "R", "category": "Ride Leader", "voiceEnabled": true, "sentence": "Great job as always by our red beacon." },
+    { "id": "zappy", "phrase": "Zappy", "shortcut": "Z", "category": "Ride Leader", "voiceEnabled": true, "sentence": "The fence is very zappy and bites be warned lol" },
+    { "id": "warn10", "phrase": "10", "shortcut": "F", "category": "Ride Leader", "voiceEnabled": true, "sentence": "10 second warning before the zappy fence goes back up" },
+    { "id": "gogogo", "phrase": "Go Go Go", "shortcut": "O", "category": "Ride Leader", "voiceEnabled": true, "sentence": "Go Go Go please fall back to the ride leader after." },
+    { "id": "sprints", "phrase": "Sprints", "shortcut": "S", "category": "Sprints", "voiceEnabled": true, "sentence": "I will call sprints from 500 meters out NO power ups to be used!!" },
+    { "id": "m500", "phrase": "500", "shortcut": "5", "category": "Sprints", "voiceEnabled": true, "sentence": "Sprint incoming 500 meters no power ups to be used!!" },
+    { "id": "m300", "phrase": "300", "shortcut": "3", "category": "Sprints", "voiceEnabled": true, "sentence": "300 meters" },
+    { "id": "m200", "phrase": "200", "shortcut": "2", "category": "Sprints", "voiceEnabled": true, "sentence": "200 meters" },
+    { "id": "m100", "phrase": "100", "shortcut": "1", "category": "Sprints", "voiceEnabled": true, "sentence": "100 meters" },
+    { "id": "club", "phrase": "Club", "shortcut": "C", "category": "Promo", "voiceEnabled": true, "sentence": "Anybody interested in joining our club check us out on companion app, discord or facebook Fudging Slackers." },
+    { "id": "discord", "phrase": "Discord", "shortcut": "D", "category": "Promo", "voiceEnabled": true, "sentence": "All welcome on our discord voice social channel. Come in and say hi dont be shy." },
+    { "id": "enjoy", "phrase": "Enjoy", "shortcut": "E", "category": "Promo", "voiceEnabled": true, "sentence": "Enjoy your weekend folks and thanks for joining." },
+    { "id": "bye", "phrase": "Bye", "shortcut": "B", "category": "Promo", "voiceEnabled": true, "sentence": "Goodbye and thanks for joining." }
+  ]
+}

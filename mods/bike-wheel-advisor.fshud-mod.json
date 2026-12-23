@@ -1,0 +1,10 @@
+{
+  "manifestVersion": 1,
+  "id": "bike-wheel-advisor",
+  "panelId": "bikeadvisor",
+  "name": "Zwift Bike & Wheel Advisor",
+  "version": "1.0.0",
+  "author": "Fudging Slackers",
+  "description": "Auto-detects your Zwift route elevation & surface and recommends the fastest frame + wheelset with or without Stage 5 upgrades.",
+  "category": "Strategy & Gear"
+}

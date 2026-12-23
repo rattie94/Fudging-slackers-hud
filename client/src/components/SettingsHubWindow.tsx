@@ -1,5 +1,5 @@
 import { HudInstructionsButton, HudTooltip } from './HudTooltip';
-import { installModFromManifest, isModEnabled, loadInstalledMods, toggleInstalledMod, uninstallInstalledMod, BEACON_CHAT_MOD_PACKAGE, KICKR_GEAR_MOD_PACKAGE, BIKE_ADVISOR_MOD_PACKAGE, WORKOUT_INTERVAL_POWER_MOD_PACKAGE, type InstalledHudMod } from '../utils/modRegistry';
+import { installModFromManifest, isModEnabled, isModInDockPanel, loadInstalledMods, toggleInstalledMod, toggleModInDockPanel, uninstallInstalledMod, type InstalledHudMod } from '../utils/modRegistry';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -107,7 +107,7 @@ export interface SettingsHubWindowProps {
 
 const getHudWindowCatalog = (): Array<{ id: string; label: string; category: string }> => [
   { id: 'livedata', label: 'Live Data Strip', category: 'Core' },
-  { id: 'powerzones', label: 'Power Zone Bars (Z1–Z7)', category: 'Core' },
+  { id: 'powerzones', label: 'Power Zone Bars (Z1â€“Z7)', category: 'Core' },
   { id: 'packradar', label: 'Peloton Rider Strip (Top)', category: 'Peloton' },
   { id: 'nearby', label: 'Zwifters Nearby (Race v2)', category: 'Peloton' },
   { id: 'routecard', label: 'Overview (Route & Rider)', category: 'Route' },
@@ -827,7 +827,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                       <div className="text-[10px] font-mono-tabular text-emerald-200">
                         {updateProgress.status === 'installing'
                           ? 'Launching installer & closing HUD...'
-                          : `Downloading ${updateInfo?.assetName || 'installer'} — ${updateProgress.progressPct}%${
+                          : `Downloading ${updateInfo?.assetName || 'installer'} â€” ${updateProgress.progressPct}%${
                               updateProgress.totalBytes > 0
                                 ? ` (${(updateProgress.downloadedBytes / 1048576).toFixed(1)} / ${(updateProgress.totalBytes / 1048576).toFixed(1)} MB)`
                                 : ''
@@ -868,7 +868,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                         {showMainEmail ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                       </button>
                       <span className="font-mono-tabular text-white/90 truncate">
-                        {showMainEmail ? username : '••••••••••••••••••'}
+                        {showMainEmail ? username : 'â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢'}
                       </span>
                       <button
                         type="button"
@@ -911,7 +911,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                         {showMonitorEmail ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                       </button>
                       <span className="font-mono-tabular text-white/90 truncate">
-                        {showMonitorEmail ? monitorUsername : '••••••••••••••••••'}
+                        {showMonitorEmail ? monitorUsername : 'â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢'}
                       </span>
                       <button
                         type="button"
@@ -946,7 +946,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                     }`}
                   >
                     {relayStatus?.state === 'streaming'
-                      ? `CONNECTED · ${relayStatus.nearbyTracked} RIDERS`
+                      ? `CONNECTED Â· ${relayStatus.nearbyTracked} RIDERS`
                       : telemetry.source === 'zwift'
                         ? 'CONNECTED'
                         : telemetry.source.toUpperCase()}
@@ -993,7 +993,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                       required
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••"
+                      placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢"
                       className="w-full rounded border border-white/20 bg-black/50 px-2.5 py-1.5 text-xs text-white focus:border-amber-400 focus:outline-none"
                     />
                   </div>
@@ -1017,7 +1017,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                       type="password"
                       value={monitorPassword}
                       onChange={(e) => setMonitorPassword(e.target.value)}
-                      placeholder="••••••••"
+                      placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢"
                       className="w-full rounded border border-white/20 bg-black/50 px-2.5 py-1.5 text-xs text-white focus:border-pink-400 focus:outline-none"
                     />
                   </div>
@@ -1052,13 +1052,13 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                     Direct Zwift Encrypted Game Relay
                   </span>
                   <span>
-                    #{relayStatus.watchingRiderId ?? '—'} · W{relayStatus.worldId}
+                    #{relayStatus.watchingRiderId ?? 'â€”'} Â· W{relayStatus.worldId}
                   </span>
                 </div>
                 <div className="grid grid-cols-3 gap-2 text-white/90">
                   <div>
                     <span className="text-white/50 text-[10px] block">RELAY ID</span>
-                    {relayStatus.relayId ?? '—'}
+                    {relayStatus.relayId ?? 'â€”'}
                   </div>
                   <div>
                     <span className="text-white/50 text-[10px] block">TX / RX</span>
@@ -1073,8 +1073,8 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                 </div>
                 {(relayStatus.tcpHost || relayStatus.udpHost) && (
                   <div className="text-[10px] text-white/60 truncate">
-                    TCP: {relayStatus.tcpHost ?? '—'} ({relayStatus.tcpRx ?? 0}) · UDP:{' '}
-                    {relayStatus.udpHost ?? '—'} ({relayStatus.udpRx ?? 0})
+                    TCP: {relayStatus.tcpHost ?? 'â€”'} ({relayStatus.tcpRx ?? 0}) Â· UDP:{' '}
+                    {relayStatus.udpHost ?? 'â€”'} ({relayStatus.udpRx ?? 0})
                   </div>
                 )}
                 {relayStatus.lastError && (
@@ -1347,7 +1347,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                     onChange={(e) => setWPrimeKjInput(e.target.value)}
                     className="w-24 rounded border border-pink-500/45 bg-black/50 px-2 py-1 text-xs font-mono-tabular text-white focus:border-amber-400 focus:outline-none"
                   />
-                  <span className="text-[11px] text-pink-200/80">kJ (e.g. 15–25)</span>
+                  <span className="text-[11px] text-pink-200/80">kJ (e.g. 15â€“25)</span>
                 </div>
               </div>
 
@@ -1454,7 +1454,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
               <div className="rounded-lg border border-emerald-400/40 bg-emerald-950/25 p-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-black uppercase tracking-wider text-emerald-300">
-                    ðŸŒ Live Net-Connect (Multi-PC Time Tracking)
+                    Ã°Å¸Å’Â Live Net-Connect (Multi-PC Time Tracking)
                   </span>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase ${
@@ -1466,14 +1466,14 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                     }`}
                   >
                     {telemetry?.netSync?.connected
-                      ? `ONLINE · ${telemetry.netSync.peerCount} PC${telemetry.netSync.peerCount === 1 ? '' : 's'}`
+                      ? `ONLINE Â· ${telemetry.netSync.peerCount} PC${telemetry.netSync.peerCount === 1 ? '' : 's'}`
                       : telemetry?.netSync?.connecting
                         ? 'CONNECTING...'
                         : 'OFFLINE'}
                   </span>
                 </div>
                 <div className="text-[11px] text-zinc-300 leading-snug">
-                  Connect 2+ computers over the internet with the same Room Code for sub-second 1Hz Chase Race gaps between Target and Chaser Pens, plus live FS Squad telemetry — no port forwarding needed.
+                  Connect 2+ computers over the internet with the same Room Code for sub-second 1Hz Chase Race gaps between Target and Chaser Pens, plus live FS Squad telemetry â€” no port forwarding needed.
                 </div>
                 <div className="grid grid-cols-[135px_1fr] items-center gap-2">
                   <span className="text-white/90 text-xs font-semibold">Room Code:</span>
@@ -1623,7 +1623,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                   className="w-48 rounded bg-white px-2 py-1 text-xs font-semibold text-zinc-900"
                 >
                   <option value="disabled">Disabled</option>
-                  <option value="enabled">Enabled (88–94% FTP)</option>
+                  <option value="enabled">Enabled (88â€“94% FTP)</option>
                 </select>
               </div>
 
@@ -2199,7 +2199,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="font-extrabold uppercase tracking-wider text-amber-300">
-                INSTALLABLE HUD MODS (.FSHUD-MOD.JSON) — DROP A FILE HERE OR:
+                INSTALLABLE HUD MODS (.FSHUD-MOD.JSON) â€” DROP A FILE HERE OR:
               </div>
               <div className="flex items-center gap-2">
                 <input
@@ -2223,281 +2223,91 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
               </div>
             </div>
 
-            {/* Official Featured Mod Card */}
-            <div className="rounded-xl border border-pink-500/45 bg-black/40 p-3.5 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-black text-white">{BEACON_CHAT_MOD_PACKAGE.name}</span>
-                    <span className="rounded border border-pink-400/50 bg-pink-500/20 px-1.5 py-0.5 text-[10px] font-mono-tabular text-pink-200">
-                      v{BEACON_CHAT_MOD_PACKAGE.version}
-                    </span>
+            {/* Installed external .fshud-mod.json packages */}
+            {installedMods.length === 0 ? (
+              <div className="rounded-xl border border-white/15 bg-black/35 p-4 text-center text-xs text-zinc-400">
+                No external mods installed yet. Download a <strong className="text-amber-300">.fshud-mod.json</strong> mod package (such as Beacon Chat, KICKR Gear Overview, Bike &amp; Wheel Advisor, or Workout Interval Announcer) and drop it above to install.
+              </div>
+            ) : (
+              installedMods.map((m) => {
+                const targetPanel = m.id === 'voiceattack-quickchat' ? 'voice' : m.panelId;
+                const pinnedToPanel = m.inDockPanel !== false;
+                return (
+                  <div key={m.id} className="rounded-xl border border-pink-500/40 bg-black/40 p-3.5 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-black text-white">{m.name}</span>
+                          <span className="rounded border border-pink-400/50 bg-pink-500/20 px-1.5 py-0.5 text-[10px] font-mono-tabular text-pink-200">
+                            v{m.version}
+                          </span>
+                          <span className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] text-zinc-300">
+                            {m.category}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-zinc-300 mt-0.5">{m.description}</div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            toggleInstalledMod(m.id);
+                            setInstalledMods(loadInstalledMods());
+                          }}
+                          className={`cursor-pointer rounded px-2.5 py-1.5 text-xs font-black ${
+                            m.enabled
+                              ? 'bg-emerald-500/25 border border-emerald-400 text-emerald-200'
+                              : 'bg-zinc-800 border border-zinc-600 text-zinc-300'
+                          }`}
+                        >
+                          {m.enabled ? 'ENABLED' : 'DISABLED'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            toggleModInDockPanel(m.id);
+                            setInstalledMods(loadInstalledMods());
+                            flash(true, !pinnedToPanel ? `${m.name} added to Panels menu.` : `${m.name} removed from Panels menu.`);
+                          }}
+                          className={`cursor-pointer rounded px-2.5 py-1.5 text-xs font-black transition ${
+                            pinnedToPanel
+                              ? 'bg-sky-500/25 border border-sky-400 text-sky-200 hover:bg-sky-500/35'
+                              : 'bg-zinc-800 border border-zinc-600 text-zinc-300 hover:border-sky-400'
+                          }`}
+                        >
+                          {pinnedToPanel ? 'In Panel ✓' : '+ Add to Panel'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!m.enabled}
+                          onClick={() => {
+                            if (window.electronOverlay?.openPanel) {
+                              void window.electronOverlay.openPanel(targetPanel, false);
+                            } else {
+                              onTogglePanelFallback?.(targetPanel);
+                            }
+                          }}
+                          className="cursor-pointer rounded bg-pink-600 px-2.5 py-1.5 text-xs font-black text-white hover:bg-pink-500 disabled:opacity-40"
+                        >
+                          Open Mod
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            uninstallInstalledMod(m.id);
+                            setInstalledMods(loadInstalledMods());
+                            flash(true, `${m.name} uninstalled.`);
+                          }}
+                          className="cursor-pointer rounded border border-red-500/50 bg-red-950/50 px-2.5 py-1.5 text-xs font-bold text-red-300 hover:bg-red-900/60"
+                        >
+                          Uninstall
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                  <div className="text-[11px] text-zinc-300 mt-0.5">{BEACON_CHAT_MOD_PACKAGE.description}</div>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  {installedMods.some((m) => m.id === BEACON_CHAT_MOD_PACKAGE.id) ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          toggleInstalledMod(BEACON_CHAT_MOD_PACKAGE.id);
-                          setInstalledMods(loadInstalledMods());
-                        }}
-                        className={`cursor-pointer rounded px-2.5 py-1.5 text-xs font-black ${
-                          installedMods.find((m) => m.id === BEACON_CHAT_MOD_PACKAGE.id)?.enabled
-                            ? 'bg-emerald-500/25 border border-emerald-400 text-emerald-200'
-                            : 'bg-zinc-800 border border-zinc-600 text-zinc-300'
-                        }`}
-                      >
-                        {installedMods.find((m) => m.id === BEACON_CHAT_MOD_PACKAGE.id)?.enabled ? 'ENABLED' : 'DISABLED'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { if (window.electronOverlay?.openPanel) { void window.electronOverlay.openPanel('voice', false); } else { onTogglePanelFallback?.('voice'); } }}
-                        className="cursor-pointer rounded bg-pink-600 px-2.5 py-1.5 text-xs font-black text-white hover:bg-pink-500"
-                      >
-                        Open Mod
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          uninstallInstalledMod(BEACON_CHAT_MOD_PACKAGE.id);
-                          setInstalledMods(loadInstalledMods());
-                          flash(true, 'Mod uninstalled.');
-                        }}
-                        className="cursor-pointer rounded border border-red-500/50 bg-red-950/50 px-2.5 py-1.5 text-xs font-bold text-red-300 hover:bg-red-900/60"
-                      >
-                        Uninstall
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        installModFromManifest(BEACON_CHAT_MOD_PACKAGE);
-                        setInstalledMods(loadInstalledMods());
-                        flash(true, 'Beacon Chat Mod installed! Open it from Panels -> Beacon Chat.');
-                      }}
-                      className="cursor-pointer rounded bg-emerald-400 px-3 py-1.5 text-xs font-black text-zinc-950 hover:bg-emerald-300 transition"
-                    >
-                      + Install Mod
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-
-               {/* Official Optional Mod Card: KICKR Bike Gear Overview */}
-   <div className="rounded-xl border border-amber-400/45 bg-black/40 p-3.5 space-y-2">
-     <div className="flex flex-wrap items-center justify-between gap-2">
-       <div>
-         <div className="flex items-center gap-2">
-           <span className="text-sm font-black text-white">{KICKR_GEAR_MOD_PACKAGE.name}</span>
-           <span className="rounded border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-mono-tabular text-amber-200">
-             v{KICKR_GEAR_MOD_PACKAGE.version}
-           </span>
-         </div>
-         <div className="text-[11px] text-zinc-300 mt-0.5">{KICKR_GEAR_MOD_PACKAGE.description}</div>
-       </div>
-       <div className="flex items-center gap-1.5">
-         {installedMods.some((m) => m.id === KICKR_GEAR_MOD_PACKAGE.id) ? (
-           <>
-             <button
-               type="button"
-               onClick={() => {
-                 toggleInstalledMod(KICKR_GEAR_MOD_PACKAGE.id);
-                 setInstalledMods(loadInstalledMods());
-               }}
-               className={`cursor-pointer rounded px-2.5 py-1.5 text-xs font-black ${
-                 installedMods.find((m) => m.id === KICKR_GEAR_MOD_PACKAGE.id)?.enabled
-                   ? 'bg-emerald-500/25 border border-emerald-400 text-emerald-200'
-                   : 'bg-zinc-800 border border-zinc-600 text-zinc-300'
-               }`}
-             >
-               {installedMods.find((m) => m.id === KICKR_GEAR_MOD_PACKAGE.id)?.enabled ? 'ENABLED' : 'DISABLED'}
-             </button>
-             <button
-               type="button"
-               onClick={() => { if (window.electronOverlay?.openPanel) { void window.electronOverlay.openPanel('gears', false); } else { onTogglePanelFallback?.('gears'); } }}
-               className="cursor-pointer rounded bg-pink-600 px-2.5 py-1.5 text-xs font-black text-white hover:bg-pink-500"
-             >
-               Open Mod
-             </button>
-             <button
-               type="button"
-               onClick={() => {
-                 uninstallInstalledMod(KICKR_GEAR_MOD_PACKAGE.id);
-                 setInstalledMods(loadInstalledMods());
-                 flash(true, 'Mod uninstalled.');
-               }}
-               className="cursor-pointer rounded border border-red-500/50 bg-red-950/50 px-2.5 py-1.5 text-xs font-bold text-red-300 hover:bg-red-900/60"
-             >
-               Uninstall
-             </button>
-           </>
-         ) : (
-           <button
-             type="button"
-             onClick={() => {
-               installModFromManifest(KICKR_GEAR_MOD_PACKAGE);
-               setInstalledMods(loadInstalledMods());
-               flash(true, 'KICKR Bike Gear Overview installed! Open it from Panels -> Gear Overview [MOD].');
-             }}
-             className="cursor-pointer rounded bg-emerald-400 px-3 py-1.5 text-xs font-black text-zinc-950 hover:bg-emerald-300 transition"
-           >
-             + Install Mod
-           </button>
-         )}
-       </div>
-     </div>
-   </div>
-
-   {/* Official Optional Mod Card: Zwift Bike & Wheel Advisor */}
-   <div className="rounded-xl border border-cyan-400/45 bg-black/40 p-3.5 space-y-2">
-     <div className="flex flex-wrap items-center justify-between gap-2">
-       <div>
-         <div className="flex items-center gap-2">
-           <span className="text-sm font-black text-white">{BIKE_ADVISOR_MOD_PACKAGE.name}</span>
-           <span className="rounded border border-cyan-400/50 bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-mono-tabular text-cyan-200">
-             v{BIKE_ADVISOR_MOD_PACKAGE.version}
-           </span>
-         </div>
-         <div className="text-[11px] text-zinc-300 mt-0.5">{BIKE_ADVISOR_MOD_PACKAGE.description}</div>
-       </div>
-       <div className="flex items-center gap-1.5">
-         {installedMods.some((m) => m.id === BIKE_ADVISOR_MOD_PACKAGE.id) ? (
-           <>
-             <button
-               type="button"
-               onClick={() => {
-                 toggleInstalledMod(BIKE_ADVISOR_MOD_PACKAGE.id);
-                 setInstalledMods(loadInstalledMods());
-               }}
-               className={`cursor-pointer rounded px-2.5 py-1.5 text-xs font-black ${
-                 installedMods.find((m) => m.id === BIKE_ADVISOR_MOD_PACKAGE.id)?.enabled
-                   ? 'bg-emerald-500/25 border border-emerald-400 text-emerald-200'
-                   : 'bg-zinc-800 border border-zinc-600 text-zinc-300'
-               }`}
-             >
-               {installedMods.find((m) => m.id === BIKE_ADVISOR_MOD_PACKAGE.id)?.enabled ? 'ENABLED' : 'DISABLED'}
-             </button>
-             <button
-               type="button"
-               onClick={() => { if (window.electronOverlay?.openPanel) { void window.electronOverlay.openPanel('bikeadvisor', false); } else { onTogglePanelFallback?.('bikeadvisor'); } }}
-               className="cursor-pointer rounded bg-pink-600 px-2.5 py-1.5 text-xs font-black text-white hover:bg-pink-500"
-             >
-               Open Mod
-             </button>
-             <button
-               type="button"
-               onClick={() => {
-                 uninstallInstalledMod(BIKE_ADVISOR_MOD_PACKAGE.id);
-                 setInstalledMods(loadInstalledMods());
-                 flash(true, 'Mod uninstalled.');
-               }}
-               className="cursor-pointer rounded border border-red-500/50 bg-red-950/50 px-2.5 py-1.5 text-xs font-bold text-red-300 hover:bg-red-900/60"
-             >
-               Uninstall
-             </button>
-           </>
-         ) : (
-           <button
-             type="button"
-             onClick={() => {
-               installModFromManifest(BIKE_ADVISOR_MOD_PACKAGE);
-               setInstalledMods(loadInstalledMods());
-               flash(true, 'Bike & Wheel Advisor installed! Open it from Panels -> Bike Advisor [MOD].');
-             }}
-             className="cursor-pointer rounded bg-emerald-400 px-3 py-1.5 text-xs font-black text-zinc-950 hover:bg-emerald-300 transition"
-           >
-             + Install Mod
-           </button>
-         )}
-       </div>
-     </div>
-   </div>
-
-   {/* Official Optional Mod Card: Workout Interval & Power Announcer */}
-   <div className="rounded-xl border border-violet-400/45 bg-black/40 p-3.5 space-y-2">
-     <div className="flex flex-wrap items-center justify-between gap-2">
-       <div>
-         <div className="flex items-center gap-2">
-           <span className="text-sm font-black text-white">{WORKOUT_INTERVAL_POWER_MOD_PACKAGE.name}</span>
-           <span className="rounded border border-violet-400/50 bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-mono-tabular text-violet-200">
-             v{WORKOUT_INTERVAL_POWER_MOD_PACKAGE.version}
-           </span>
-         </div>
-         <div className="text-[11px] text-zinc-300 mt-0.5">{WORKOUT_INTERVAL_POWER_MOD_PACKAGE.description}</div>
-       </div>
-       <div className="flex items-center gap-1.5">
-         {installedMods.some((m) => m.id === WORKOUT_INTERVAL_POWER_MOD_PACKAGE.id) ? (
-           <>
-             <button
-               type="button"
-               onClick={() => {
-                 toggleInstalledMod(WORKOUT_INTERVAL_POWER_MOD_PACKAGE.id);
-                 setInstalledMods(loadInstalledMods());
-               }}
-               className={`cursor-pointer rounded px-2.5 py-1.5 text-xs font-black ${
-                 installedMods.find((m) => m.id === WORKOUT_INTERVAL_POWER_MOD_PACKAGE.id)?.enabled
-                   ? 'bg-emerald-500/25 border border-emerald-400 text-emerald-200'
-                   : 'bg-zinc-800 border border-zinc-600 text-zinc-300'
-               }`}
-             >
-               {installedMods.find((m) => m.id === WORKOUT_INTERVAL_POWER_MOD_PACKAGE.id)?.enabled ? 'ENABLED' : 'DISABLED'}
-             </button>
-             <button
-               type="button"
-               onClick={() => { if (window.electronOverlay?.openPanel) { void window.electronOverlay.openPanel('workout', false); } else { onTogglePanelFallback?.('workout'); } }}
-               className="cursor-pointer rounded bg-pink-600 px-2.5 py-1.5 text-xs font-black text-white hover:bg-pink-500"
-             >
-               Open Mod
-             </button>
-             <button
-               type="button"
-               onClick={() => {
-                 uninstallInstalledMod(WORKOUT_INTERVAL_POWER_MOD_PACKAGE.id);
-                 setInstalledMods(loadInstalledMods());
-                 flash(true, 'Mod uninstalled.');
-               }}
-               className="cursor-pointer rounded border border-red-500/50 bg-red-950/50 px-2.5 py-1.5 text-xs font-bold text-red-300 hover:bg-red-900/60"
-             >
-               Uninstall
-             </button>
-           </>
-         ) : (
-           <button
-             type="button"
-             onClick={() => {
-               installModFromManifest(WORKOUT_INTERVAL_POWER_MOD_PACKAGE);
-               setInstalledMods(loadInstalledMods());
-               flash(true, 'Workout Interval & Power Announcer installed! Open it from Panels -> Workout Interval Announcer [MOD].');
-             }}
-             className="cursor-pointer rounded bg-emerald-400 px-3 py-1.5 text-xs font-black text-zinc-950 hover:bg-emerald-300 transition"
-           >
-             + Install Mod
-           </button>
-         )}
-       </div>
-     </div>
-   </div>
-
-   {installedMods.filter((m) => m.id !== BEACON_CHAT_MOD_PACKAGE.id && m.id !== KICKR_GEAR_MOD_PACKAGE.id && m.id !== BIKE_ADVISOR_MOD_PACKAGE.id && m.id !== WORKOUT_INTERVAL_POWER_MOD_PACKAGE.id).map((m) => (
-              <div key={m.id} className="flex items-center justify-between gap-2 rounded-lg border border-white/15 bg-black/35 p-3">
-                <div>
-                  <div className="font-bold text-white">{m.name} <span className="text-zinc-400">v{m.version}</span></div>
-                  <div className="text-[11px] text-zinc-400">{m.description}</div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => { uninstallInstalledMod(m.id); setInstalledMods(loadInstalledMods()); }}
-                  className="rounded border border-red-500/50 px-2.5 py-1 text-xs font-bold text-red-300"
-                >
-                  Uninstall
-                </button>
-              </div>
-            ))}
+                );
+              })
+            )}
           </div>
         )}
 
@@ -2515,8 +2325,8 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                   keys: 'Ctrl + Shift + L',
                   action: 'Toggle Click-Through Lock (pass clicks to Zwift)',
                 },
-                { keys: '↑ (Arrow Up)', action: 'Nudge Chase Gap +5 seconds' },
-                { keys: '↓ (Arrow Down)', action: 'Nudge Chase Gap -5 seconds' },
+                { keys: 'â†‘ (Arrow Up)', action: 'Nudge Chase Gap +5 seconds' },
+                { keys: 'â†“ (Arrow Down)', action: 'Nudge Chase Gap -5 seconds' },
                 { keys: 'Space', action: 'Pause / Resume Chase Timer' },
               ].map((hk) => (
                 <div
@@ -2578,7 +2388,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
 
       {/* Clean Brand Footer */}
       <div className="border-t border-white/10 bg-black/35 px-4 py-2 text-center text-[10px] text-white/60 tracking-wide">
-        Fudging Slacker Hud v{updateInfo?.currentVersion || '1.1.6'} &nbsp;·&nbsp; Standalone Zwift Telemetry &amp; Chase Overlay
+        Fudging Slacker Hud v{updateInfo?.currentVersion || '1.1.6'} &nbsp;Â·&nbsp; Standalone Zwift Telemetry &amp; Chase Overlay
       </div>
     </div>
   );
