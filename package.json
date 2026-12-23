@@ -1,6 +1,6 @@
 {
     "name":  "zwift-chase-api",
-    "version":  "1.3.2",
+    "version": "1.3.3",
     "private":  true,
     "description":  "Fudging Slackers Zwift telemetry API, live peloton relay, and F1-style chase race HUD",
     "scripts":  {
