@@ -230,11 +230,23 @@ jobs:
             sed -i 's/#[0-9A-Fa-f]\{6\}/#120616/g' "$BG_XML"
           fi
 
+      - name: Setup Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure Google Maven Central Mirror
+        working-directory: client/android
+        run: |
+          for f in build.gradle settings.gradle; do
+            if [ -f "$f" ]; then
+              sed -i 's|mavenCentral()|maven { url "https://googleapis.com" }\n        mavenCentral()|g' "$f"
+            fi
+          done
+
       - name: Build Android APK
         working-directory: client/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon --max-workers=2
           cp app/build/outputs/apk/debug/app-debug.apk Fudging-Slacker-Hud-Android.apk
 
       - name: Upload Android APK Artifact
@@ -267,3 +279,4 @@ jobs:
             release-artifacts/Fudging-Slacker-Hud-Linux/*.deb
             release-artifacts/Fudging-Slacker-Hud-Android/*.apk
             mods/*.fshud-mod.json
+            mods/*.zip
