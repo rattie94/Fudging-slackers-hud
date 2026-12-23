@@ -348,7 +348,7 @@ function ensureWindowsDesktopShortcut() {
       shell.writeShortcutLink(shortcutPath, 'create', {
         target: process.execPath,
         cwd: path.dirname(process.execPath),
-        description: 'Fudging Slacker Hud ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â Standalone Zwift Tactical & Chase Overlay',
+        description: 'Fudging Slacker Hud ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â Standalone Zwift Tactical & Chase Overlay',
         icon,
         iconIndex: 0,
       });
@@ -1075,7 +1075,7 @@ ipcMain.handle('overlay:sendZwiftChat', async (evt, text: string, openChatKey = 
   try {
     clipboard.writeText(msg);
     if (process.platform === 'win32') {
-      if (senderWin && !senderWin.isDestroyed()) { senderWin.setFocusable(false); senderWin.blur(); }
+      
       const keyChar = /^[a-z0-9]$/i.test(openChatKey) ? openChatKey.toUpperCase() : 'M';
       const b64Msg = Buffer.from(msg, 'utf8').toString('base64');
       const psScriptPath = path.join(os.tmpdir(), 'fs-zwift-chat-macro.ps1');
@@ -1100,7 +1100,7 @@ ipcMain.handle('overlay:sendZwiftChat', async (evt, text: string, openChatKey = 
           '  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);',
           '  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);',
           '  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);',
-          '  public static void FocusHwnd(IntPtr hWnd) { uint pid; uint fgT = GetWindowThreadProcessId(GetForegroundWindow(), out pid); uint curT = GetCurrentThreadId(); if (fgT != 0 && fgT != curT) AttachThreadInput(curT, fgT, true); ShowWindow(hWnd, 9); SetForegroundWindow(hWnd); if (fgT != 0 && fgT != curT) AttachThreadInput(curT, fgT, false); }',
+          '  public static void FocusHwnd(IntPtr hWnd) { TapKey(0x12, 20); uint pid; uint fgT = GetWindowThreadProcessId(GetForegroundWindow(), out pid); uint curT = GetCurrentThreadId(); if (fgT != 0 && fgT != curT) AttachThreadInput(curT, fgT, true); ShowWindow(hWnd, 9); SetForegroundWindow(hWnd); if (fgT != 0 && fgT != curT) AttachThreadInput(curT, fgT, false); }',
           '  public static void TapKey(ushort vk, int ms) { ushort sc = (ushort)MapVirtualKey(vk, 0); INPUT[] a = new INPUT[1]; a[0].type = 1; a[0].U.ki.wVk = vk; a[0].U.ki.wScan = sc; a[0].U.ki.dwFlags = 0; SendInput(1, a, Marshal.SizeOf(typeof(INPUT))); Thread.Sleep(ms); a[0].U.ki.dwFlags = 2; SendInput(1, a, Marshal.SizeOf(typeof(INPUT))); }',
           '  public static void QuickInput(string s) { foreach (char c in s) { INPUT[] p = new INPUT[2]; p[0].type = 1; p[0].U.ki.wScan = (ushort)c; p[0].U.ki.dwFlags = 4; p[1].type = 1; p[1].U.ki.wScan = (ushort)c; p[1].U.ki.dwFlags = 6; SendInput(2, p, Marshal.SizeOf(typeof(INPUT))); Thread.Sleep(5); } }',
           '}',
@@ -1111,8 +1111,8 @@ ipcMain.handle('overlay:sendZwiftChat', async (evt, text: string, openChatKey = 
           '$txt = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($B64Msg))',
           '[ZwiftDirectSender]::FocusHwnd($zw.MainWindowHandle); Start-Sleep -Milliseconds 180',
           '[ZwiftDirectSender]::TapKey($vkOpen, 110); Start-Sleep -Milliseconds 500',
-          '[ZwiftDirectSender]::QuickInput($txt); Start-Sleep -Milliseconds 160',
-          '[ZwiftDirectSender]::TapKey(0x0D, 110); Write-Output "OK"'
+          '[ZwiftDirectSender]::QuickInput($txt); Start-Sleep -Milliseconds 420',
+          '[ZwiftDirectSender]::TapKey(0x0D, 140); Start-Sleep -Milliseconds 120; Write-Output "OK"'
         ].join('\r\n');
         fs.writeFileSync(psScriptPath, inlinePs, 'utf8');
       }
@@ -1129,7 +1129,7 @@ ipcMain.handle('overlay:sendZwiftChat', async (evt, text: string, openChatKey = 
         child.on('close', () => resolve((out || errOut).trim()));
         child.on('error', (e) => resolve(`ERR:${e.message}`));
       });
-      if (senderWin && !senderWin.isDestroyed()) { senderWin.setFocusable(true); }
+      if (senderWin && !senderWin.isDestroyed()) { senderWin.setAlwaysOnTop(true, 'screen-saver'); senderWin.moveTop(); senderWin.showInactive(); }
       if (!result.startsWith('OK')) return { ok: false, error: result.replace(/^ERR:/, '') || 'Macro failed' };
       return { ok: true };
     }

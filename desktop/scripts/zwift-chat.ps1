@@ -59,6 +59,6 @@ Start-Sleep -Milliseconds 200
 [ZwiftDirectSender]::TapKey($vkOpen, 110)
 Start-Sleep -Milliseconds 500
 [ZwiftDirectSender]::QuickInput($txt)
-Start-Sleep -Milliseconds 160
+Start-Sleep -Milliseconds 350
 [ZwiftDirectSender]::TapKey(0x0D, 110)
 Write-Output "OK"

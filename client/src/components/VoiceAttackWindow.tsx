@@ -3,6 +3,8 @@ import { Mic, MicOff, Plus, Send, Settings, Trash2, Volume2, X } from 'lucide-re
 import type { ChaseTelemetry } from '../types';
 import { hexToRgba, usePanelTheme } from '../utils/panelTheme';
 import { HudInstructionsButton, HudTooltip } from './HudTooltip';
+import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
+import { PanelAppearanceBar } from './PanelAppearanceBar';
 
 export interface VoiceMacroCommand {
   id: string;
@@ -26,7 +28,7 @@ export const VoiceAttackWindow: React.FC<{
   onSendAction?: (action: 'nudge' | 'pause' | 'resume' | 'togglePause' | 'reset', deltaSec?: number) => Promise<void>;
   onClose?: () => void;
 }> = ({ telemetry, apiBase, standaloneWindow = false, onSendAction, onClose }) => {
-  const { theme, resetTheme } = usePanelTheme('voice', {
+  const { theme, updateTheme, resetTheme } = usePanelTheme('voice', {
     bgColor: '#120616',
     bgOpacity: 94,
     borderColor: '#ff1f8e',
@@ -36,6 +38,8 @@ export const VoiceAttackWindow: React.FC<{
     autoHideHeader: false,
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
+  const showBar = barOpen || settingsOpen;
   const [profileMap, setProfileMap] = useState<Record<string, VoiceMacroCommand[]>>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -65,7 +69,7 @@ export const VoiceAttackWindow: React.FC<{
   const [wakeWord, setWakeWord] = useState('');
   const [chatKey, setChatKey] = useState('m');
   const [speakConfirm, setSpeakConfirm] = useState(false);
-  const [lastStatus, setLastStatus] = useState('Ready — Click Edit or Guide to add chat cards, hotkeys & voice triggers');
+  const [lastStatus, setLastStatus] = useState('Ready ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â Click Edit or Guide to add chat cards, hotkeys & voice triggers');
   const [lastFiredId, setLastFiredId] = useState<string | null>(null);
   const [newProfileName, setNewProfileName] = useState('');
   const [newPhrase, setNewPhrase] = useState('');
@@ -74,7 +78,7 @@ export const VoiceAttackWindow: React.FC<{
   useEffect(() => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(profileMap)); } catch {} }, [profileMap]);  const fireMacro = useCallback(async (cmd: VoiceMacroCommand) => {
     setLastFiredId(cmd.id);
     setTimeout(() => setLastFiredId((cur) => (cur === cmd.id ? null : cur)), 1400);
-    setLastStatus(`Sent [${activeProfile} · ${cmd.phrase}]: "${cmd.sentence}"`);
+    setLastStatus(`Sent [${activeProfile} ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· ${cmd.phrase}]: "${cmd.sentence}"`);
     if (speakConfirm && 'speechSynthesis' in window) {
       try { window.speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(cmd.phrase); u.rate = 1.15; window.speechSynthesis.speak(u); } catch {}
     }
@@ -113,7 +117,7 @@ export const VoiceAttackWindow: React.FC<{
     if (!listening) return;
     const SR = (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown }).SpeechRecognition
       || (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition;
-    if (!SR) { setLastStatus('SpeechRecognition unavailable — use 1-click cards or hotkeys!'); setListening(false); return; }
+    if (!SR) { setLastStatus('SpeechRecognition unavailable ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â use 1-click cards or hotkeys!'); setListening(false); return; }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const rec = new SR() as any;
     rec.continuous = true; rec.interimResults = false; rec.lang = 'en-US';
@@ -141,7 +145,7 @@ export const VoiceAttackWindow: React.FC<{
   const noBg = theme.bgOpacity <= 1;
 
   return (
-    <div style={{ opacity: theme.windowOpacity, backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity), borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent', boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)' }} className={`rounded-2xl border p-3 text-white flex flex-col gap-2.5 ${standaloneWindow ? 'min-h-screen' : ''}`}>
+    <div style={{ opacity: theme.windowOpacity, backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity), borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent', boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)' }} className={`relative rounded-2xl border p-3 text-white flex flex-col gap-2.5 ${standaloneWindow ? 'h-screen overflow-hidden' : ''}`}>
       <div className="flex items-center justify-between gap-2 border-b border-pink-500/30 pb-2 drag-region">
         <div className="flex items-center gap-2"><img src="/fs-logo.png" alt="FS" className="h-5 w-5 object-contain" /><span className="text-xs font-black uppercase tracking-wider text-amber-300">Beacon Chat</span></div>
         <div className="flex items-center gap-1.5 no-drag">
@@ -198,83 +202,36 @@ export const VoiceAttackWindow: React.FC<{
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 flex-1 overflow-y-auto pr-0.5 no-drag">
           {visibleCommands.map((cmd) => {
             const isFired = lastFiredId === cmd.id;
-            const badgeCol = cmd.category === 'Sprints' ? 'border-amber-400/55 bg-amber-500/15 text-amber-300' : cmd.category === 'Promo' ? 'border-sky-400/50 bg-sky-500/15 text-sky-300' : 'border-pink-500/50 bg-pink-500/15 text-pink-300';
-            const fireMacro = useCallback(async (cmd: VoiceMacroCommand) => {
-    setLastFiredId(cmd.id);
-    setTimeout(() => setLastFiredId((cur) => (cur === cmd.id ? null : cur)), 1400);
-    setLastStatus(`Sent [${activeProfile} · ${cmd.phrase}]: "${cmd.sentence}"`);
-    if (speakConfirm && 'speechSynthesis' in window) {
-      try { window.speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(cmd.phrase); u.rate = 1.15; window.speechSynthesis.speak(u); } catch {}
-    }
-    if (window.electronOverlay?.sendZwiftChat) {
-      const res = await window.electronOverlay.sendZwiftChat(cmd.sentence, chatKey);
-      if (!res.ok) setLastStatus('Warning: ' + (res.error || 'Zwift not focused') + ' (Copied to clipboard)');
-    } else {
-      try { await navigator.clipboard.writeText(cmd.sentence); } catch {}
-    }
-    const base = (apiBase || window.location.origin).replace(/\/$/, '');
-    void fetch(`${base}/api/squad/room`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ callout: cmd.sentence }) }).catch(() => {});
-  }, [activeProfile, apiBase, chatKey, speakConfirm]);
-
-  const handleHeardText = useCallback((rawTranscript: string) => {
-    const clean = rawTranscript.trim().toLowerCase();
-    if (!clean) return;
-    const wk = wakeWord.trim().toLowerCase();
-    let spoken = clean;
-    if (wk) { if (!clean.includes(wk)) return; spoken = clean.slice(clean.indexOf(wk) + wk.length).trim(); }
-    setLastStatus(`Heard: "${rawTranscript}"`);
-    if (spoken.includes('rotate') || spoken.includes('pull done')) {
-      const base = (apiBase || window.location.origin).replace(/\/$/, '');
-      void fetch(`${base}/api/ttt/config`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'rotate' }) });
-      return;
-    }
-    if (spoken.includes('pause timer')) { void onSendAction?.('pause'); return; }
-    if (spoken.includes('resume timer') || spoken.includes('start timer')) { void onSendAction?.('resume'); return; }
-    const matched = commands.find((c) => c.voiceEnabled && c.phrase.trim() && (spoken === c.phrase.toLowerCase() || spoken.includes(c.phrase.toLowerCase())));
-    if (matched) void fireMacro(matched);
-  }, [wakeWord, apiBase, onSendAction, commands, fireMacro]);
-
-  const heardRef = useRef(handleHeardText);
-  heardRef.current = handleHeardText;
-
-  useEffect(() => {
-    if (!listening) return;
-    const SR = (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown }).SpeechRecognition
-      || (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition;
-    if (!SR) { setLastStatus('SpeechRecognition unavailable — use 1-click cards or hotkeys!'); setListening(false); return; }
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const rec = new SR() as any;
-    rec.continuous = true; rec.interimResults = false; rec.lang = 'en-US';
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    rec.onresult = (ev: any) => { const txt = ev.results?.[ev.results.length - 1]?.[0]?.transcript; if (txt) heardRef.current(String(txt)); };
-    rec.onerror = () => {};
-    rec.onend = () => { if (listening) { try { rec.start(); } catch {} } };
-    try { rec.start(); } catch {}
-    return () => { try { rec.onend = null; rec.stop(); } catch {} };
-  }, [listening]);
-
-  useEffect(() => {
-    const onKey = (ev: KeyboardEvent) => {
-      const t = ev.target as HTMLElement | null;
-      if (t?.tagName === 'INPUT' || t?.tagName === 'TEXTAREA' || t?.tagName === 'SELECT') return;
-      if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
-      const hit = commands.find((c) => c.shortcut.trim().toUpperCase() === ev.key.toUpperCase());
-      if (hit) { ev.preventDefault(); void fireMacro(hit); }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [commands, fireMacro]);
-
-  const visibleCommands = useMemo(() => (catFilter === 'All' ? commands : commands.filter((c) => c.category === catFilter)), [commands, catFilter]);
-  const noBg = theme.bgOpacity <= 1;
-
-  return (
-              <HudTooltip key={cmd.id} tip={`Click, press [${cmd.shortcut || 'none'}], or say "${cmd.phrase}" to send into Zwift chat`}>
-                <button type="button" onClick={() => void fireMacro(cmd)} className={`w-full group cursor-pointer rounded-xl border p-2.5 text-left transition flex flex-col justify-between gap-1.5 ${isFired ? 'border-emerald-400 bg-emerald-500/30 scale-[0.98]' : 'border-pink-500/35 bg-gradient-to-br from-[#1d0b28]/90 to-[#110718]/90 hover:border-amber-400'}`}>
-                  <div className="flex items-center justify-between gap-1"><span className="text-xs font-black uppercase tracking-wide text-white group-hover:text-amber-300 truncate">{cmd.phrase}</span><div className="flex items-center gap-1 shrink-0">{cmd.shortcut && <kbd className={`rounded border px-1.5 py-0.5 text-[9px] font-mono-tabular font-black ${badgeCol}`}>{cmd.shortcut}</kbd>}<Send className="h-3 w-3 text-pink-400 group-hover:text-amber-300" /></div></div>
-                  <div className="text-[10.5px] leading-snug text-zinc-300 line-clamp-2">{cmd.sentence}</div>
-                </button>
-              </HudTooltip>
+            const badgeCol =
+              cmd.category === 'Sprints'
+                ? 'border-amber-400/55 bg-amber-500/15 text-amber-300'
+                : cmd.category === 'Promo'
+                  ? 'border-sky-400/50 bg-sky-500/15 text-sky-300'
+                  : 'border-pink-500/50 bg-pink-500/15 text-pink-300';
+            return (
+              <button
+                key={cmd.id}
+                type="button"
+                onClick={() => void fireMacro(cmd)}
+                className={`cursor-pointer group flex flex-col justify-between rounded-xl border p-2.5 text-left transition ${
+                  isFired
+                    ? 'border-emerald-400 bg-emerald-500/25 shadow-[0_0_16px_rgba(52,211,153,0.4)]'
+                    : 'border-white/15 bg-black/50 hover:border-pink-400 hover:bg-pink-500/15'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1.5 w-full">
+                  <span className={`rounded border px-1.5 py-0.5 text-[9px] font-black uppercase ${badgeCol}`}>
+                    {cmd.category}
+                  </span>
+                  {cmd.shortcut && (
+                    <kbd className="rounded border border-amber-400/50 bg-black/70 px-1.5 py-0.5 font-mono-tabular text-[10px] font-black text-amber-300">
+                      {cmd.shortcut}
+                    </kbd>
+                  )}
+                </div>
+                <div className="mt-1.5 text-xs font-black text-white group-hover:text-amber-200">{cmd.phrase}</div>
+                <div className="mt-0.5 text-[10.5px] text-zinc-300 line-clamp-2">{cmd.sentence}</div>
+              </button>
             );
           })}
         </div>
@@ -299,9 +256,11 @@ export const VoiceAttackWindow: React.FC<{
           <div className="max-h-24 overflow-y-auto space-y-1 pt-1">
             {commands.map((c) => (<div key={c.id} className="flex items-center justify-between gap-2 rounded bg-black/45 px-2 py-1 text-[10px]"><span className="font-bold text-amber-300 shrink-0">{c.phrase} [{c.shortcut || '-'}]</span><span className="text-zinc-400 truncate flex-1">{c.sentence}</span><button type="button" onClick={() => setCommands((prev) => prev.filter((x) => x.id !== c.id))} className="text-zinc-500 hover:text-red-400"><Trash2 className="h-3 w-3" /></button></div>))}
           </div>
+          <PanelAppearanceBar theme={theme} onChange={updateTheme} onReset={resetTheme} />
           <div className="flex justify-end"><button type="button" onClick={() => { setProfileMap(DEFAULT_PROFILES); setActiveProfile('Profile 1'); resetTheme(); }} className="text-[10px] text-pink-300 underline">Clear All Profiles ({telemetry.watching.fullName.split(' ')[0]})</button></div>
         </div>
       )}
+      <CornerResizeGrip standaloneWindow={standaloneWindow} visible={showBar} />
     </div>
   );
 };
