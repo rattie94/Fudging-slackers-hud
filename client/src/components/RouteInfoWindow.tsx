@@ -517,7 +517,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   // verticalExaggeration lowers the minimum flat-road Y floor so flat routes look bolder while real climbs stay 100% proportional!
   const altSpan = Math.max(0, rawMaxAlt - minAlt);
   const hillBoost = Math.max(0.4, Math.min(3.5, settings.verticalExaggeration || 1.65));
-  const minFloorSpan = isZoomedView ? 6 : Math.max(10, (settings.yAxisMin * 0.35) / hillBoost);
+  const minFloorSpan = isZoomedView ? 120 : 200;
   const rawScaleRange = Math.max(altSpan, minFloorSpan);
   const roadAltAtRider = interpolateAlt(pts, riddenKm);
   const currentAlt = route.currentAltM ?? roadAltAtRider;
@@ -851,42 +851,71 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
   // Top-left text: cleanly auto-hide Next Sprint banner when far away (configurable in Settings!)
   const leadInRemKm = hasLeadIn && riddenKm < leadInKm ? leadInKm - riddenKm : 0;
+  const lapRemKm = Math.max(0, rawTotalKm - riddenKm);
+  const lapFinishTarget =
+    settings.showAllArches &&
+    lapRemKm > 0.01 &&
+    (!activeTarget || (!activeTarget.inSegment && lapRemKm * 1000 < activeTarget.distanceToStartM))
+      ? {
+          name: 'Lap Finish',
+          inSegment: false,
+          distanceToStartM: Math.round(lapRemKm * 1000),
+          distanceRemainingM: 0,
+          lengthM: 0,
+          countdownSec:
+            telemetry.watching.state.speed > 2
+              ? Math.round((lapRemKm * 1000) / (telemetry.watching.state.speed / 3.6))
+              : null,
+        }
+      : null;
+  const displayTarget = lapFinishTarget ?? activeTarget;
   const targetAheadM =
-    activeTarget && !activeTarget.inSegment ? activeTarget.distanceToStartM : Infinity;
+    displayTarget && !displayTarget.inSegment ? displayTarget.distanceToStartM : Infinity;
   const withinAutoHide =
-    Boolean(activeTarget) &&
-    (activeTarget!.inSegment ||
+    Boolean(displayTarget) &&
+    (settings.showAllArches ||
+      displayTarget!.inSegment ||
       settings.nextSegmentAutoHideM <= 0 ||
       targetAheadM <= settings.nextSegmentAutoHideM);
 
   let leftFieldText: string | null = null;
   if (
     settings.nextSegmentData &&
-    activeTarget &&
-    withinAutoHide &&
-    (activeTarget.inSegment || leadInRemKm <= 0 || targetAheadM / 1000 <= leadInRemKm + 0.05)
+    displayTarget &&
+    withinAutoHide
   ) {
     const etaStr =
-      activeTarget.countdownSec !== null && activeTarget.countdownSec > 0
-        ? activeTarget.countdownSec >= 60
-          ? ` (${Math.floor(activeTarget.countdownSec / 60)}m ${String(activeTarget.countdownSec % 60).padStart(2, '0')}s)`
-          : ` (${activeTarget.countdownSec}s)`
+      displayTarget.countdownSec !== null && displayTarget.countdownSec > 0
+        ? displayTarget.countdownSec >= 60
+          ? ` (${Math.floor(displayTarget.countdownSec / 60)}m ${String(displayTarget.countdownSec % 60).padStart(2, '0')}s)`
+          : ` (${displayTarget.countdownSec}s)`
         : '';
-    if (activeTarget.inSegment) {
-      const remKm = (activeTarget.distanceRemainingM ?? 0) / 1000;
-      leftFieldText = `ACTIVE · ${activeTarget.name}: ${fmtKm(remKm)}${unitDist} left${etaStr}`;
+    if (displayTarget.inSegment) {
+      const remKm = (displayTarget.distanceRemainingM ?? 0) / 1000;
+      leftFieldText = `ACTIVE · ${displayTarget.name}: ${fmtKm(remKm)}${unitDist} left${etaStr} · ${Math.round(telemetry.watching.state.power || 0)}W`;
     } else if (settings.includeDistanceToEnd) {
-      const startKm = activeTarget.distanceToStartM / 1000;
-      const endKm = (activeTarget.distanceToStartM + activeTarget.lengthM) / 1000;
-      leftFieldText = `${activeTarget.name}: ${fmtKm(startKm)} / ${fmtKm(endKm)}${unitDist}${etaStr}`;
+      const startKm = displayTarget.distanceToStartM / 1000;
+      const endKm = (displayTarget.distanceToStartM + displayTarget.lengthM) / 1000;
+      leftFieldText = `${displayTarget.name}: ${fmtKm(startKm)} / ${fmtKm(endKm)}${unitDist}${etaStr}`;
     } else {
-      const startKm = activeTarget.distanceToStartM / 1000;
-      leftFieldText = `${activeTarget.name}: ${fmtKm(startKm)}${unitDist}${etaStr}`;
+      const startKm = displayTarget.distanceToStartM / 1000;
+      leftFieldText = `${displayTarget.name}: ${fmtKm(startKm)}${unitDist}${etaStr}`;
     }
   } else if (leadInRemKm > 0.01) {
     leftFieldText = `Lead-In → Start Banner: ${fmtKm(leadInRemKm)}${unitDist}`;
   } else if (settings.showRouteBannerWhenIdle) {
-    leftFieldText = `${route.routeName}: ${fmtKm(Math.max(0, rawTotalKm - riddenKm))}${unitDist}`;
+    if (settings.nextSegmentData && displayTarget) {
+      const startKm = displayTarget.distanceToStartM / 1000;
+      const etaStr =
+        displayTarget.countdownSec !== null && displayTarget.countdownSec > 0
+          ? displayTarget.countdownSec >= 60
+            ? ` (${Math.floor(displayTarget.countdownSec / 60)}m ${String(displayTarget.countdownSec % 60).padStart(2, '0')}s)`
+            : ` (${displayTarget.countdownSec}s)`
+          : '';
+      leftFieldText = `${route.routeName} · ${displayTarget.name}: ${fmtKm(startKm)}${unitDist}${etaStr}`;
+    } else {
+      leftFieldText = `${route.routeName}: ${fmtKm(rawTotalKm)}${unitDist}`;
+    }
   }
 
   const labelFontPx = Math.max(8, Math.round(11 * (0.65 + settings.fontScale * 0.7)));
@@ -946,7 +975,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
           0,
           Math.min(
             100,
-            ((activeTarget.distanceRemainingM ?? 0) / Math.max(1, activeTarget.lengthM)) * 100
+            ((displayTarget!.distanceRemainingM ?? 0) / Math.max(1, displayTarget!.lengthM)) * 100
           )
         )
       : 0;
@@ -1290,7 +1319,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
               {settings.showCurrentAltitude && (
                 <span className="text-sky-300 text-xs mr-1">{fmtElevM(currentAlt)}</span>
               )}
-              <span>{route.gradePct.toFixed(1)}%</span>
+              <span>{Math.round(route.gradePct)}%</span>
               <svg viewBox="0 0 18 14" className="h-3.5 w-4 fill-current opacity-90">
                 <path d="M1 12 L16 3 L16 12 Z" />
               </svg>
@@ -1320,12 +1349,12 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
           {/* Crisp Unstretched Segment Labels with Horizontal Collision Avoidance */}
           {(() => {
-            const placedPcts: number[] = [];
+            const placedPcts: number[] = []; const placedNames = new Set<string>(); const MIN_LABEL_SEP_PCT = 14;
             return visibleSegments.map((seg) => {
               if (seg.toKm < viewStartKm || seg.fromKm > viewEndKm) return null;
               const leftPct = toFrac(seg.fromKm) * 100;
               // Skip overcrowded labels within 2.2% width of an already-placed label
-              if (placedPcts.some((p) => Math.abs(p - leftPct) < 2.2)) return null;
+              if (placedNames.has(seg.name) || placedPcts.some((p) => Math.abs(p - leftPct) < 3.0)) return null; placedNames.add(seg.name);
               placedPcts.push(leftPct);
               const isVertical =
                 settings.segmentTextDirection === 'Up' || settings.segmentTextDirection === 'Down';
@@ -1396,7 +1425,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
               <span>🏁 PEN</span>
             </div>
           )}
-          {hasLeadIn && leadInKm >= viewStartKm && leadInKm <= viewEndKm && (
+          {(route.currentLap ?? 1) <= 1 && hasLeadIn && leadInKm >= viewStartKm && leadInKm <= viewEndKm && (
             <div
               style={{
                 left: `${Math.min(84, Math.max(12, toFrac(leadInKm) * 100))}%`,
@@ -2531,7 +2560,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             </label>
 
             <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
-              <span className="font-semibold">Show all arches:</span>
+              <span className="font-semibold">Show all banners:</span>
               <input
                 type="checkbox"
                 checked={settings.showAllArches}

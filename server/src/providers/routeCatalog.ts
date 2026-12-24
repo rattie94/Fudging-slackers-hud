@@ -1,3 +1,4 @@
+import { zwiftRoadGraph } from './zwiftRoadGraph.js';
 import { routes, segments } from 'zwift-data';
 import { routes as routeStreams, segments as segmentStreams } from 'zwift-data/streams';
 import type { RouteElevationPoint, RouteSegmentInfo } from '../types.js';
@@ -1302,6 +1303,30 @@ export interface ZwiftRouteCatalogItem {
 
 let cachedCatalog: ZwiftRouteCatalogItem[] | null = null;
 
+function preferRoadGraphData(route: ResolvedZwiftRoute): ResolvedZwiftRoute {
+  const graphRoute = zwiftRoadGraph.resolveRoute({
+    id: route.id,
+    name: route.name,
+    worldSlug: resolveWorldSlugHint(route.world) ?? undefined,
+  });
+  if (!graphRoute) return route;
+  return {
+    ...route,
+    totalKm: graphRoute.lapKm,
+    leadInKm: graphRoute.leadInKm,
+    leadInFreeRideKm: graphRoute.leadInFreeRideKm,
+    leadInElevationM: graphRoute.leadInElevationM,
+    leadInElevationFreeRideM: graphRoute.leadInElevationFreeRideM,
+    elevationM: graphRoute.elevationM,
+    lap: graphRoute.lap,
+    segments: graphRoute.lapSegments,
+    leadInSegments: graphRoute.leadInSegments,
+    leadInProfile: graphRoute.leadInProfile,
+    baselineProfile: graphRoute.lapProfile,
+    gpsTrack: graphRoute.gpsTrack,
+  };
+}
+
 export function listAllZwiftRoutes(): ZwiftRouteCatalogItem[] {
   if (cachedCatalog) return cachedCatalog;
   const cyclingOnly = routes.filter((r) => Boolean(r.name) && isCyclingRoute(r));
@@ -1357,6 +1382,7 @@ export function findZwiftRoute(query: {
     const poolsToTry = worldSlug && worldPool.length > 0 ? [worldPool, pool] : [pool];
 
     for (const p of poolsToTry) {
+
       // Exact normalized name match (respecting forward vs reverse)
       const exact = p.find(
         (r) =>
@@ -1440,7 +1466,7 @@ export function findZwiftRoute(query: {
   // Fallback to recent/event-only EXTRA_ZWIFT_ROUTES if not yet in zwift-data
   if (!match) {
     if (exactExtra) {
-      return {
+      return preferRoadGraphData({
         id: exactExtra.id,
         name: exactExtra.name,
         world: WORLD_DISPLAY[exactExtra.world] || exactExtra.world,
@@ -1457,7 +1483,7 @@ export function findZwiftRoute(query: {
           exactExtra.elevation,
           exactExtra.segments
         ),
-      };
+      });
     }
     return null;
   }
@@ -1556,7 +1582,7 @@ export function findZwiftRoute(query: {
     ? buildGpsTrackFromStream(match.slug, totalKm, leadInKm, includesLeadIn)
     : undefined;
 
-  return {
+  return preferRoadGraphData({
     id: match.id ?? 0,
     name: match.name,
     world: WORLD_DISPLAY[match.world] || match.world,
@@ -1577,5 +1603,5 @@ export function findZwiftRoute(query: {
     baselineProfile:
       realProfile?.lapProfile ?? buildBaselineProfile(totalKm, elevationM, allSegments),
     gpsTrack,
-  };
+  });
 }

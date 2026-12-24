@@ -112,7 +112,7 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
   const showBar = barOpen || settingsOpen;
 
   const positionedRiders = useMemo(() => {
-    const MIN_GAP_PX = 62, MAX_SPAN_PX = 285, PX_PER_METER = 18;
+    const MIN_GAP_PX = 76, MAX_SPAN_PX = 350, PX_PER_METER = 20;
     const getSignedM = (r: FsNearbyRider, fallbackSign: number): number => {
       if (r.gapMeters !== undefined && r.gapMeters !== 0) return r.gapMeters;
       if (r.gapSec !== 0) return -r.gapSec * refSpeedMps;

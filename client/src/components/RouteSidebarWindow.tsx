@@ -304,14 +304,14 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
               <div className="flex justify-between">
                 <span className="text-pink-100/75">Current grade</span>
                 <span className="font-bold">
-                  {rt.gradePct >= 0 ? `+${rt.gradePct.toFixed(1)}%` : `${rt.gradePct.toFixed(1)}%`}
+                  {rt.gradePct >= 0 ? `+${Math.round(rt.gradePct)}%` : `${Math.round(rt.gradePct)}%`}
                 </span>
               </div>
             </>
           ) : (
             <div className="text-center text-white/65 py-1">
               {rt.worldName} · Grade{' '}
-              {rt.gradePct >= 0 ? `+${rt.gradePct.toFixed(1)}%` : `${rt.gradePct.toFixed(1)}%`}
+              {rt.gradePct >= 0 ? `+${Math.round(rt.gradePct)}%` : `${Math.round(rt.gradePct)}%`}
             </div>
           )}
         </div>

@@ -11,16 +11,18 @@ import { NetSyncProvider } from './providers/netSync.js';
 import { LocalStore } from './storage/store.js';
 import { FudgingSlackersWsHub } from './ws/hub.js';
 import { createApiRouter } from './routes/api.js';
+import { zwiftRoadGraph } from './providers/zwiftRoadGraph.js';
 
 export interface StartedServer {
   port: number;
   close: () => Promise<void>;
 }
 
-export function startApiServer(options?: {
+export async function startApiServer(options?: {
   port?: number;
   staticClientDir?: string;
 }): Promise<StartedServer> {
+  await zwiftRoadGraph.ensureLoaded();
   const PORT = options?.port ?? Number(process.env.PORT ?? 1080);
 
   const app = express();

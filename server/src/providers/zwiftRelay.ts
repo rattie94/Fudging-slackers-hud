@@ -1025,7 +1025,7 @@ export class ZwiftGameRelay {
 
   private pruneStaleStates(now = Date.now()) {
     for (const [id, entry] of this.liveStates.entries()) {
-      if (now - entry.receivedAt > 20_000) {
+      if (now - entry.receivedAt > 5_000) {
         this.liveStates.delete(id);
       }
     }

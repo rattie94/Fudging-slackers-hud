@@ -1,4 +1,6 @@
 export interface DecodedPlayerState {
+  routeCheckpointIndex?: number;
+  routeId?: number;
   id?: number;
   worldTime?: number;
   distance?: number;
@@ -1024,7 +1026,7 @@ export function decodePlayerState(buf: Uint8Array): DecodedPlayerState {
           break;
         case 20: {
           // aux3: bits 8..15 = road_id, bits 0..3 = active Power-Up enum (15 = none)
-          out.roadId = (num >>> 8) & 0xff;
+          out.roadId = (num >>> 8) & 0xffff;
           const puCode = num & 0x0f;
           if (num > 0 && puCode !== 15) {
             if (puCode === 0 && num >= 256) out.activePowerUp = 'feather';
@@ -1057,6 +1059,12 @@ export function decodePlayerState(buf: Uint8Array): DecodedPlayerState {
           break;
         case 35:
           out.courseId = num;
+          break;
+        case 36:
+          out.routeCheckpointIndex = num;
+          break;
+        case 39:
+          out.routeId = num;
           break;
       }
     } else if (wireType === 1) {

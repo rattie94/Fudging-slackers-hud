@@ -1542,9 +1542,10 @@ export class ChaseEngine {
 
     this.routeMeta.currentLap = cleanLap;
     if (this.routeMeta.lapProfile.length > 0) {
+      const lapSegsAdjusted = this.routeMeta.lapSegments;
       const built = buildRouteWithLeadIn(
         this.routeMeta.lapProfile,
-        this.routeMeta.lapSegments,
+        lapSegsAdjusted,
         wantLeadIn ? desiredLeadIn : 0,
         wantLeadIn ? this.routeMeta.activeLeadInElevM : 0,
         wantLeadIn ? this.routeMeta.leadInEndSegments : [],
@@ -1601,9 +1602,10 @@ export class ChaseEngine {
     const wantLeadIn =
       this.routeMeta.currentLap <= 1 && (this.routeMeta.activeLeadInKm ?? 0) >= 0.05;
     if (this.routeMeta.lapProfile.length > 0) {
+      const lapSegsAdjusted = this.routeMeta.lapSegments;
       const built = buildRouteWithLeadIn(
         this.routeMeta.lapProfile,
-        this.routeMeta.lapSegments,
+        lapSegsAdjusted,
         wantLeadIn ? this.routeMeta.activeLeadInKm : 0,
         wantLeadIn ? this.routeMeta.activeLeadInElevM : 0,
         wantLeadIn ? this.routeMeta.leadInEndSegments : [],
@@ -2117,8 +2119,8 @@ export class ChaseEngine {
         this.routeMeta.routeProgressKm !== null
           ? this.sampleProfileGrade(this.routeMeta.routeProgressKm)
           : null;
-      const blendedRaw = profGrade !== null ? rawGrade * 0.65 + profGrade * 0.35 : rawGrade;
-      const smoothed = Number((this.routeMeta.gradePct * 0.35 + blendedRaw * 0.65).toFixed(1));
+      const blendedRaw = rawGrade;
+      const smoothed = Number((this.routeMeta.gradePct * 0.15 + blendedRaw * 0.85).toFixed(1));
       const finalGrade = Math.abs(smoothed) < 0.3 ? 0 : smoothed;
       this.routeMeta.gradePct = finalGrade;
       this.watching.state.grade = finalGrade;
@@ -3017,11 +3019,16 @@ export class ChaseEngine {
   private buildRouteTelemetry(): RouteTelemetry {
     const profileEndKm =
       this.routeMeta.elevationProfile[this.routeMeta.elevationProfile.length - 1]?.km;
-    const totalKm = Math.max(
+    const isLap2OrLater = this.routeMeta.currentLap >= 2;
+    const effectiveTotalKm =
+      isLap2OrLater && (this.routeMeta.lapKm || 0) > 0
+        ? this.routeMeta.lapKm
+        : this.config.courseTotalKm;
+    const totalKm = isLap2OrLater && effectiveTotalKm > 0 ? effectiveTotalKm : Math.max(
       0.1,
       this.routeMeta.routeProgressTotalKm ??
         profileEndKm ??
-        this.config.courseTotalKm
+        effectiveTotalKm
     );
     const riddenKm = Math.max(
       0,
@@ -3052,7 +3059,7 @@ export class ChaseEngine {
     if (
       this.status.source !== 'simulator' &&
       this.lastAltUpdateMs > 0 &&
-      Date.now() - this.lastAltUpdateMs > 2500
+      Date.now() - this.lastAltUpdateMs > 15000
     ) {
       const profGrade = this.sampleProfileGrade(riddenKm);
       if (profGrade !== null) {
