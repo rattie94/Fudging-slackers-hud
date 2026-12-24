@@ -893,7 +893,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
     if (displayTarget.inSegment) {
       const remKm = (displayTarget.distanceRemainingM ?? 0) / 1000;
       leftFieldText = `ACTIVE · ${displayTarget.name}: ${fmtKm(remKm)}${unitDist} left${etaStr} · ${Math.round(telemetry.watching.state.power || 0)}W`;
-    } else if (settings.includeDistanceToEnd) {
+    } else if (settings.includeDistanceToEnd && displayTarget.lengthM > 0) {
       const startKm = displayTarget.distanceToStartM / 1000;
       const endKm = (displayTarget.distanceToStartM + displayTarget.lengthM) / 1000;
       leftFieldText = `${displayTarget.name}: ${fmtKm(startKm)} / ${fmtKm(endKm)}${unitDist}${etaStr}`;
@@ -912,9 +912,9 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             ? ` (${Math.floor(displayTarget.countdownSec / 60)}m ${String(displayTarget.countdownSec % 60).padStart(2, '0')}s)`
             : ` (${displayTarget.countdownSec}s)`
           : '';
-      leftFieldText = `${route.routeName} · ${displayTarget.name}: ${fmtKm(startKm)}${unitDist}${etaStr}`;
+      leftFieldText = `${displayTarget.name}: ${fmtKm(startKm)}${unitDist}${etaStr}`;
     } else {
-      leftFieldText = `${route.routeName}: ${fmtKm(rawTotalKm)}${unitDist}`;
+      leftFieldText = null;
     }
   }
 
@@ -1349,7 +1349,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
           {/* Crisp Unstretched Segment Labels with Horizontal Collision Avoidance */}
           {(() => {
-            const placedPcts: number[] = []; const placedNames = new Set<string>(); const MIN_LABEL_SEP_PCT = 14;
+            const placedPcts: number[] = []; const placedNames = new Set<string>(); const MIN_LABEL_SEP_PCT = 22;
             return visibleSegments.map((seg) => {
               if (seg.toKm < viewStartKm || seg.fromKm > viewEndKm) return null;
               const leftPct = toFrac(seg.fromKm) * 100;

@@ -24,6 +24,10 @@ import type {
   TimingRow,
   TttState,
 } from '../types.js';
+import {
+  isNearbyFeedFresh,
+  type NearbyFeedKind,
+} from './nearbyFeed.js';
 
 export const DEFAULT_CHASE_CONFIG: ChaseConfig = {
   chaserPen: 'PEN C',
@@ -427,6 +431,8 @@ export class ChaseEngine {
   private config: ChaseConfig;
   private groups: FsGroup[] = [];
   private nearby: FsNearbyRider[] = [];
+  private nearbyFeedKind: NearbyFeedKind = 'live';
+  private nearbyUpdatedAt = 0;
   private peloton: PelotonSummary | null = null;
   private chatMessages: ChatMessage[] = [];
   private routeMeta: {
@@ -1464,8 +1470,32 @@ export class ChaseEngine {
     this.groups = groups;
   }
 
-  public setNearby(riders: FsNearbyRider[]) {
+  public setNearby(
+    riders: FsNearbyRider[],
+    feedKind: NearbyFeedKind = 'live',
+    updatedAt = Date.now()
+  ) {
     this.nearby = riders;
+    this.nearbyFeedKind = feedKind;
+    this.nearbyUpdatedAt = updatedAt;
+    if (feedKind === 'snapshot') this.peloton = null;
+  }
+
+  private getNearbyForDisplay(now: number): FsNearbyRider[] {
+    if (isNearbyFeedFresh(this.nearbyFeedKind, this.nearbyUpdatedAt, now)) {
+      return this.nearby;
+    }
+    return this.status.source === 'simulator' ? this.buildSimulatedNearby() : [];
+  }
+
+  private getNearbyForTactics(now: number): FsNearbyRider[] {
+    if (
+      this.nearbyFeedKind === 'live' &&
+      isNearbyFeedFresh('live', this.nearbyUpdatedAt, now)
+    ) {
+      return this.nearby;
+    }
+    return this.status.source === 'simulator' ? this.buildSimulatedNearby() : [];
   }
 
   public setPeloton(summary: PelotonSummary) {
@@ -2530,12 +2560,7 @@ export class ChaseEngine {
     }
 
     // 4. Live Attack & Split Detection + TTT Pull Tracking
-    const activeNearby =
-      this.nearby.length > 0
-        ? this.nearby
-        : this.status.source === 'simulator'
-          ? this.buildSimulatedNearby()
-          : [];
+    const activeNearby = this.getNearbyForTactics(now);
     const speedMps = Math.max(5, (this.watching.state.speed || 32) / 3.6);
     const others = activeNearby
       .filter((r) => !r.isWatching)
@@ -3145,12 +3170,15 @@ export class ChaseEngine {
       };
     });
 
-    const activeNearby =
-      this.nearby.length > 0
-        ? this.nearby
-        : this.status.source === 'simulator'
-          ? this.buildSimulatedNearby()
-          : [];
+    const activeNearby = this.getNearbyForDisplay(nowMs);
+    const tacticalNearby = this.getNearbyForTactics(nowMs);
+    const currentPeloton = isNearbyFeedFresh(
+      this.nearbyFeedKind,
+      this.nearbyUpdatedAt,
+      nowMs
+    )
+      ? this.peloton
+      : null;
 
     return {
       timestamp: Date.now(),
@@ -3165,7 +3193,7 @@ export class ChaseEngine {
       watching: this.watching,
       groups: sortedGroups,
       nearby: activeNearby,
-      peloton: this.peloton ?? {
+      peloton: currentPeloton ?? {
         totalNearby: activeNearby.length,
         aheadCount: activeNearby.filter((r) => !r.isWatching && r.gapSec < 0).length,
         behindCount: activeNearby.filter((r) => !r.isWatching && r.gapSec > 0).length,
@@ -3177,8 +3205,8 @@ export class ChaseEngine {
       route: this.buildRouteTelemetry(),
       roster: [...this.roster],
       matchup: { ...this.matchup },
-      tactical: this.buildTacticalTelemetry(activeNearby),
-      ttt: this.buildTttState(activeNearby),
+      tactical: this.buildTacticalTelemetry(tacticalNearby),
+      ttt: this.buildTttState(tacticalNearby),
       squad: {
         roomCode: this.squadRoomCode,
         members: Array.from(this.squadMembers.values()).sort((a, b) => a.gapSec - b.gapSec),

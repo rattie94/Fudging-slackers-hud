@@ -12,6 +12,12 @@ import type {
 import { decodePlayerState, type DecodedPlayerState } from './zwiftProto.js';
 import { ZwiftGameRelay, type ZwiftRelayStatus } from './zwiftRelay.js';
 import { findZwiftRoute } from './routeCatalog.js';
+import { resolveAutoWatchTarget } from './autoWatchTarget.js';
+import {
+  LIVE_NEARBY_FEED_MAX_AGE_MS,
+  selectRestNearbyFallback,
+  shouldPollRestNearby,
+} from '../chase/nearbyFeed.js';
 
 const ZWIFT_AUTH_URL =
   'https://secure.zwift.com/auth/realms/zwift/protocol/openid-connect/token';
@@ -93,6 +99,10 @@ export class ZwiftApiProvider {
   private lastHysteresisWatchId: number | null = null;
   private gameRelay: ZwiftGameRelay;
   private lastRelayBroadcastTs = 0;
+  private lastRelayNearbyCount = 0;
+  private lastRestNearbyPollAt = 0;
+  private lastRestNearbyFetchedAt = 0;
+  private lastRestNearbyRiders: FsNearbyRider[] = [];
   private worldCountCache = new Map<number, { count: number; fetchedAt: number }>();
   private lastWatchedPos: { id: number; x: number; z: number } | null = null;
   private lastWatchedRestState: { id: number; state: DecodedPlayerState; updatedAt: number } | null = null;
@@ -340,8 +350,13 @@ export class ZwiftApiProvider {
     if (now - this.lastRelayBroadcastTs < 250) return;
     this.lastRelayBroadcastTs = now;
 
-    const allLive = this.gameRelay.getLiveStates();
-    if (allLive.length === 0) return;
+    const allLive = this.gameRelay
+      .getLiveStates()
+      .filter((entry) => now - entry.receivedAt <= LIVE_NEARBY_FEED_MAX_AGE_MS);
+    if (allLive.length === 0) {
+      this.lastRelayNearbyCount = 0;
+      return;
+    }
 
     const watchedId = this.activeWatchedId ?? this.profile?.id ?? null;
     const watchedUdpEntry = watchedId
@@ -796,10 +811,15 @@ export class ZwiftApiProvider {
     const currentWatchKey = watchedId ?? tel.watching.id ?? null;
     if (currentWatchKey !== this.lastHysteresisWatchId) {
       this.lastHysteresisWatchId = currentWatchKey;
+      this.lastRelayNearbyCount = 0;
+      this.lastRestNearbyPollAt = 0;
+      this.lastRestNearbyFetchedAt = 0;
+      this.lastRestNearbyRiders = [];
       this.prevNearbySide.clear();
       this.prevAheadOrder = [];
       this.prevBehindOrder = [];
     }
+    this.lastRelayNearbyCount = scored.length;
 
     const SIDE_DEADBAND_M = 5.5;
     const ORDER_DEADBAND_M = 5.0;
@@ -908,19 +928,37 @@ export class ZwiftApiProvider {
       isWatching: true,
     };
 
-    const nearby = [
+    const relayNearby = [
       ...ahead.map(({ absDistM: _d, isAhead: _a, ...r }) => r),
       watchedRow,
       ...behind.map(({ absDistM: _d, isAhead: _a, ...r }) => r),
     ];
+    const restFallback = selectRestNearbyFallback(
+      scored,
+      this.lastRestNearbyRiders,
+      this.lastRestNearbyFetchedAt,
+      now
+    );
+    const nearby = restFallback
+      ? [...restFallback, watchedRow]
+          .filter((r) => r.isWatching || r.athleteId !== watchedRow.athleteId)
+          .sort((a, b) => a.gapSec - b.gapSec)
+      : relayNearby;
+    const summaryScored: typeof scored = restFallback
+      ? restFallback.map((r) => ({
+          ...r,
+          absDistM: Math.abs(r.gapMeters ?? -r.gapSec * refSpeedMps),
+          isAhead: r.gapSec < 0,
+        }))
+      : scored;
 
     // Build Peloton Summary (pack groups + 2D radar dots + trail) for Peloton Strip, Groups, and Pack Map!
-    const aheadTotal = scored.filter((r) => r.isAhead).length;
-    const behindTotal = scored.filter((r) => !r.isAhead).length;
+    const aheadTotal = summaryScored.filter((r) => r.isAhead).length;
+    const behindTotal = summaryScored.filter((r) => !r.isAhead).length;
 
     // Cluster riders within 3s of each other into peloton groups
     const allForGroups = [
-      ...scored.map((r) => ({
+      ...summaryScored.map((r) => ({
         gapSec: r.gapSec,
         wkg: r.wkg ?? 0,
         speedKmh: r.speedKmh,
@@ -980,7 +1018,9 @@ export class ZwiftApiProvider {
     const fz = this.watchedForwardVec?.fz ?? 1;
     const radarDots: PelotonRadarDot[] = [];
     if (wx !== undefined && wz !== undefined) {
-      const sortedByDist = [...scored].sort((a, b) => a.absDistM - b.absDistM || a.athleteId - b.athleteId);
+      const sortedByDist = [...summaryScored].sort(
+        (a, b) => a.absDistM - b.absDistM || a.athleteId - b.athleteId
+      );
       const picked = new Map<number, (typeof sortedByDist)[number]>();
       // Include 50 closest pack riders + up to 30 further-spread riders along the road (for Elevation strip!)
       for (const r of sortedByDist.slice(0, 50)) picked.set(r.athleteId, r);
@@ -1039,8 +1079,8 @@ export class ZwiftApiProvider {
     const relayZwifters = this.gameRelay.getStatus().zwifters;
     const cachedWorldCount = relayZwifters && relayZwifters > 0 ? relayZwifters : this.worldCountCache.get(this.profile?.worldId || 1)?.count;
     this.engine.setPeloton({
-      totalNearby: scored.length + 1,
-      ...(cachedWorldCount && cachedWorldCount > scored.length + 1
+      totalNearby: summaryScored.length + 1,
+      ...(cachedWorldCount && cachedWorldCount > summaryScored.length + 1
         ? { totalInWorld: cachedWorldCount }
         : {}),
       aheadCount: aheadTotal,
@@ -1049,7 +1089,11 @@ export class ZwiftApiProvider {
       radarDots,
       trail,
     });
-    this.engine.setNearby(nearby);
+    this.engine.setNearby(
+      nearby,
+      restFallback ? 'snapshot' : 'live',
+      restFallback ? this.lastRestNearbyFetchedAt : now
+    );
     this.onBroadcast();
   }
 
@@ -1225,6 +1269,10 @@ export class ZwiftApiProvider {
     this.watchedTrail = [];
     this.lastAutoWatchId = null;
     this.autoSelfConfirmCount = 0;
+    this.lastRelayNearbyCount = 0;
+    this.lastRestNearbyPollAt = 0;
+    this.lastRestNearbyFetchedAt = 0;
+    this.lastRestNearbyRiders = [];
     this.engine.setNearby([]);
     this.engine.setPeloton({
       totalNearby: 0,
@@ -1755,7 +1803,6 @@ export class ZwiftApiProvider {
 
   public async setWatchTarget(target: 'auto' | 'self' | number) {
     this.watchMode = target;
-    this.pollCount = 0; // Refresh nearby riders immediately on watch switch
     await this.pollOnce();
     return this.getWatchState();
   }
@@ -1764,7 +1811,6 @@ export class ZwiftApiProvider {
     this.dropinCache = null;
     this.subgroupEntrantsCache.clear();
     this.riderWorldCache.clear();
-    this.pollCount = 0;
     if (this.mainTokens && this.profile) {
       await this.pollOnce();
       if (this.gameRelay.getStatus().enabled && !this.gameRelay.isStreaming()) {
@@ -1909,8 +1955,6 @@ export class ZwiftApiProvider {
     this.engine.setStatus({ lastUpdateTs: Date.now() });
     this.onBroadcast();
   }
-
-  private pollCount = 0;
 
   private startPolling() {
     this.stopPolling();
@@ -2476,7 +2520,9 @@ export class ZwiftApiProvider {
     liveEntries.sort((a, b) => a.sortDistM - b.sortDistM);
     const closest = liveEntries.slice(0, 14).map(({ sortDistM: _s, priority: _p, ...rider }) => rider);
     const combined = [...closest, watchedEntry].sort((a, b) => a.gapSec - b.gapSec);
-    this.engine.setNearby(combined);
+    this.lastRestNearbyRiders = closest;
+    this.lastRestNearbyFetchedAt = nowMs;
+    this.engine.setNearby(combined, 'snapshot', nowMs);
   }
 
   private isValidPlayerState(
@@ -2584,32 +2630,15 @@ export class ZwiftApiProvider {
         this.autoSelfConfirmCount = 0;
       } else if (this.watchMode === 'auto') {
         const wId = selfPlayer?.watchingRiderId;
-        if (wId && wId > 0 && wId !== me.id) {
-          targetRiderId = wId;
-          this.lastAutoWatchId = wId;
-          this.autoSelfConfirmCount = 0;
-        } else if (this.lastAutoWatchId) {
-          // Don't snap back to parked self on a single REST blip or missing watchingRiderId!
-          const activelyRidingSelf =
-            (selfPlayer?.power ?? 0) > 15 || (selfPlayer?.speedKmh ?? 0) > 5;
-          const explicitlySelf = wId === me.id;
-          if (activelyRidingSelf) {
-            this.lastAutoWatchId = null;
-            this.autoSelfConfirmCount = 0;
-            targetRiderId = me.id;
-          } else if (explicitlySelf) {
-            this.autoSelfConfirmCount++;
-            if (this.autoSelfConfirmCount >= 3) {
-              this.lastAutoWatchId = null;
-              targetRiderId = me.id;
-            } else {
-              targetRiderId = this.lastAutoWatchId;
-            }
-          } else {
-            // Transient null/0 while spectating -> stay locked on watched rider!
-            targetRiderId = this.lastAutoWatchId;
-          }
-        }
+        const nextWatch = resolveAutoWatchTarget(
+          me.id,
+          wId,
+          this.lastAutoWatchId,
+          this.autoSelfConfirmCount
+        );
+        targetRiderId = nextWatch.targetRiderId;
+        this.lastAutoWatchId = nextWatch.lastAutoWatchId;
+        this.autoSelfConfirmCount = nextWatch.selfConfirmCount;
       }
 
       const isWatchingOther = targetRiderId !== me.id;
@@ -2955,8 +2984,7 @@ export class ZwiftApiProvider {
         }
         await this.pollRosterLiveTelemetry(activeWorldId, alreadyFetched, now);
 
-        // If standalone Zwift TCP/UDP Game Relay is actively streaming live nearby riders,
-        // let it own the Nearby Riders feed; otherwise use our REST fallback!
+        // Use REST snapshots when the relay is idle or has stopped reporting nearby riders.
         const cachedWc = this.worldCountCache.get(activeWorldId);
         if (!cachedWc || now - cachedWc.fetchedAt >= 15_000) {
           this.worldCountCache.set(activeWorldId, { count: cachedWc?.count ?? 0, fetchedAt: now });
@@ -2987,10 +3015,14 @@ export class ZwiftApiProvider {
             .catch(() => {});
         }
         if (
-          !this.gameRelay.isStreaming() &&
-          now - this.lastRelayBroadcastTs > 15_000 &&
-          this.pollCount % 2 === 0
+          shouldPollRestNearby(
+            this.gameRelay.isStreaming(),
+            this.lastRelayNearbyCount,
+            this.lastRestNearbyPollAt,
+            now
+          )
         ) {
+          this.lastRestNearbyPollAt = now;
           const watchedRoster = this.engine.getRoster().find((r) => r.id === athleteMeta.id);
           await this.pollNearbyRiders(
             activeWorldId,
@@ -3008,7 +3040,6 @@ export class ZwiftApiProvider {
             now
           );
         }
-        this.pollCount++;
       } else {
         // Still poll active roster/matchup riders even while spectating from menus
         await this.pollRosterLiveTelemetry(activeWorldId, new Map(), now);

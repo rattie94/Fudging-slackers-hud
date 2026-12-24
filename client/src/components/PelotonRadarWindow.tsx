@@ -1,8 +1,29 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChaseTelemetry, FsNearbyRider } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
 import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
 import { getReadableTextShadow, hexToRgba, useGlobalHudPrefs, usePanelTheme } from '../utils/panelTheme';
+
+interface PelotonStripSettings {
+  showGap: boolean;
+  showPower: boolean;
+  showHeartRate: boolean;
+  showSpeed: boolean;
+  ridersPerSide: number;
+}
+
+type StripField = 'showGap' | 'showPower' | 'showHeartRate' | 'showSpeed';
+
+const SETTINGS_STORAGE_KEY = 'fs-peloton-strip-settings-v1';
+const DEFAULT_STRIP_SETTINGS: PelotonStripSettings = {
+  showGap: true,
+  showPower: true,
+  showHeartRate: true,
+  showSpeed: true,
+  ridersPerSide: 4,
+};
+const RIDER_CARD_WIDTH = 94;
+const RIDER_CARD_GAP = 6;
 
 interface PelotonRadarWindowProps {
   telemetry: ChaseTelemetry;
@@ -25,9 +46,9 @@ function getInitials(name: string): string {
 
 function getShortLabel(name: string): string {
   const parts = stripTags(name).split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return name.slice(0, 8);
-  if (parts[0].length <= 2 && parts.length > 1) return `${parts[0]} ${parts[1]}`.slice(0, 9);
-  return parts[0].slice(0, 8);
+  if (parts.length === 0) return name.slice(0, 11);
+  if (parts.length === 1) return parts[0].slice(0, 11);
+  return `${parts[0]} ${Array.from(parts[parts.length - 1])[0]}.`.slice(0, 13);
 }
 
 function formatGapMeters(meters: number, imperial: boolean): string {
@@ -42,18 +63,45 @@ function formatGapMeters(meters: number, imperial: boolean): string {
   return `${Math.round(meters)}m`;
 }
 
-function getGapColorClass(meters: number): string {
-  if (meters >= 11) return 'text-pink-400';
-  if (meters >= 4) return 'text-amber-300';
-  return 'text-emerald-300';
+function getSignedGapM(rider: FsNearbyRider, refSpeedMps: number): number {
+  if (rider.isWatching) return 0;
+  if (typeof rider.gapMeters === 'number' && Number.isFinite(rider.gapMeters) && rider.gapMeters !== 0) {
+    return rider.gapMeters;
+  }
+  return -rider.gapSec * refSpeedMps;
 }
 
-function getBubbleTone(wkg: number | null, isWatching?: boolean) {
-  if (isWatching) return { ring: '#38bdf8', bg: 'rgba(2, 132, 199, 0.92)', text: '#ffffff' };
-  if (wkg !== null && wkg >= 4.2) return { ring: '#ec4899', bg: 'rgba(131, 24, 67, 0.88)', text: '#fce7f3' };
-  if (wkg !== null && wkg >= 3.2) return { ring: '#f59e0b', bg: 'rgba(120, 53, 15, 0.88)', text: '#fef3c7' };
-  if (wkg !== null && wkg >= 2.2) return { ring: '#10b981', bg: 'rgba(6, 78, 59, 0.88)', text: '#d1fae5' };
-  return { ring: '#94a3b8', bg: 'rgba(30, 41, 59, 0.88)', text: '#f1f5f9' };
+function getWkgColorClass(wkg: number | null): string {
+  if (wkg === null) return 'text-zinc-400';
+  if (wkg >= 4.2) return 'text-pink-300';
+  if (wkg >= 3.2) return 'text-amber-300';
+  if (wkg >= 2.2) return 'text-emerald-300';
+  return 'text-sky-300';
+}
+
+function loadStripSettings(): PelotonStripSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return DEFAULT_STRIP_SETTINGS;
+    const stored = JSON.parse(raw) as Partial<PelotonStripSettings>;
+    return {
+      showGap: typeof stored.showGap === 'boolean' ? stored.showGap : DEFAULT_STRIP_SETTINGS.showGap,
+      showPower:
+        typeof stored.showPower === 'boolean' ? stored.showPower : DEFAULT_STRIP_SETTINGS.showPower,
+      showHeartRate:
+        typeof stored.showHeartRate === 'boolean'
+          ? stored.showHeartRate
+          : DEFAULT_STRIP_SETTINGS.showHeartRate,
+      showSpeed:
+        typeof stored.showSpeed === 'boolean' ? stored.showSpeed : DEFAULT_STRIP_SETTINGS.showSpeed,
+      ridersPerSide:
+        typeof stored.ridersPerSide === 'number' && Number.isFinite(stored.ridersPerSide)
+          ? Math.max(1, Math.min(8, Math.round(stored.ridersPerSide)))
+          : DEFAULT_STRIP_SETTINGS.ridersPerSide,
+    };
+  } catch {
+    return DEFAULT_STRIP_SETTINGS;
+  }
 }
 
 export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
@@ -61,8 +109,11 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
 }) => {
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [stripSettings, setStripSettings] = useState<PelotonStripSettings>(loadStripSettings);
   const [refreshing, setRefreshing] = useState(false);
   const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
+  const stripRef = useRef<HTMLDivElement>(null);
+  const [stripWidth, setStripWidth] = useState(() => window.innerWidth || 790);
   const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const { prefs } = useGlobalHudPrefs();
@@ -73,9 +124,34 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
   });
 
   useEffect(() => {
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(stripSettings));
+    } catch {
+      // Ignore unavailable browser storage; settings still apply for this session.
+    }
+  }, [stripSettings]);
+
+  useEffect(() => {
+    const element = stripRef.current;
+    if (!element) return;
+    const measure = () => {
+      const nextWidth = element.getBoundingClientRect().width;
+      if (nextWidth > 0) setStripWidth(nextWidth);
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(element);
+    return () => {
+      window.removeEventListener('resize', measure);
+      observer?.disconnect();
+    };
+  }, []);
+
+  useEffect(() => {
     if (!standaloneWindow || !isElectron) return;
     if (settingsOpen) {
-      void window.electronOverlay?.resizeSelf(null, 245);
+      void window.electronOverlay?.resizeSelf(null, 300);
     }
   }, [settingsOpen, standaloneWindow, isElectron]);
 
@@ -86,148 +162,315 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
   };
 
   const nearby = telemetry.nearby ?? [];
-  const watchingIdx = nearby.findIndex((r) => Boolean(r.isWatching));
-  let watchedRow: FsNearbyRider;
-  let aheadList: FsNearbyRider[] = [];
-  let behindList: FsNearbyRider[] = [];
-
-  if (watchingIdx >= 0) {
-    watchedRow = nearby[watchingIdx];
-    aheadList = nearby.slice(Math.max(0, watchingIdx - 5), watchingIdx).reverse();
-    behindList = nearby.slice(watchingIdx + 1, watchingIdx + 6).reverse();
-  } else {
-    watchedRow = {
-      athleteId: telemetry.watching.id, fullName: telemetry.watching.fullName, pen: telemetry.watching.pen,
-      gapSec: 0, gapMeters: 0, speedKmh: telemetry.watching.state.speed, powerW: telemetry.watching.state.power,
-      wkg: telemetry.watching.weightKg ? Number((telemetry.watching.state.power / telemetry.watching.weightKg).toFixed(2)) : null,
-      heartrate: telemetry.watching.state.heartrate || null, distanceKm: telemetry.watching.state.distanceKm, isWatching: true,
-    };
-  }
-
-  const behindCount = telemetry.peloton?.behindCount ?? behindList.length;
-  const aheadCount = telemetry.peloton?.aheadCount ?? aheadList.length;
   const refSpeedMps = Math.max(5, (telemetry.watching.state.speed || 32) / 3.6);
+  const watchedRow =
+    nearby.find((r) => r.isWatching || r.athleteId === telemetry.watching.id) ?? {
+      athleteId: telemetry.watching.id,
+      fullName: telemetry.watching.fullName,
+      pen: telemetry.watching.pen,
+      gapSec: 0,
+      gapMeters: 0,
+      speedKmh: telemetry.watching.state.speed,
+      powerW: telemetry.watching.state.power,
+      wkg: telemetry.watching.weightKg
+        ? Number((telemetry.watching.state.power / telemetry.watching.weightKg).toFixed(2))
+        : null,
+      heartrate: telemetry.watching.state.heartrate || null,
+      distanceKm: telemetry.watching.state.distanceKm,
+      isWatching: true,
+    };
+  const hasWatchedRider = nearby.some(
+    (r) => r.isWatching || r.athleteId === telemetry.watching.id
+  );
+  const ridersByPosition = useMemo(() => {
+    const positioned = nearby
+      .filter((r) => !r.isWatching && r.athleteId !== telemetry.watching.id)
+      .map((r) => ({ rider: r, gapM: getSignedGapM(r, refSpeedMps) }));
+    return {
+      ahead: positioned
+        .filter((entry) => entry.gapM >= 0)
+        .sort((a, b) => a.gapM - b.gapM),
+      behind: positioned
+        .filter((entry) => entry.gapM < 0)
+        .sort((a, b) => b.gapM - a.gapM),
+    };
+  }, [nearby, refSpeedMps, telemetry.watching.id]);
   const noBg = theme.bgOpacity <= 1;
   const textShadow = getReadableTextShadow(theme.bgOpacity);
   const showBar = barOpen || settingsOpen;
 
-  const positionedRiders = useMemo(() => {
-    const MIN_GAP_PX = 76, MAX_SPAN_PX = 350, PX_PER_METER = 20;
-    const getSignedM = (r: FsNearbyRider, fallbackSign: number): number => {
-      if (r.gapMeters !== undefined && r.gapMeters !== 0) return r.gapMeters;
-      if (r.gapSec !== 0) return -r.gapSec * refSpeedMps;
-      return fallbackSign * 0.4;
-    };
-    const aheadClosestFirst = aheadList;
-    const aheadPlaced: Array<{ rider: FsNearbyRider; x: number; gapFromPrevM: number; opacity: number }> = [];
-    let prevX = 0, prevM = 0;
-    for (const r of aheadClosestFirst) {
-      const rawM = Math.max(prevM + 0.2, Math.abs(getSignedM(r, 1)));
-      const gapFromPrevM = Math.max(0, rawM - prevM);
-      const x = Math.max(prevX + MIN_GAP_PX, rawM * PX_PER_METER);
-      const opacity = x >= MAX_SPAN_PX ? 0 : x >= MAX_SPAN_PX - 45 ? (MAX_SPAN_PX - x) / 45 : 1;
-      aheadPlaced.push({ rider: r, x, gapFromPrevM, opacity });
-      prevX = x; prevM = rawM;
-    }
-    const behindClosestFirst = [...behindList].reverse();
-    const behindPlaced: Array<{ rider: FsNearbyRider; x: number; gapFromPrevM: number; opacity: number }> = [];
-    prevX = 0; prevM = 0;
-    for (const r of behindClosestFirst) {
-      const rawM = Math.max(prevM + 0.2, Math.abs(getSignedM(r, -1)));
-      const gapFromPrevM = Math.max(0, rawM - prevM);
-      const x = Math.min(prevX - MIN_GAP_PX, -(rawM * PX_PER_METER));
-      const absX = Math.abs(x);
-      const opacity = absX >= MAX_SPAN_PX ? 0 : absX >= MAX_SPAN_PX - 45 ? (MAX_SPAN_PX - absX) / 45 : 1;
-      behindPlaced.push({ rider: r, x, gapFromPrevM, opacity });
-      prevX = x; prevM = rawM;
-    }
-    return [
-      ...behindPlaced.map((p) => ({ ...p, isCenter: false })),
-      { rider: watchedRow, x: 0, gapFromPrevM: 0, opacity: 1, isCenter: true },
-      ...aheadPlaced.map((p) => ({ ...p, isCenter: false })),
-    ];
-  }, [aheadList, behindList, watchedRow, refSpeedMps]);
+  const totalNearby =
+    telemetry.peloton?.totalNearby ?? Math.max(0, nearby.length - (hasWatchedRider ? 1 : 0));
+  const cardCapacity = Math.max(
+    1,
+    Math.floor(
+      ((stripWidth - 16 - 12 - RIDER_CARD_WIDTH) / 2 + RIDER_CARD_GAP) /
+        (RIDER_CARD_WIDTH + RIDER_CARD_GAP)
+    )
+  );
+  const visiblePerSide = Math.min(stripSettings.ridersPerSide, cardCapacity);
+  const behindVisible = ridersByPosition.behind.slice(0, visiblePerSide);
+  const aheadVisible = ridersByPosition.ahead.slice(0, visiblePerSide);
+  const extraBehind = Math.max(0, ridersByPosition.behind.length - behindVisible.length);
+  const extraAhead = Math.max(0, ridersByPosition.ahead.length - aheadVisible.length);
 
-  const e = React.createElement;
-  const renderBubble = (r: FsNearbyRider, isCenter: boolean) => {
-    const tone = getBubbleTone(r.wkg, isCenter);
-    const shortName = getShortLabel(r.fullName);
-    const showPhoto = Boolean(r.avatarUrl && !failedAvatars[r.avatarUrl]);
-    return e('div', { onDoubleClick: () => onWatchRider?.(r.athleteId), className: 'flex flex-col items-center gap-0.5 group/bubble shrink-0 cursor-default' },
-      e('span', { style: { textShadow, color: isCenter ? theme.accentColor : theme.textColor }, className: 'max-w-[56px] truncate text-[9px] font-extrabold leading-none tracking-tight' }, shortName),
-      e('div', {
-        style: { backgroundColor: tone.bg, borderColor: isCenter ? theme.accentColor : tone.ring, color: tone.text, boxShadow: isCenter ? `0 0 12px ${theme.accentColor}cc` : '0 2px 6px rgba(0,0,0,0.65)' },
-        className: 'relative overflow-hidden flex items-center justify-center rounded-full border-2 font-black tracking-tight transition-transform group-hover/bubble:scale-110 ' + (isCenter ? 'h-9 w-9 text-xs' : 'h-7 w-7 text-[10px]'),
-      }, showPhoto ? e('img', { src: r.avatarUrl!, alt: shortName, draggable: false, onError: () => { if (r.avatarUrl) setFailedAvatars((prev) => ({ ...prev, [r.avatarUrl!]: true })); }, className: 'h-full w-full object-cover' }) : getInitials(r.fullName)),
-      e('div', { style: { textShadow, color: theme.textColor }, className: 'flex flex-col items-center font-mono-tabular leading-[1.05]' },
-        e('span', { className: 'text-[10px] font-extrabold' }, `${Math.round(r.powerW)}w`),
-        e('span', { className: 'text-[9px] font-bold text-amber-300' }, r.wkg !== null ? r.wkg.toFixed(1) : '-')
-      )
+  const renderRiderCard = (rider: FsNearbyRider, gapM: number, isWatching = false) => {
+    const shortName = getShortLabel(rider.fullName);
+    const showPhoto = Boolean(rider.avatarUrl && !failedAvatars[rider.avatarUrl]);
+    const isAhead = gapM >= 0;
+    const absoluteGap = Math.abs(gapM);
+    return (
+      <button
+        key={rider.athleteId}
+        type="button"
+        onDoubleClick={() => !isWatching && onWatchRider?.(rider.athleteId)}
+        title={
+          isWatching
+            ? `${rider.fullName} · currently watching`
+            : `${rider.fullName} · ${formatGapMeters(absoluteGap, isImp)} ${
+                isAhead ? 'ahead' : 'behind'
+              } · double-click to watch`
+        }
+        className={`no-drag group/rider relative flex h-[76px] w-[94px] shrink-0 flex-col justify-center overflow-hidden rounded-lg border border-t-2 px-2 py-1 text-left transition-colors ${
+          isWatching
+            ? 'border-sky-300/70 border-t-sky-300 bg-gradient-to-b from-sky-500/20 to-slate-950/90 shadow-[0_0_14px_rgba(56,189,248,0.2)]'
+            : `border-white/10 bg-gradient-to-b from-white/[0.07] to-slate-950/85 hover:border-white/25 ${
+                isAhead ? 'border-t-amber-400/70' : 'border-t-emerald-400/70'
+              }`
+        }`}
+      >
+        <div className="flex min-w-0 items-center gap-1">
+          <span className="flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/20 bg-slate-700 text-[7px] font-black text-white">
+            {showPhoto ? (
+              <img
+                src={rider.avatarUrl!}
+                alt=""
+                draggable={false}
+                onError={() => {
+                  if (rider.avatarUrl) {
+                    setFailedAvatars((prev) => ({ ...prev, [rider.avatarUrl!]: true }));
+                  }
+                }}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              getInitials(rider.fullName)
+            )}
+          </span>
+          <span
+            className={`min-w-0 truncate text-[10px] font-extrabold leading-none ${
+              isWatching ? 'text-sky-100' : 'text-zinc-100'
+            }`}
+          >
+            {isWatching ? 'YOU' : shortName}
+          </span>
+        </div>
+        {stripSettings.showGap && (
+          <div
+            className={`mt-1 truncate font-mono-tabular text-[9px] font-black uppercase leading-none ${
+              isWatching ? 'text-sky-200' : isAhead ? 'text-amber-300' : 'text-emerald-300'
+            }`}
+          >
+            {isWatching
+              ? 'WATCHING'
+              : `${formatGapMeters(absoluteGap, isImp)} ${isAhead ? 'AHEAD' : 'BEHIND'}`}
+          </div>
+        )}
+        {stripSettings.showPower && (
+          <div className="mt-1 flex items-baseline justify-between gap-1 font-mono-tabular leading-none">
+            <span className="text-[10px] font-black text-white">{Math.round(rider.powerW)}w</span>
+            <span className={`truncate text-[9px] font-bold ${getWkgColorClass(rider.wkg)}`}>
+              {rider.wkg !== null ? `${rider.wkg.toFixed(1)}w/kg` : '—'}
+            </span>
+          </div>
+        )}
+        {(stripSettings.showHeartRate || stripSettings.showSpeed) && (
+          <div className="mt-1 flex items-center justify-between gap-1 font-mono-tabular text-[9px] font-semibold leading-none text-zinc-400">
+            {stripSettings.showHeartRate && (
+              <span className="truncate">{rider.heartrate ? `HR ${rider.heartrate}` : 'HR —'}</span>
+            )}
+            {stripSettings.showSpeed && (
+              <span className="truncate">{Math.round(rider.speedKmh)} km/h</span>
+            )}
+          </div>
+        )}
+      </button>
     );
   };
 
-  return e('div', {
-    onClickCapture: onWindowClick,
-    onContextMenu,
-    style: { opacity: theme.windowOpacity, backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity), borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent', boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)' },
-    className: 'group relative rounded-xl border overflow-hidden select-none ' + (standaloneWindow ? 'h-screen flex flex-col justify-center' : 'flex flex-col'),
-  },
-    e(HudWindowToolbar, {
-      title: 'Peloton Strip',
-      subtitle: `${telemetry.peloton?.totalNearby ?? nearby.length} live`,
-      visible: showBar,
-      settingsOpen,
-      onToggleSettings: () => setSettingsOpen((o) => !o),
-      onRefresh: onRefresh ? handleRefresh : undefined,
-      refreshing,
-      onClose,
-      standaloneWindow,
-      floating: !settingsOpen,
-      borderColor: theme.borderColor,
-      accentColor: theme.accentColor,
-    }),
-    settingsOpen
-      ? e('div', { 'data-hud-settings': '1', className: 'px-2 py-1.5 z-20 space-y-1.5 bg-[#120616]/95 border-b border-pink-500/35 no-drag' },
-          onWatchRider
-            ? e('div', { className: 'flex items-center gap-1.5 text-[10px]' },
-                e('span', { className: 'font-bold uppercase text-pink-300' }, 'Watch Target:'),
-                e('button', { type: 'button', onClick: () => onWatchRider('auto'), className: 'cursor-pointer rounded border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 font-bold text-amber-200' }, 'Auto (Zwift View)'),
-                e('button', { type: 'button', onClick: () => onWatchRider('self'), className: 'cursor-pointer rounded border border-pink-400/50 bg-pink-500/15 px-2 py-0.5 font-bold text-pink-200' }, 'Watch Me')
-              )
-            : null,
-          e(PanelAppearanceBar, {
-            theme,
-            onChange: updateTheme,
-            onReset: resetTheme,
-            borderLabel: 'Border',
-            accentLabel: 'Center',
-            alwaysOnTop: standaloneWindow && isElectron ? alwaysOnTop : undefined,
-            onTogglePin: standaloneWindow && isElectron
-              ? async () => {
-                  const next = !alwaysOnTop;
-                  setAlwaysOnTop(next);
-                  await window.electronOverlay?.setAlwaysOnTop(next);
-                }
-              : undefined,
-          })
-        )
-      : null,
-    e('div', { className: 'relative w-full h-[76px] overflow-hidden select-none' },
-e('div', { className: 'pointer-events-none absolute left-16 right-16 top-1/2 -translate-y-1/2 h-[1.5px] bg-white/25 rounded-full' }),
-e('div', { style: { textShadow, background: noBg ? 'linear-gradient(90deg, rgba(18,7,24,0.82) 70%, transparent 100%)' : undefined }, className: 'pointer-events-none absolute left-0 inset-y-0 z-20 flex items-center pl-2.5 pr-4 font-mono-tabular text-[10px] font-black tracking-wider text-zinc-100 uppercase' }, `+${behindCount} BEHIND`),
-e('div', { style: { textShadow, background: noBg ? 'linear-gradient(270deg, rgba(18,7,24,0.82) 70%, transparent 100%)' : undefined }, className: 'pointer-events-none absolute right-0 inset-y-0 z-20 flex items-center pr-2.5 pl-4 font-mono-tabular text-[10px] font-black tracking-wider text-amber-300 uppercase' }, `+${aheadCount} AHEAD`),
-positionedRiders.map(({ rider, x, gapFromPrevM, opacity, isCenter }) =>
-e('div', {
-key: rider.athleteId,
-style: { transform: `translate3d(calc(-50% + ${x.toFixed(1)}px), -50%, 0)`, opacity, transition: isCenter ? 'none' : 'transform 850ms linear, opacity 450ms ease-out', zIndex: isCenter ? 15 : 10 },
-className: 'absolute left-1/2 top-1/2 will-change-transform flex items-center',
-},
-!isCenter && x >= 1 ? e('span', { style: { textShadow }, className: `-ml-5 mr-1 -mt-3 font-mono-tabular text-[9px] font-extrabold whitespace-nowrap ${getGapColorClass(gapFromPrevM)}` }, formatGapMeters(gapFromPrevM, isImp)) : null,
-renderBubble(rider, isCenter),
-!isCenter && x <= -1 ? e('span', { style: { textShadow }, className: 'ml-1 -mr-5 -mt-3 font-mono-tabular text-[9px] font-extrabold whitespace-nowrap text-emerald-300' }, formatGapMeters(gapFromPrevM, isImp)) : null
-)
-)
-),
-e(CornerResizeGrip, { standaloneWindow, visible: showBar })
-);
+  const fieldOptions: Array<{ key: StripField; label: string }> = [
+    { key: 'showGap', label: 'Gap and position' },
+    { key: 'showPower', label: 'Power and W/kg' },
+    { key: 'showHeartRate', label: 'Heart rate' },
+    { key: 'showSpeed', label: 'Speed' },
+  ];
+
+  return (
+    <div
+      onClickCapture={onWindowClick}
+      onContextMenu={onContextMenu}
+      style={{
+        opacity: theme.windowOpacity,
+        backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
+        borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent',
+        boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)',
+      }}
+      className={`group relative overflow-hidden rounded-xl border select-none ${
+        standaloneWindow ? 'h-screen flex flex-col justify-center' : 'flex flex-col'
+      }`}
+    >
+      <HudWindowToolbar
+        title="Peloton Strip"
+        subtitle={`${totalNearby} nearby`}
+        visible={showBar}
+        settingsOpen={settingsOpen}
+        onToggleSettings={() => setSettingsOpen((o) => !o)}
+        onRefresh={onRefresh ? handleRefresh : undefined}
+        refreshing={refreshing}
+        onClose={onClose}
+        standaloneWindow={standaloneWindow}
+        floating={!settingsOpen}
+        borderColor={theme.borderColor}
+        accentColor={theme.accentColor}
+      />
+
+      {settingsOpen && (
+        <div
+          data-hud-settings="1"
+          className="z-20 space-y-2 border-b border-pink-500/35 bg-[#120616]/95 px-2 py-2 no-drag"
+        >
+          {onWatchRider && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+              <span className="font-bold uppercase text-pink-300">Watch target:</span>
+              <button
+                type="button"
+                onClick={() => onWatchRider('auto')}
+                className="cursor-pointer rounded border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 font-bold text-amber-200"
+              >
+                Auto
+              </button>
+              <button
+                type="button"
+                onClick={() => onWatchRider('self')}
+                className="cursor-pointer rounded border border-pink-400/50 bg-pink-500/15 px-2 py-0.5 font-bold text-pink-200"
+              >
+                Watch me
+              </button>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {fieldOptions.map(({ key, label }) => (
+              <label
+                key={key}
+                className="inline-flex cursor-pointer items-center gap-1.5 text-[10px] font-semibold text-zinc-200"
+              >
+                <input
+                  type="checkbox"
+                  checked={stripSettings[key]}
+                  onChange={(event) =>
+                    setStripSettings((current) => ({
+                      ...current,
+                      [key]: event.target.checked,
+                    }))
+                  }
+                  className="h-3.5 w-3.5 accent-pink-500"
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+
+          <label className="flex items-center gap-2 text-[10px] font-semibold text-zinc-200">
+            <span className="shrink-0">Riders each side</span>
+            <input
+              type="range"
+              min={1}
+              max={8}
+              step={1}
+              value={stripSettings.ridersPerSide}
+              onChange={(event) =>
+                setStripSettings((current) => ({
+                  ...current,
+                  ridersPerSide: Number(event.target.value),
+                }))
+              }
+              className="w-28 accent-pink-500"
+            />
+            <span className="w-8 font-mono-tabular text-amber-200">
+              {stripSettings.ridersPerSide}
+            </span>
+          </label>
+          <div className="text-[9px] text-zinc-500">
+            Resize the window to fit more rider cards across the strip.
+          </div>
+
+          <PanelAppearanceBar
+            theme={theme}
+            onChange={updateTheme}
+            onReset={resetTheme}
+            borderLabel="Border"
+            accentLabel="Center"
+            alwaysOnTop={standaloneWindow && isElectron ? alwaysOnTop : undefined}
+            onTogglePin={
+              standaloneWindow && isElectron
+                ? async () => {
+                    const next = !alwaysOnTop;
+                    setAlwaysOnTop(next);
+                    await window.electronOverlay?.setAlwaysOnTop(next);
+                  }
+                : undefined
+            }
+          />
+        </div>
+      )}
+
+      {!showBar && (
+        <div className="flex h-4 items-center justify-between px-3 text-[8px] font-extrabold uppercase tracking-[0.14em]">
+          <span className="inline-flex items-center gap-1.5 text-zinc-300">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_7px_rgba(52,211,153,0.8)]" />
+            Peloton field
+          </span>
+          <span className="flex items-center gap-3">
+            <span className="text-emerald-300">Behind</span>
+            <span className="text-sky-300">You</span>
+            <span className="text-amber-300">Ahead</span>
+          </span>
+          <span className="font-mono-tabular text-zinc-400">{totalNearby} in range</span>
+        </div>
+      )}
+
+      <div
+        ref={stripRef}
+        className="flex h-[84px] w-full items-center gap-1.5 px-2"
+        aria-label="Nearby riders"
+      >
+        <div className="flex min-w-0 flex-1 flex-row-reverse items-center justify-start gap-1 overflow-hidden">
+          {behindVisible.map(({ rider, gapM }) => renderRiderCard(rider, gapM))}
+          {ridersByPosition.behind.length === 0 && (
+            <span className="mr-1 shrink-0 text-[9px] font-semibold uppercase tracking-wide text-zinc-500">
+              Clear behind
+            </span>
+          )}
+          {extraBehind > 0 && (
+            <span className="shrink-0 text-[9px] font-bold text-zinc-500">+{extraBehind}</span>
+          )}
+        </div>
+        <div className="shrink-0">{renderRiderCard(watchedRow, 0, true)}</div>
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+          {aheadVisible.map(({ rider, gapM }) => renderRiderCard(rider, gapM))}
+          {ridersByPosition.ahead.length === 0 && (
+            <span className="ml-1 shrink-0 text-[9px] font-semibold uppercase tracking-wide text-zinc-500">
+              Clear ahead
+            </span>
+          )}
+          {extraAhead > 0 && (
+            <span className="shrink-0 text-[9px] font-bold text-zinc-500">+{extraAhead}</span>
+          )}
+        </div>
+      </div>
+
+      <CornerResizeGrip standaloneWindow={standaloneWindow} visible={showBar} />
+    </div>
+  );
 };

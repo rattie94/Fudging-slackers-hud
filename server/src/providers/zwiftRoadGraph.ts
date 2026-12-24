@@ -186,18 +186,19 @@ class ZwiftRoadGraphService {
       if (seg.weldOnly) continue;
       const info = wSegs.get(String(seg.id));
       if (!info) continue;
-      const isClimb = /kom|qom|climb|hill|alpe|ventoux|epic|mountain|volcano|box|leith|fox|innsbruck|libby/i.test(info.name);
+      const displayName = /^sprint(\s+reverse)?$/i.test(info.name.trim()) ? 'Sprint' : info.name;
+      const isClimb = /kom|qom|climb|hill|alpe|ventoux|epic|mountain|volcano|box|leith|fox|innsbruck|libby/i.test(displayName);
       const type: RouteSegmentInfo['type'] = isClimb ? 'climb' : 'sprint';
       // Route-specific distance can be clipped; the world segment carries the full banner span.
       const lenM = Math.max(40, Math.round(info.distance || seg.distance || 200));
       if (seg.leadinOnly || seg.offset < -10) {
         const f = Number(Math.max(0, eventLeadInKm + seg.offset / 1000).toFixed(3));
         const t = Number(Math.min(eventLeadInKm, f + lenM / 1000).toFixed(3));
-        if (t > f + 0.02) leadInSegments.push({ name: info.name, slug: slugifyName(info.name), type, fromKm: f, toKm: t, lengthM: lenM, avgIncline: isClimb ? 5.5 : 0.1 });
+        if (t > f + 0.02) leadInSegments.push({ name: displayName, slug: slugifyName(displayName), type, fromKm: f, toKm: t, lengthM: lenM, avgIncline: isClimb ? 5.5 : 0.1 });
       } else {
         const f = Number(Math.max(0, seg.offset / 1000).toFixed(3));
         const t = Number(Math.min(lapKm, (seg.offset + lenM) / 1000).toFixed(3));
-        if (t > f + 0.02) lapSegments.push({ name: info.name, slug: slugifyName(info.name), type, fromKm: f, toKm: t, lengthM: lenM, avgIncline: isClimb ? 5.5 : 0.1 });
+        if (t > f + 0.02) lapSegments.push({ name: displayName, slug: slugifyName(displayName), type, fromKm: f, toKm: t, lengthM: lenM, avgIncline: isClimb ? 5.5 : 0.1 });
       }
     }
     if (route.supportedLaps && lapKm > 0.2) {
