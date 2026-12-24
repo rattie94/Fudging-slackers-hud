@@ -135,15 +135,6 @@ jobs:
             desktop/release/*.dmg
             desktop/release/*.zip
 
-      - name: Attach macOS Installers to Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          fail_on_unmatched_files: false
-          files: |
-            desktop/release/*.dmg
-            desktop/release/*.zip
-
   build-linux:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -256,7 +247,7 @@ jobs:
           path: client/android/Fudging-Slacker-Hud-Android.apk
 
   publish-release:
-    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.build-windows.result == 'success'
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.build-windows.result != 'cancelled'
     needs: [build-windows]
     runs-on: ubuntu-latest
     permissions:
@@ -266,17 +257,43 @@ jobs:
         with:
           path: release-artifacts
 
-      - name: Create GitHub Release with All Platform Installers
+      - name: Verify Windows installer artifact
+        shell: bash
+        run: |
+          if ! compgen -G "release-artifacts/Fudging-Slacker-Hud-Windows/*.exe" > /dev/null; then
+            echo "::error::Windows installer artifact is missing."
+            exit 1
+          fi
+
+      - name: Publish Windows and available platform installers
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
           fail_on_unmatched_files: false
           files: |
             release-artifacts/Fudging-Slacker-Hud-Windows/*.exe
-            release-artifacts/Fudging-Slacker-Hud-macOS/*.dmg
-            release-artifacts/Fudging-Slacker-Hud-macOS/*.zip
             release-artifacts/Fudging-Slacker-Hud-Linux/*.AppImage
             release-artifacts/Fudging-Slacker-Hud-Linux/*.deb
             release-artifacts/Fudging-Slacker-Hud-Android/*.apk
             mods/*.fshud-mod.json
             mods/*.zip
+
+  attach-macos-release:
+    if: startsWith(github.ref, 'refs/tags/v') && needs.build-mac.result == 'success' && needs.publish-release.result == 'success'
+    needs: [build-mac, publish-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Fudging-Slacker-Hud-macOS
+          path: release-artifacts/macOS
+
+      - name: Attach macOS installers to the published release
+        uses: softprops/action-gh-release@v2
+        with:
+          fail_on_unmatched_files: false
+          files: |
+            release-artifacts/macOS/*.dmg
+            release-artifacts/macOS/*.zip
