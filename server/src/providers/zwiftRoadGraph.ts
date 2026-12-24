@@ -188,7 +188,8 @@ class ZwiftRoadGraphService {
       if (!info) continue;
       const isClimb = /kom|qom|climb|hill|alpe|ventoux|epic|mountain|volcano|box|leith|fox|innsbruck|libby/i.test(info.name);
       const type: RouteSegmentInfo['type'] = isClimb ? 'climb' : 'sprint';
-      const lenM = Math.max(40, Math.round(seg.distance || info.distance || 200));
+      // Route-specific distance can be clipped; the world segment carries the full banner span.
+      const lenM = Math.max(40, Math.round(info.distance || seg.distance || 200));
       if (seg.leadinOnly || seg.offset < -10) {
         const f = Number(Math.max(0, eventLeadInKm + seg.offset / 1000).toFixed(3));
         const t = Number(Math.min(eventLeadInKm, f + lenM / 1000).toFixed(3));
