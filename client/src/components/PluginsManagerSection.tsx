@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  Download,
   FileArchive,
   Lock,
   Puzzle,
@@ -20,6 +21,7 @@ import {
   canInstallValidatedPackage,
   computeUnapprovedPermissions,
   createPluginLogsController,
+  exportPluginDiagnosticsReport,
   fetchInstalledPlugins,
   fetchPluginDetail,
   formatApiCompatibilityLabel,
@@ -145,7 +147,10 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
   const [pluginLogs, setPluginLogs] = useState<PluginLogEntry[]>([]);
   const [logsTruncated, setLogsTruncated] = useState(false);
   const [logsError, setLogsError] = useState<string | null>(null);
+  // Phase 4B.4.3 diagnostics export state
+  const [exportingDiagnostics, setExportingDiagnostics] = useState(false);
   const operationLockRef = useRef(false);
+  const activeDetailIdRef = useRef<string | null>(null);
   const logsControllerRef = useRef<PluginLogsController | null>(null);
 
   const loadList = useCallback(async () => {
@@ -376,10 +381,12 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
 
   useEffect(() => {
     if (!activeDetail) {
+      activeDetailIdRef.current = null;
       setSettingsDraft({});
       void logsControllerRef.current?.selectPlugin(null, false);
       return;
     }
+    activeDetailIdRef.current = activeDetail.id;
     setSettingsDraft(buildInitialSettingsDraft(activeDetail.settingsSchema, activeDetail.settings));
     void logsControllerRef.current?.selectPlugin(activeDetail.id, !initialSnapshot);
   }, [activeDetail?.id, initialSnapshot]);
@@ -416,7 +423,8 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
       savingSettings ||
       updatingPermission ||
       validatingZip ||
-      installingZip
+      installingZip ||
+      exportingDiagnostics
     ) {
       return;
     }
@@ -459,6 +467,53 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
       });
     } finally {
       setSavingSettings(false);
+      operationLockRef.current = false;
+    }
+  };
+
+  const handleExportDiagnostics = async () => {
+    if (
+      !isHostAllowed ||
+      !activeDetail ||
+      operationLockRef.current ||
+      exportingDiagnostics ||
+      savingSettings ||
+      updatingPermission ||
+      validatingZip ||
+      installingZip
+    ) {
+      return;
+    }
+    const targetPluginId = activeDetail.id;
+    operationLockRef.current = true;
+    setExportingDiagnostics(true);
+    setActionFeedback(null);
+    try {
+      const res = await exportPluginDiagnosticsReport(apiBase, targetPluginId, {
+        fetchImpl,
+        saveJsonImpl: window.electronOverlay?.savePluginDiagnosticsJson,
+        shouldProceed: () => activeDetailIdRef.current === targetPluginId,
+      });
+      if (res.canceled) {
+        setActionFeedback({
+          ok: true,
+          message: 'Diagnostics export canceled.',
+        });
+        return;
+      }
+      if (!res.ok) {
+        setActionFeedback({
+          ok: false,
+          message: res.errorMessage || 'Failed to export plugin diagnostics.',
+        });
+        return;
+      }
+      setActionFeedback({
+        ok: true,
+        message: `Exported sanitized diagnostics report to ${res.fileName}.`,
+      });
+    } finally {
+      setExportingDiagnostics(false);
       operationLockRef.current = false;
     }
   };
@@ -1472,6 +1527,40 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
                     })}
                   </div>
                 )}
+              </div>
+
+              {/* Host-Only Diagnostics & Support Export */}
+              <div
+                data-testid="plugins-diagnostics-section"
+                className="rounded-lg border border-white/10 bg-black/35 p-2.5 space-y-2 text-[11px]"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                    Support Diagnostics
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="plugins-export-diagnostics-btn"
+                    disabled={
+                      exportingDiagnostics ||
+                      savingSettings ||
+                      updatingPermission ||
+                      validatingZip ||
+                      installingZip
+                    }
+                    onClick={() => void handleExportDiagnostics()}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/35 disabled:opacity-50 transition"
+                  >
+                    <Download className="h-3 w-3" />
+                    {exportingDiagnostics ? 'Exporting...' : 'Export Diagnostics (.json)'}
+                  </button>
+                </div>
+                <p className="text-[10px] text-zinc-300 leading-snug">
+                  Generates a read-only JSON support report containing plugin metadata, lifecycle
+                  status, permissions, panel/compute metadata, settings schema, and up to 50 recent
+                  sanitized logs. Sensitive values (tokens, credentials, session IDs, private setting
+                  values, plugin storage, and source code) are excluded.
+                </p>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[10px] text-zinc-400 font-mono-tabular">

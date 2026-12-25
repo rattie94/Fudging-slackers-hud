@@ -77,6 +77,8 @@ contextBridge.exposeInMainWorld('electronOverlay', {
   },
   getWsTicket: () => ipcRenderer.invoke('overlay:getWsTicket'),
   selectPluginZip: () => ipcRenderer.invoke('overlay:selectPluginZip'),
+  savePluginDiagnosticsJson: (suggestedFileName: string, jsonText: string) =>
+    ipcRenderer.invoke('overlay:savePluginDiagnosticsJson', suggestedFileName, jsonText),
   apiRequest: (method: string, apiPath: string, body?: unknown) =>
     ipcRenderer.invoke('overlay:apiRequest', method, apiPath, body),
   sendZwiftChat: (text: string, openChatKey = 'm') => ipcRenderer.invoke('overlay:sendZwiftChat', text, openChatKey),

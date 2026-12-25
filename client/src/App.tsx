@@ -148,6 +148,16 @@ interface ElectronOverlayBridge {
     zipBase64?: string;
     error?: string;
   }>;
+  savePluginDiagnosticsJson?: (
+    suggestedFileName: string,
+    jsonText: string
+  ) => Promise<{
+    canceled: boolean;
+    saved: boolean;
+    fileName?: string;
+    sizeBytes?: number;
+    error?: string;
+  }>;
   apiRequest?: (
     method: string,
     apiPath: string,

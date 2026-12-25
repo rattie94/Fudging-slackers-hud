@@ -22,6 +22,11 @@ import {
   type SavedBounds,
 } from './profileStore.js';
 import { clampBoundsToWorkArea, snapBoundsToEdges } from './windowBounds.js';
+import {
+  MAX_DIAGNOSTICS_JSON_BYTES,
+  sanitizeDiagnosticsFileName,
+  saveDiagnosticsJsonAtomically,
+} from './diagnosticsSave.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
@@ -1099,6 +1104,49 @@ ipcMain.handle('overlay:selectPluginZip', async (evt) => {
     }
   }
 });
+
+ipcMain.handle(
+  'overlay:savePluginDiagnosticsJson',
+  async (evt, suggestedFileName: string, jsonText: string) => {
+    if (typeof jsonText !== 'string' || !jsonText.trim()) {
+      return { canceled: false, saved: false, error: 'Diagnostics JSON payload is empty.' };
+    }
+    if (Buffer.byteLength(jsonText, 'utf8') > MAX_DIAGNOSTICS_JSON_BYTES) {
+      return {
+        canceled: false,
+        saved: false,
+        error: `Diagnostics report exceeds the ${MAX_DIAGNOSTICS_JSON_BYTES} byte limit.`,
+      };
+    }
+    try {
+      JSON.parse(jsonText);
+    } catch {
+      return { canceled: false, saved: false, error: 'Diagnostics payload is not valid JSON.' };
+    }
+
+    const safeDefaultName = sanitizeDiagnosticsFileName(suggestedFileName);
+    const parentWin = BrowserWindow.fromWebContents(evt.sender);
+    if (!parentWin || parentWin.isDestroyed()) {
+      return { canceled: false, saved: false, error: 'Host window unavailable.' };
+    }
+    const dialogOpts: Electron.SaveDialogOptions = {
+      title: 'Export Plugin Diagnostics (.json)',
+      defaultPath: safeDefaultName,
+      filters: [{ name: 'JSON Support Report', extensions: ['json'] }],
+    };
+    const result = await dialog.showSaveDialog(parentWin, dialogOpts);
+    if (result.canceled || !result.filePath) {
+      return { canceled: true, saved: false };
+    }
+    const saveRes = saveDiagnosticsJsonAtomically(result.filePath, jsonText, {
+      confirmOverwrite: true,
+    });
+    return {
+      canceled: false,
+      ...saveRes,
+    };
+  }
+);
 
 ipcMain.handle('overlay:getWsTicket', () => {
   return serverHandle?.security?.issueWsTicket('host') ?? null;

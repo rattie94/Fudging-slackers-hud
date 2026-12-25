@@ -10,14 +10,17 @@ import {
   canInstallValidatedPackage,
   computeUnapprovedPermissions,
   createPluginLogsController,
+  exportPluginDiagnosticsReport,
   fetchInstalledPlugins,
   fetchPluginDetail,
+  fetchPluginDiagnostics,
   fetchPluginLogs,
   formatApiCompatibilityLabel,
   formatPluginStatusBadge,
   formatPluginTierLabel,
   getPermissionDescription,
   installOrUpdatePluginPackage,
+  MAX_DIAGNOSTICS_JSON_BYTES,
   MAX_DISPLAYED_PLUGIN_LOGS,
   MAX_PLUGIN_ZIP_BYTES,
   PERMISSION_DESCRIPTIONS,
@@ -800,6 +803,108 @@ test('Phase 4B.4.2.2 async log viewer race verification: switch, late response, 
   );
   await pUnmount;
   assert.equal(observedChanges.length, countAtDispose);
+});
+
+test('Phase 4B.4.3 fetchPluginDiagnostics, exportPluginDiagnosticsReport, and Electron save IPC', async () => {
+  const sampleReport = {
+    reportSchemaVersion: 1,
+    generatedAtIso: '2026-12-25T23:00:00.000Z',
+    application: { name: 'Fudging Slacker Hud', version: '1.3.6', pluginApiVersion: '2.0.0' },
+    plugin: {
+      id: 'com.example.demo-plugin',
+      name: 'Demo',
+      version: '1.0.0',
+      author: 'FS',
+      description: 'Desc',
+      tier: 'declarative',
+      apiVersion: '^2.0.0',
+      apiCompatible: true,
+      platforms: ['windows'],
+    },
+    lifecycle: {
+      enabled: true,
+      status: 'enabled',
+      hasRollback: false,
+      installedAtIso: '2026-12-25T22:00:00.000Z',
+      updatedAtIso: '2026-12-25T22:00:00.000Z',
+      errorMessage: null,
+    },
+    permissions: { requested: ['telemetry:watching'], granted: ['telemetry:watching'], networkAllowlist: [] },
+    capabilities: { declarativePanels: [], sandboxedUiPanels: null, wasmCompute: null },
+    dependencies: {},
+    settingsSchema: [],
+    recentLogs: [],
+    omittedSections: [],
+    limits: { maxJsonBytes: MAX_DIAGNOSTICS_JSON_BYTES, maxLogEntries: 50, maxStringLength: 500, maxDepth: 6, maxArrayItems: 100 },
+  };
+
+  // Missing desktop save dialog -> clean error
+  const noDialog = await exportPluginDiagnosticsReport('http://localhost:1080', 'com.example.demo-plugin', {
+    fetchImpl: async () => new Response(JSON.stringify({ report: sampleReport }), { status: 200 }),
+  });
+  assert.equal(noDialog.ok, false);
+  assert.match(noDialog.errorMessage || '', /host desktop app/);
+
+  // User cancels save dialog -> canceled: true, ok: false
+  const canceled = await exportPluginDiagnosticsReport('http://localhost:1080', 'com.example.demo-plugin', {
+    fetchImpl: async () => new Response(JSON.stringify({ report: sampleReport }), { status: 200 }),
+    saveJsonImpl: async () => ({ canceled: true, saved: false }),
+  });
+  assert.equal(canceled.canceled, true);
+  assert.equal(canceled.ok, false);
+
+  // Switching plugins while diagnostics fetch is pending aborts save without calling saveJsonImpl
+  let saveCalledAfterSwitch = false;
+  const switchedMidFlight = await exportPluginDiagnosticsReport('http://localhost:1080', 'com.example.demo-plugin', {
+    fetchImpl: async () => new Response(JSON.stringify({ report: sampleReport }), { status: 200 }),
+    saveJsonImpl: async () => {
+      saveCalledAfterSwitch = true;
+      return { canceled: false, saved: true };
+    },
+    shouldProceed: () => false,
+  });
+  assert.equal(saveCalledAfterSwitch, false);
+  assert.equal(switchedMidFlight.canceled, true);
+  assert.equal(switchedMidFlight.ok, false);
+
+  // Successful export
+  let savedText = '';
+  const exported = await exportPluginDiagnosticsReport('http://localhost:1080', 'com.example.demo-plugin', {
+    fetchImpl: async () => new Response(JSON.stringify({ report: sampleReport }), { status: 200 }),
+    saveJsonImpl: async (name, text) => {
+      assert.equal(name, 'com.example.demo-plugin-diagnostics.json');
+      savedText = text;
+      return { canceled: false, saved: true, fileName: name };
+    },
+  });
+  assert.equal(exported.ok, true);
+  assert.equal(exported.fileName, 'com.example.demo-plugin-diagnostics.json');
+  assert.equal(JSON.parse(savedText).reportSchemaVersion, 1);
+
+  // 403 error
+  const forbidden = await fetchPluginDiagnostics('http://localhost:1080', 'com.example.demo-plugin', async () =>
+    new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403 })
+  );
+  assert.equal(forbidden.ok, false);
+  assert.match(forbidden.errorMessage || '', /Host authentication required/);
+
+  // Check Electron preload/main IPC & UI section
+  const preloadSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../../desktop/src/preload.cts'),
+    'utf8'
+  );
+  const mainSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../../desktop/src/main.ts'),
+    'utf8'
+  );
+  const sectionSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../src/components/PluginsManagerSection.tsx'),
+    'utf8'
+  );
+  assert.match(preloadSrc, /savePluginDiagnosticsJson:/);
+  assert.match(mainSrc, /ipcMain\.handle\(\s*'overlay:savePluginDiagnosticsJson'/);
+  assert.match(sectionSrc, /plugins-diagnostics-section/);
+  assert.match(sectionSrc, /plugins-export-diagnostics-btn/);
 });
 
 test('SettingsHubWindow preserves v1 MODS tab alongside host-only v2 PLUGINS tab', () => {

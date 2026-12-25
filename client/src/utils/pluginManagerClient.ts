@@ -1099,3 +1099,181 @@ export function createPluginLogsController(opts: {
     },
   };
 }
+
+export const MAX_DIAGNOSTICS_JSON_BYTES = 256 * 1024;
+
+export interface PluginDiagnosticsReport {
+  reportSchemaVersion: number;
+  generatedAtIso: string;
+  application: {
+    name: string;
+    version: string;
+    pluginApiVersion: string;
+  };
+  plugin: {
+    id: string;
+    name: string;
+    version: string;
+    author: string;
+    description: string;
+    tier: string;
+    apiVersion: string;
+    apiCompatible: boolean;
+    platforms: string[];
+  };
+  lifecycle: {
+    enabled: boolean;
+    status: string;
+    hasRollback: boolean;
+    installedAtIso: string;
+    updatedAtIso: string;
+    errorMessage: string | null;
+  };
+  permissions: {
+    requested: string[];
+    granted: string[];
+    networkAllowlist: string[];
+  };
+  capabilities: {
+    declarativePanels: unknown[] | null;
+    sandboxedUiPanels: unknown[] | null;
+    wasmCompute: { entry: string; exportName?: string; hasLatestOutput: boolean } | null;
+  };
+  dependencies: Record<string, string>;
+  settingsSchema: Array<{ key: string; type: string; label: string; description?: string }>;
+  recentLogs: PluginLogEntry[];
+  omittedSections: Array<{ section: string; reason: string }>;
+  limits: {
+    maxJsonBytes: number;
+    maxLogEntries: number;
+    maxStringLength: number;
+    maxDepth: number;
+    maxArrayItems: number;
+  };
+}
+
+export interface PluginDiagnosticsFetchResult {
+  ok: boolean;
+  report: PluginDiagnosticsReport | null;
+  errorMessage: string | null;
+}
+
+export async function fetchPluginDiagnostics(
+  apiBase: string,
+  pluginId: string,
+  fetchImpl: FetchLike = apiFetch
+): Promise<PluginDiagnosticsFetchResult> {
+  const base = apiBase.replace(/\/+$/, '');
+  try {
+    const res = await fetchImpl(
+      `${base}/api/plugins/${encodeURIComponent(pluginId)}/diagnostics`
+    );
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        report: null,
+        errorMessage: 'Host authentication required to export plugin diagnostics.',
+      };
+    }
+    if (!res.ok) {
+      let msg = `Failed to generate diagnostics (HTTP ${res.status}).`;
+      try {
+        const errBody = (await res.json()) as { error?: string };
+        if (errBody?.error) msg = errBody.error;
+      } catch {
+        // ignore
+      }
+      return { ok: false, report: null, errorMessage: msg };
+    }
+    const payload = (await res.json()) as { report?: PluginDiagnosticsReport };
+    if (!payload?.report || typeof payload.report !== 'object') {
+      return {
+        ok: false,
+        report: null,
+        errorMessage: 'Diagnostics response did not include a valid report.',
+      };
+    }
+    return {
+      ok: true,
+      report: payload.report,
+      errorMessage: null,
+    };
+  } catch {
+    return {
+      ok: false,
+      report: null,
+      errorMessage: 'Plugin diagnostics service is currently unavailable.',
+    };
+  }
+}
+
+export interface PluginDiagnosticsExportResult {
+  ok: boolean;
+  canceled: boolean;
+  fileName?: string;
+  errorMessage: string | null;
+}
+
+export async function exportPluginDiagnosticsReport(
+  apiBase: string,
+  pluginId: string,
+  opts: {
+    fetchImpl?: FetchLike;
+    saveJsonImpl?: (
+      suggestedFileName: string,
+      jsonText: string
+    ) => Promise<{ canceled: boolean; saved: boolean; fileName?: string; error?: string }>;
+    shouldProceed?: () => boolean;
+  } = {}
+): Promise<PluginDiagnosticsExportResult> {
+  const saveFn = opts.saveJsonImpl;
+  if (!saveFn) {
+    return {
+      ok: false,
+      canceled: false,
+      errorMessage: 'Native JSON save dialog is only available in the host desktop app.',
+    };
+  }
+  const fetched = await fetchPluginDiagnostics(apiBase, pluginId, opts.fetchImpl);
+  if (opts.shouldProceed && !opts.shouldProceed()) {
+    return {
+      ok: false,
+      canceled: true,
+      errorMessage: null,
+    };
+  }
+  if (!fetched.ok || !fetched.report) {
+    return {
+      ok: false,
+      canceled: false,
+      errorMessage: fetched.errorMessage || 'Failed to generate diagnostics report.',
+    };
+  }
+  const jsonText = JSON.stringify(fetched.report, null, 2);
+  if (new TextEncoder().encode(jsonText).length > MAX_DIAGNOSTICS_JSON_BYTES) {
+    return {
+      ok: false,
+      canceled: false,
+      errorMessage: `Diagnostics report exceeds the ${MAX_DIAGNOSTICS_JSON_BYTES} byte limit.`,
+    };
+  }
+  const safeId = pluginId.replace(/[^a-zA-Z0-9._-]/g, '-');
+  const suggestedFileName = `${safeId}-diagnostics.json`;
+  const saved = await saveFn(suggestedFileName, jsonText);
+  if (saved.canceled) {
+    return { ok: false, canceled: true, errorMessage: null };
+  }
+  if (!saved.saved) {
+    return {
+      ok: false,
+      canceled: false,
+      errorMessage: saved.error || 'Failed to save diagnostics report.',
+    };
+  }
+  return {
+    ok: true,
+    canceled: false,
+    fileName: saved.fileName || suggestedFileName,
+    errorMessage: null,
+  };
+}

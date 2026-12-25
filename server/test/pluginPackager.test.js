@@ -10,7 +10,9 @@ import { ChaseEngine } from '../dist/chase/engine.js';
 import { startApiServer } from '../dist/index.js';
 import { HostCapabilityBroker } from '../dist/plugins/capabilityBroker.js';
 import {
+  MAX_DIAGNOSTICS_JSON_BYTES,
   PluginManager,
+  sanitizeDiagnosticsValue,
   sanitizePluginLogMessage,
   sanitizePluginLogs,
 } from '../dist/plugins/pluginManager.js';
@@ -1171,4 +1173,167 @@ test('Phase 4B.4.2.1 audit: Basic auth, URL-encoded secrets, query params, Unico
   );
   assert.ok(totalBytes <= 32 * 1024, `Expected <= 32768 bytes, got ${totalBytes}`);
   assert.equal(bounded.truncated, true);
+});
+
+test('Phase 4B.4.3 plugin diagnostics export: auth, isolation, privacy, limits, and lifecycle', async () => {
+  // 1. Limits unit checks: depth <= 6, array <= 100, string <= 500
+  const deepObj = { a: { b: { c: { d: { e: { f: { g: 'too-deep' } } } } } } };
+  const sanitizedDeep = sanitizeDiagnosticsValue(deepObj);
+  assert.equal(sanitizedDeep.a.b.c.d.e.f, '[omitted: max depth exceeded]');
+
+  const bigArr = Array.from({ length: 150 }, (_, i) => `item-${i}`);
+  const sanitizedArr = sanitizeDiagnosticsValue(bigArr);
+  assert.equal(sanitizedArr.length, 100);
+
+  const longStr = sanitizeDiagnosticsValue('z'.repeat(800));
+  assert.ok(longStr.length <= 500);
+
+  // Circular reference & nested/encoded secrets in sanitizeDiagnosticsValue
+  const circ = {
+    nested: {
+      auth: 'Authorization: Basic c2VjcmV0 pairToken%3DencPair123 C:\\Users\\adamj\\secret.key',
+    },
+  };
+  circ.self = circ;
+  const sanitizedCirc = sanitizeDiagnosticsValue(circ);
+  assert.equal(sanitizedCirc.self, '[omitted: circular reference]');
+  assert.equal(sanitizedCirc.nested.auth.includes('c2VjcmV0'), false);
+  assert.equal(sanitizedCirc.nested.auth.includes('encPair123'), false);
+  assert.equal(sanitizedCirc.nested.auth.includes('secret.key'), false);
+
+  // 2. End-to-end API authorization, privacy, and lifecycle checks
+  const workDir = makeTempDir('fs-diag-work-');
+  const dataDir = makeTempDir('fs-diag-data-');
+  const pluginDir = path.join(workDir, 'diag-plugin');
+  fs.mkdirSync(path.join(pluginDir, 'panels'), { recursive: true });
+  fs.writeFileSync(
+    path.join(pluginDir, 'panels', 'main.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      id: 'main',
+      title: 'Main',
+      refreshMs: 2000,
+      root: { type: 'card', title: 'Diag', children: [{ type: 'text', text: 'Hi' }] },
+    }),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(pluginDir, 'fshud-plugin.json'),
+    JSON.stringify({
+      manifestVersion: 2,
+      id: 'com.example.diag-test',
+      name: 'Diag Test Plugin',
+      description: 'Diagnostics test plugin',
+      version: '1.0.0',
+      apiVersion: '^2.0.0',
+      author: 'Test Author',
+      tier: 'declarative',
+      platforms: ['windows'],
+      permissions: ['storage:plugin', 'network:fetch'],
+      networkAllowlist: ['https://api.example.com'],
+      panels: [
+        {
+          id: 'main',
+          title: 'Main',
+          dockLabel: 'Main',
+          entry: 'panels/main.json',
+          defaults: { title: 'Main', width: 320, height: 200, minW: 200, minH: 120 },
+        },
+      ],
+      settings: [
+        { key: 'secretNote', type: 'string', label: 'Private Note', default: 'default' },
+      ],
+    }),
+    'utf8'
+  );
+  const packed = packPluginDirectory(pluginDir);
+  assert.equal(packed.ok, true);
+
+  const handle = await startApiServer({ dataDir, port: 0 });
+  const baseUrl = `http://127.0.0.1:${handle.port}`;
+  try {
+    const inst = await fetch(`${baseUrl}/api/plugins/install`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ zipBase64: packed.zipBuffer.toString('base64'), allowUpdate: false }),
+    });
+    assert.equal(inst.status, 200);
+
+    // Grant permissions, enable, and store a private setting value
+    await fetch(`${baseUrl}/api/plugins/com.example.diag-test/permissions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ grant: ['storage:plugin', 'network:fetch'] }),
+    });
+    await fetch(`${baseUrl}/api/plugins/com.example.diag-test/enable`, {
+      method: 'POST',
+      headers: { 'X-FS-Host-Token': handle.security.hostToken },
+    });
+    await fetch(`${baseUrl}/api/plugins/com.example.diag-test/settings`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ secretNote: 'SUPER_PRIVATE_SETTING_VALUE_123' }),
+    });
+
+    // Unauthenticated -> 401
+    const unauth = await fetch(`${baseUrl}/api/plugins/com.example.diag-test/diagnostics`);
+    assert.equal(unauth.status, 401);
+
+    // Pair & OBS -> 403
+    const pairDiag = await fetch(`${baseUrl}/api/plugins/com.example.diag-test/diagnostics`, {
+      headers: { Authorization: `Bearer ${handle.security.pairToken}` },
+    });
+    assert.equal(pairDiag.status, 403);
+
+    const obsDiag = await fetch(`${baseUrl}/api/plugins/com.example.diag-test/diagnostics`, {
+      headers: { 'X-FS-Obs-Token': handle.security.obsToken },
+    });
+    assert.equal(obsDiag.status, 403);
+
+    // Invalid ID -> 400; missing ID -> 404
+    const badId = await fetch(`${baseUrl}/api/plugins/..%2Fother/diagnostics`, {
+      headers: { 'X-FS-Host-Token': handle.security.hostToken },
+    });
+    assert.equal(badId.status, 400);
+
+    const missingId = await fetch(`${baseUrl}/api/plugins/com.example.missing/diagnostics`, {
+      headers: { 'X-FS-Host-Token': handle.security.hostToken },
+    });
+    assert.equal(missingId.status, 404);
+
+    // Host diagnostics succeeds and excludes private setting values, tokens, and paths
+    const hostDiag = await fetch(`${baseUrl}/api/plugins/com.example.diag-test/diagnostics`, {
+      headers: { 'X-FS-Host-Token': handle.security.hostToken },
+    });
+    assert.equal(hostDiag.status, 200);
+    const { report } = await hostDiag.json();
+    assert.equal(report.reportSchemaVersion, 1);
+    assert.equal(report.plugin.id, 'com.example.diag-test');
+    assert.equal(report.application.pluginApiVersion, '2.0.0');
+    assert.deepEqual(report.permissions.networkAllowlist, ['https://api.example.com']);
+    assert.equal(report.settingsSchema.length, 1);
+    assert.ok(report.recentLogs.length <= 50);
+    assert.ok(Array.isArray(report.omittedSections) && report.omittedSections.length >= 5);
+
+    const serialized = JSON.stringify(report);
+    assert.ok(Buffer.byteLength(serialized, 'utf8') <= MAX_DIAGNOSTICS_JSON_BYTES);
+    assert.equal(serialized.includes('SUPER_PRIVATE_SETTING_VALUE_123'), false);
+    assert.equal(serialized.includes(handle.security.hostToken), false);
+    assert.equal(serialized.includes(handle.security.pairToken), false);
+    assert.equal(serialized.includes(handle.security.obsToken), false);
+    assert.equal(serialized.includes(dataDir), false);
+  } finally {
+    await handle.close();
+    fs.rmSync(workDir, { recursive: true, force: true });
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
 });

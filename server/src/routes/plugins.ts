@@ -397,6 +397,21 @@ export function createPluginsRouter(
     }
   });
 
+  router.get('/:id/diagnostics', (req, res) => {
+    try {
+      const report = pluginManager.buildDiagnosticsReport(req.params.id, {
+        wasmHasOutput: Boolean(wasmRuntime?.getLatestOutput(req.params.id)),
+      });
+      if (!report) {
+        res.status(404).json({ error: `Plugin not found: ${req.params.id}` });
+        return;
+      }
+      res.json({ report });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid plugin ID' });
+    }
+  });
+
   router.post('/validate', async (req, res) => {
     if (activeValidations >= MAX_CONCURRENT_VALIDATIONS) {
       res.status(429).json({ error: 'Too many concurrent validation requests' });

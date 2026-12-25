@@ -164,6 +164,140 @@ export function sanitizePluginLogs(
   return { logs: sanitized, truncated };
 }
 
+export const MAX_DIAGNOSTICS_JSON_BYTES = 256 * 1024;
+export const MAX_DIAGNOSTICS_LOG_ENTRIES = 50;
+export const MAX_DIAGNOSTICS_STRING_CHARS = 500;
+export const MAX_DIAGNOSTICS_DEPTH = 6;
+export const MAX_DIAGNOSTICS_ARRAY_ITEMS = 100;
+
+export function sanitizeDiagnosticsValue(
+  value: unknown,
+  depth = 0,
+  seen = new WeakSet<object>()
+): unknown {
+  if (value === null || value === undefined) return value ?? null;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string') {
+    if (!value.trim()) return '';
+    const cleaned = sanitizePluginLogMessage(value);
+    return cleaned.length > MAX_DIAGNOSTICS_STRING_CHARS
+      ? `${cleaned.slice(0, MAX_DIAGNOSTICS_STRING_CHARS - 15)}... [truncated]`
+      : cleaned;
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return '[omitted: circular reference]';
+    if (depth >= MAX_DIAGNOSTICS_DEPTH) {
+      return '[omitted: max depth exceeded]';
+    }
+    seen.add(value);
+    try {
+      return value
+        .slice(0, MAX_DIAGNOSTICS_ARRAY_ITEMS)
+        .map((item) => sanitizeDiagnosticsValue(item, depth + 1, seen));
+    } finally {
+      seen.delete(value);
+    }
+  }
+  if (typeof value === 'object') {
+    if (seen.has(value)) return '[omitted: circular reference]';
+    if (depth >= MAX_DIAGNOSTICS_DEPTH) {
+      return '[omitted: max depth exceeded]';
+    }
+    seen.add(value);
+    try {
+      const out: Record<string, unknown> = {};
+      const entries = Object.entries(value as Record<string, unknown>).slice(
+        0,
+        MAX_DIAGNOSTICS_ARRAY_ITEMS
+      );
+      for (const [k, v] of entries) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+        if (typeof v === 'function' || typeof v === 'symbol') continue;
+        const cleanKey = k.slice(0, 64);
+        out[cleanKey] = sanitizeDiagnosticsValue(v, depth + 1, seen);
+      }
+      return out;
+    } finally {
+      seen.delete(value);
+    }
+  }
+  return null;
+}
+
+export interface PluginDiagnosticsReport {
+  reportSchemaVersion: 1;
+  generatedAtIso: string;
+  application: {
+    name: string;
+    version: string;
+    pluginApiVersion: string;
+  };
+  plugin: {
+    id: string;
+    name: string;
+    version: string;
+    author: string;
+    description: string;
+    tier: string;
+    apiVersion: string;
+    apiCompatible: boolean;
+    platforms: string[];
+  };
+  lifecycle: {
+    enabled: boolean;
+    status: PluginLifecycleStatus;
+    hasRollback: boolean;
+    installedAtIso: string;
+    updatedAtIso: string;
+    errorMessage: string | null;
+  };
+  permissions: {
+    requested: string[];
+    granted: string[];
+    networkAllowlist: string[];
+  };
+  capabilities: {
+    declarativePanels: Array<{
+      id: string;
+      title: string;
+      dockLabel: string;
+      category?: string;
+      width: number;
+      height: number;
+    }> | null;
+    sandboxedUiPanels: Array<{
+      id: string;
+      title: string;
+      dockLabel: string;
+      category?: string;
+      width: number;
+      height: number;
+    }> | null;
+    wasmCompute: {
+      entry: string;
+      exportName?: string;
+      hasLatestOutput: boolean;
+    } | null;
+  };
+  dependencies: Record<string, string>;
+  settingsSchema: Array<{
+    key: string;
+    type: string;
+    label: string;
+    description?: string;
+  }>;
+  recentLogs: PluginLogEntry[];
+  omittedSections: Array<{ section: string; reason: string }>;
+  limits: {
+    maxJsonBytes: number;
+    maxLogEntries: number;
+    maxStringLength: number;
+    maxDepth: number;
+    maxArrayItems: number;
+  };
+}
+
 export interface ManagedPluginStatus {
   id: string;
   name: string;
@@ -1565,5 +1699,136 @@ export class PluginManager {
       installedAtIso: rec.installedAtIso,
       updatedAtIso: rec.updatedAtIso,
     };
+  }
+
+  public buildDiagnosticsReport(
+    pluginId: string,
+    opts?: { appVersion?: string; wasmHasOutput?: boolean }
+  ): PluginDiagnosticsReport | null {
+    validatePluginId(pluginId);
+    const status = this.getStatus(pluginId);
+    if (!status) return null;
+
+    const panelSummaries = status.panels.slice(0, MAX_DIAGNOSTICS_ARRAY_ITEMS).map((p) => ({
+      id: p.id,
+      title: p.title,
+      dockLabel: p.dockLabel,
+      ...(p.category ? { category: p.category } : {}),
+      width: p.defaults.width,
+      height: p.defaults.height,
+    }));
+
+    const omittedSections: Array<{ section: string; reason: string }> = [
+      { section: 'private_setting_values', reason: 'Excluded for privacy and security' },
+      { section: 'plugin_kv_storage', reason: 'Excluded for privacy and security' },
+      { section: 'credentials_and_tokens', reason: 'Never included in diagnostics' },
+      { section: 'session_identifiers', reason: 'Never included in diagnostics' },
+      { section: 'plugin_source_code', reason: 'Not exported in support reports' },
+    ];
+    if (status.tier !== 'declarative') {
+      omittedSections.push({ section: 'capabilities.declarativePanels', reason: `Plugin tier is ${status.tier}` });
+    }
+    if (status.tier !== 'sandboxed-ui') {
+      omittedSections.push({ section: 'capabilities.sandboxedUiPanels', reason: `Plugin tier is ${status.tier}` });
+    }
+    if (status.tier !== 'worker') {
+      omittedSections.push({ section: 'capabilities.wasmCompute', reason: `Plugin tier is ${status.tier}` });
+    }
+
+    const boundedLogs = this.getBoundedLogs(pluginId, MAX_DIAGNOSTICS_LOG_ENTRIES);
+    const rawReport: PluginDiagnosticsReport = {
+      reportSchemaVersion: 1,
+      generatedAtIso: new Date().toISOString(),
+      application: {
+        name: 'Fudging Slacker Hud',
+        version: opts?.appVersion || '1.3.6',
+        pluginApiVersion: HOST_PLUGIN_API_VERSION,
+      },
+      plugin: {
+        id: status.id,
+        name: status.name,
+        version: status.version,
+        author: status.author,
+        description: status.description,
+        tier: status.tier,
+        apiVersion: status.apiVersion,
+        apiCompatible: status.apiCompatible,
+        platforms: status.platforms,
+      },
+      lifecycle: {
+        enabled: status.enabled,
+        status: status.status,
+        hasRollback: status.hasRollback,
+        installedAtIso: status.installedAtIso,
+        updatedAtIso: status.updatedAtIso,
+        errorMessage: status.errorMessage,
+      },
+      permissions: {
+        requested: status.requestedPermissions,
+        granted: status.grantedPermissions,
+        networkAllowlist: status.networkAllowlist,
+      },
+      capabilities: {
+        declarativePanels: status.tier === 'declarative' ? panelSummaries : null,
+        sandboxedUiPanels: status.tier === 'sandboxed-ui' ? panelSummaries : null,
+        wasmCompute:
+          status.tier === 'worker' && status.compute
+            ? {
+                entry: status.compute.entry,
+                ...(status.compute.exportName ? { exportName: status.compute.exportName } : {}),
+                hasLatestOutput: Boolean(opts?.wasmHasOutput),
+              }
+            : null,
+      },
+      dependencies: status.dependencies,
+      settingsSchema: status.settingsSchema.slice(0, MAX_DIAGNOSTICS_ARRAY_ITEMS).map((s) => ({
+        key: s.key,
+        type: s.type,
+        label: s.label,
+        ...(s.description ? { description: s.description } : {}),
+      })),
+      recentLogs: boundedLogs.logs,
+      omittedSections,
+      limits: {
+        maxJsonBytes: MAX_DIAGNOSTICS_JSON_BYTES,
+        maxLogEntries: MAX_DIAGNOSTICS_LOG_ENTRIES,
+        maxStringLength: MAX_DIAGNOSTICS_STRING_CHARS,
+        maxDepth: MAX_DIAGNOSTICS_DEPTH,
+        maxArrayItems: MAX_DIAGNOSTICS_ARRAY_ITEMS,
+      },
+    };
+
+    const sanitized = sanitizeDiagnosticsValue(rawReport) as PluginDiagnosticsReport;
+    while (
+      sanitized.recentLogs.length > 0 &&
+      Buffer.byteLength(JSON.stringify({ report: sanitized }), 'utf8') > MAX_DIAGNOSTICS_JSON_BYTES
+    ) {
+      sanitized.recentLogs.shift();
+    }
+    if (
+      Buffer.byteLength(JSON.stringify({ report: sanitized }), 'utf8') > MAX_DIAGNOSTICS_JSON_BYTES
+    ) {
+      sanitized.settingsSchema = [];
+      sanitized.omittedSections.push({
+        section: 'settingsSchema',
+        reason: 'Omitted to stay within 256 KB diagnostic size limit',
+      });
+    }
+    if (
+      Buffer.byteLength(JSON.stringify({ report: sanitized }), 'utf8') > MAX_DIAGNOSTICS_JSON_BYTES
+    ) {
+      sanitized.capabilities.declarativePanels = null;
+      sanitized.capabilities.sandboxedUiPanels = null;
+      sanitized.omittedSections.push({
+        section: 'capabilities.panels',
+        reason: 'Omitted to stay within 256 KB diagnostic size limit',
+      });
+    }
+    if (
+      Buffer.byteLength(JSON.stringify({ report: sanitized }), 'utf8') > MAX_DIAGNOSTICS_JSON_BYTES
+    ) {
+      throw new Error('Diagnostics report exceeds maximum 256 KB size limit');
+    }
+    return sanitized;
   }
 }
