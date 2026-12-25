@@ -141,6 +141,13 @@ interface ElectronOverlayBridge {
   onPanelClosed: (cb: (panel: string) => void) => () => void;
   sendZwiftChat?: (text: string, openChatKey?: string) => Promise<{ ok: boolean; error?: string }>;
   getWsTicket?: () => Promise<string | null>;
+  selectPluginZip?: () => Promise<{
+    canceled: boolean;
+    fileName?: string;
+    sizeBytes?: number;
+    zipBase64?: string;
+    error?: string;
+  }>;
   apiRequest?: (
     method: string,
     apiPath: string,

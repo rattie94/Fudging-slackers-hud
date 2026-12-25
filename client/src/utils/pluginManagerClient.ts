@@ -291,3 +291,294 @@ export async function fetchPluginDetail(
     };
   }
 }
+
+export const MAX_PLUGIN_ZIP_BYTES = 10 * 1024 * 1024;
+
+export interface PluginZipSelectionResult {
+  canceled: boolean;
+  fileName?: string;
+  sizeBytes?: number;
+  zipBase64?: string;
+  error?: string;
+}
+
+export interface PluginValidationManifest {
+  id: string;
+  name: string;
+  version: string;
+  apiVersion: string;
+  hostApiVersion?: string;
+  apiCompatible?: boolean;
+  tier: string;
+  permissions: string[];
+  panels: string[];
+}
+
+export interface PluginValidationResponse {
+  ok: boolean;
+  valid: boolean;
+  sha256?: string;
+  fileCount: number;
+  totalBytes: number;
+  manifest: PluginValidationManifest | null;
+  errors: string[];
+  warnings: string[];
+  errorMessage: string | null;
+}
+
+export interface PluginInstallResult {
+  ok: boolean;
+  plugin: InstalledPluginSummary | null;
+  errorMessage: string | null;
+}
+
+export function estimateBase64Bytes(base64: string): number {
+  const clean = base64.replace(/\s+/g, '');
+  if (!clean) return 0;
+  const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((clean.length * 3) / 4) - padding);
+}
+
+export function validatePluginZipSelection(
+  sel: PluginZipSelectionResult | null | undefined
+): { ok: boolean; canceled: boolean; fileName: string; sizeBytes: number; zipBase64: string; error: string | null } {
+  if (!sel || sel.canceled) {
+    return { ok: false, canceled: true, fileName: '', sizeBytes: 0, zipBase64: '', error: null };
+  }
+  if (sel.error) {
+    return { ok: false, canceled: false, fileName: sel.fileName || '', sizeBytes: 0, zipBase64: '', error: sel.error };
+  }
+  const fileName = String(sel.fileName || '').trim();
+  if (!fileName.toLowerCase().endsWith('.zip')) {
+    return {
+      ok: false,
+      canceled: false,
+      fileName,
+      sizeBytes: 0,
+      zipBase64: '',
+      error: 'Only .zip plugin packages are supported.',
+    };
+  }
+  const zipBase64 = typeof sel.zipBase64 === 'string' ? sel.zipBase64.trim() : '';
+  const sizeBytes = typeof sel.sizeBytes === 'number' ? sel.sizeBytes : estimateBase64Bytes(zipBase64);
+  if (!zipBase64 || sizeBytes <= 0) {
+    return {
+      ok: false,
+      canceled: false,
+      fileName,
+      sizeBytes: 0,
+      zipBase64: '',
+      error: 'Selected ZIP file is empty.',
+    };
+  }
+  if (sizeBytes > MAX_PLUGIN_ZIP_BYTES || estimateBase64Bytes(zipBase64) > MAX_PLUGIN_ZIP_BYTES) {
+    return {
+      ok: false,
+      canceled: false,
+      fileName,
+      sizeBytes,
+      zipBase64: '',
+      error: `Selected ZIP file exceeds the ${MAX_PLUGIN_ZIP_BYTES} byte limit.`,
+    };
+  }
+  return {
+    ok: true,
+    canceled: false,
+    fileName,
+    sizeBytes,
+    zipBase64,
+    error: null,
+  };
+}
+
+export function canInstallValidatedPackage(
+  validation: PluginValidationResponse | null | undefined
+): boolean {
+  if (!validation || !validation.ok || !validation.valid || !validation.manifest) {
+    return false;
+  }
+  if (validation.manifest.apiCompatible === false) {
+    return false;
+  }
+  return true;
+}
+
+export function computeUnapprovedPermissions(
+  requestedPermissions: string[],
+  existingPlugin: InstalledPluginSummary | null | undefined
+): string[] {
+  if (!Array.isArray(requestedPermissions) || requestedPermissions.length === 0) {
+    return [];
+  }
+  const alreadyGranted = new Set(existingPlugin?.grantedPermissions ?? []);
+  return requestedPermissions.filter((perm) => !alreadyGranted.has(perm));
+}
+
+export async function validatePluginPackage(
+  apiBase: string,
+  zipBase64: string,
+  fetchImpl: FetchLike = apiFetch
+): Promise<PluginValidationResponse> {
+  const cleanB64 = typeof zipBase64 === 'string' ? zipBase64.trim() : '';
+  const estimated = estimateBase64Bytes(cleanB64);
+  if (!cleanB64 || estimated <= 0) {
+    return {
+      ok: false,
+      valid: false,
+      fileCount: 0,
+      totalBytes: 0,
+      manifest: null,
+      errors: ['ZIP package data is empty.'],
+      warnings: [],
+      errorMessage: 'ZIP package data is empty.',
+    };
+  }
+  if (estimated > MAX_PLUGIN_ZIP_BYTES) {
+    const msg = `Package exceeds ${MAX_PLUGIN_ZIP_BYTES} byte limit.`;
+    return {
+      ok: false,
+      valid: false,
+      fileCount: 0,
+      totalBytes: 0,
+      manifest: null,
+      errors: [msg],
+      warnings: [],
+      errorMessage: msg,
+    };
+  }
+
+  const base = apiBase.replace(/\/+$/, '');
+  try {
+    const res = await fetchImpl(`${base}/api/plugins/validate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ zipBase64: cleanB64 }),
+    });
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        valid: false,
+        fileCount: 0,
+        totalBytes: 0,
+        manifest: null,
+        errors: ['Host authentication required to validate plugins.'],
+        warnings: [],
+        errorMessage: 'Host authentication required to validate plugins.',
+      };
+    }
+    if (!res.ok) {
+      let msg = `Validation failed (HTTP ${res.status}).`;
+      try {
+        const errBody = (await res.json()) as { error?: string };
+        if (errBody?.error) msg = errBody.error;
+      } catch {
+        // ignore
+      }
+      return {
+        ok: false,
+        valid: false,
+        fileCount: 0,
+        totalBytes: 0,
+        manifest: null,
+        errors: [msg],
+        warnings: [],
+        errorMessage: msg,
+      };
+    }
+    const payload = (await res.json()) as {
+      valid?: boolean;
+      sha256?: string;
+      fileCount?: number;
+      totalBytes?: number;
+      manifest?: PluginValidationManifest | null;
+      errors?: string[];
+      warnings?: string[];
+    };
+    return {
+      ok: true,
+      valid: Boolean(payload?.valid),
+      sha256: typeof payload?.sha256 === 'string' ? payload.sha256 : undefined,
+      fileCount: Number(payload?.fileCount ?? 0),
+      totalBytes: Number(payload?.totalBytes ?? 0),
+      manifest: payload?.manifest ?? null,
+      errors: Array.isArray(payload?.errors) ? payload.errors.map(String) : [],
+      warnings: Array.isArray(payload?.warnings) ? payload.warnings.map(String) : [],
+      errorMessage: null,
+    };
+  } catch {
+    return {
+      ok: false,
+      valid: false,
+      fileCount: 0,
+      totalBytes: 0,
+      manifest: null,
+      errors: ['Cannot reach the Plugin Manager API for validation.'],
+      warnings: [],
+      errorMessage: 'Cannot reach the Plugin Manager API for validation.',
+    };
+  }
+}
+
+export async function installOrUpdatePluginPackage(
+  apiBase: string,
+  opts: { zipBase64: string; allowUpdate: boolean },
+  fetchImpl: FetchLike = apiFetch
+): Promise<PluginInstallResult> {
+  const cleanB64 = typeof opts.zipBase64 === 'string' ? opts.zipBase64.trim() : '';
+  const estimated = estimateBase64Bytes(cleanB64);
+  if (!cleanB64 || estimated <= 0 || estimated > MAX_PLUGIN_ZIP_BYTES) {
+    return {
+      ok: false,
+      plugin: null,
+      errorMessage: `Package must be 1..${MAX_PLUGIN_ZIP_BYTES} bytes.`,
+    };
+  }
+
+  const base = apiBase.replace(/\/+$/, '');
+  try {
+    const res = await fetchImpl(`${base}/api/plugins/install`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        zipBase64: cleanB64,
+        allowUpdate: opts.allowUpdate === true,
+      }),
+    });
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        plugin: null,
+        errorMessage: 'Host authentication required to install or update plugins.',
+      };
+    }
+    if (!res.ok) {
+      let msg = `Plugin ${opts.allowUpdate ? 'update' : 'installation'} failed (HTTP ${res.status}).`;
+      try {
+        const errBody = (await res.json()) as { error?: string };
+        if (errBody?.error) msg = errBody.error;
+      } catch {
+        // ignore
+      }
+      return { ok: false, plugin: null, errorMessage: msg };
+    }
+    const payload = (await res.json()) as { success?: boolean; plugin?: InstalledPluginSummary };
+    if (!payload?.plugin) {
+      return {
+        ok: false,
+        plugin: null,
+        errorMessage: 'Plugin install response did not include plugin status.',
+      };
+    }
+    return {
+      ok: true,
+      plugin: sanitizePluginSummary(payload.plugin),
+      errorMessage: null,
+    };
+  } catch {
+    return {
+      ok: false,
+      plugin: null,
+      errorMessage: 'Cannot reach the Plugin Manager API.',
+    };
+  }
+}

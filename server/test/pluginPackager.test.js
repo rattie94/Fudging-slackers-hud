@@ -239,3 +239,229 @@ test('CLI plugin-cli.mjs create, validate, pack return 0 on valid inputs and non
     fs.rmSync(workDir, { recursive: true, force: true });
   }
 });
+
+test('POST /api/plugins/validate rejects incompatible apiVersion and POST /api/plugins/install does not auto-grant permissions', async () => {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fshud-val-compat-'));
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fshud-val-compat-data-'));
+  const pluginDir = path.join(workDir, 'bad-compat');
+  fs.mkdirSync(path.join(pluginDir, 'panels'), { recursive: true });
+  fs.writeFileSync(
+    path.join(pluginDir, 'panels', 'main.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      id: 'main',
+      title: 'Main',
+      refreshMs: 2000,
+      root: {
+        type: 'card',
+        title: 'Hello',
+        children: [{ type: 'text', text: 'Hello' }],
+      },
+    }),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(pluginDir, 'fshud-plugin.json'),
+    JSON.stringify({
+      manifestVersion: 2,
+      id: 'com.example.incompat-test',
+      name: 'Incompatible Test',
+      description: 'Incompatible apiVersion test',
+      version: '1.0.0',
+      apiVersion: '^99.0.0',
+      author: 'Test',
+      tier: 'declarative',
+      platforms: ['windows'],
+      permissions: ['telemetry:watching'],
+      panels: [
+        {
+          id: 'main',
+          title: 'Main',
+          dockLabel: 'Main',
+          entry: 'panels/main.json',
+          defaults: { title: 'Main', width: 320, height: 200, minW: 200, minH: 120 },
+        },
+      ],
+      settings: [],
+    }),
+    'utf8'
+  );
+
+  const packed = packPluginDirectory(pluginDir);
+  assert.equal(packed.ok, true);
+
+  const handle = await startApiServer({ dataDir, port: 0 });
+  const baseUrl = `http://127.0.0.1:${handle.port}`;
+  try {
+    const valRes = await fetch(`${baseUrl}/api/plugins/validate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ zipBase64: packed.zipBuffer.toString('base64') }),
+    });
+    assert.equal(valRes.status, 200);
+    const valJson = await valRes.json();
+    assert.equal(valJson.valid, false);
+    assert.equal(valJson.manifest.apiCompatible, false);
+    assert.ok(valJson.errors.some((e) => e.includes('Incompatible apiVersion')));
+
+    // Direct /install call cannot bypass apiVersion compatibility check (even with allowUpdate: true)
+    const directInstallRes = await fetch(`${baseUrl}/api/plugins/install`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ zipBase64: packed.zipBuffer.toString('base64'), allowUpdate: true }),
+    });
+    assert.equal(directInstallRes.status, 400);
+    const directInstallJson = await directInstallRes.json();
+    assert.match(directInstallJson.error || '', /Unsupported apiVersion/);
+
+    // Malformed base64 is rejected with 400 on both /validate and /install
+    for (const ep of ['/api/plugins/validate', '/api/plugins/install']) {
+      const badB64Res = await fetch(`${baseUrl}${ep}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-FS-Host-Token': handle.security.hostToken,
+        },
+        body: JSON.stringify({ zipBase64: 'not!valid!base64===' }),
+      });
+      assert.equal(badB64Res.status, 400, `Expected 400 for malformed base64 on ${ep}`);
+    }
+
+    // Oversized base64 is rejected with 413 before decoding
+    const oversizedB64 = 'A'.repeat(14 * 1024 * 1024);
+    const bigRes = await fetch(`${baseUrl}/api/plugins/validate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ zipBase64: oversizedB64 }),
+    });
+    assert.equal(bigRes.status, 413);
+
+    // Update preserves existing granted permissions, does not auto-grant new ones, and prunes removed ones
+    const v1Dir = path.join(workDir, 'perm-v1');
+    fs.mkdirSync(path.join(v1Dir, 'panels'), { recursive: true });
+    fs.writeFileSync(
+      path.join(v1Dir, 'panels', 'main.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        id: 'main',
+        title: 'Main',
+        refreshMs: 2000,
+        root: { type: 'card', title: 'V1', children: [{ type: 'text', text: 'V1' }] },
+      }),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(v1Dir, 'fshud-plugin.json'),
+      JSON.stringify({
+        manifestVersion: 2,
+        id: 'com.example.perm-preserve',
+        name: 'Perm Preserve',
+        description: 'Tests permission preservation across update',
+        version: '1.0.0',
+        apiVersion: '^2.0.0',
+        author: 'Test',
+        tier: 'declarative',
+        platforms: ['windows'],
+        permissions: ['telemetry:watching', 'alerts:emit'],
+        panels: [
+          {
+            id: 'main',
+            title: 'Main',
+            dockLabel: 'Main',
+            entry: 'panels/main.json',
+            defaults: { title: 'Main', width: 320, height: 200, minW: 200, minH: 120 },
+          },
+        ],
+        settings: [],
+      }),
+      'utf8'
+    );
+    const v1Pack = packPluginDirectory(v1Dir);
+    assert.equal(v1Pack.ok, true);
+
+    const instV1 = await fetch(`${baseUrl}/api/plugins/install`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ zipBase64: v1Pack.zipBuffer.toString('base64'), allowUpdate: false }),
+    });
+    assert.equal(instV1.status, 200);
+    const instV1Json = await instV1.json();
+    assert.deepEqual(instV1Json.plugin.grantedPermissions, []);
+
+    // Grant v1 permissions and enable
+    const g = await fetch(`${baseUrl}/api/plugins/com.example.perm-preserve/permissions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ grant: ['telemetry:watching', 'alerts:emit'] }),
+    });
+    assert.equal(g.status, 200);
+    const en = await fetch(`${baseUrl}/api/plugins/com.example.perm-preserve/enable`, {
+      method: 'POST',
+      headers: { 'X-FS-Host-Token': handle.security.hostToken },
+    });
+    assert.equal(en.status, 200);
+
+    // Update to v2: keeps telemetry:watching, removes alerts:emit, adds storage:plugin
+    fs.writeFileSync(
+      path.join(v1Dir, 'fshud-plugin.json'),
+      JSON.stringify({
+        manifestVersion: 2,
+        id: 'com.example.perm-preserve',
+        name: 'Perm Preserve',
+        description: 'Tests permission preservation across update',
+        version: '2.0.0',
+        apiVersion: '^2.0.0',
+        author: 'Test',
+        tier: 'declarative',
+        platforms: ['windows'],
+        permissions: ['telemetry:watching', 'storage:plugin'],
+        panels: [
+          {
+            id: 'main',
+            title: 'Main',
+            dockLabel: 'Main',
+            entry: 'panels/main.json',
+            defaults: { title: 'Main', width: 320, height: 200, minW: 200, minH: 120 },
+          },
+        ],
+        settings: [],
+      }),
+      'utf8'
+    );
+    const v2Pack = packPluginDirectory(v1Dir);
+    assert.equal(v2Pack.ok, true);
+
+    const instV2 = await fetch(`${baseUrl}/api/plugins/install`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ zipBase64: v2Pack.zipBuffer.toString('base64'), allowUpdate: true }),
+    });
+    assert.equal(instV2.status, 200);
+    const instV2Json = await instV2.json();
+    assert.equal(instV2Json.plugin.status, 'blocked');
+    assert.equal(instV2Json.plugin.enabled, false);
+    assert.deepEqual(instV2Json.plugin.grantedPermissions, ['telemetry:watching']);
+  } finally {
+    await handle.close();
+    fs.rmSync(workDir, { recursive: true, force: true });
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});

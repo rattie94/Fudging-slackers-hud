@@ -3,7 +3,7 @@ import express from 'express';
 import { getRequestAuthIdentityHash, getRequestAuthRole } from '../security/apiSecurity.js';
 import type { HostCapabilityBroker } from '../plugins/capabilityBroker.js';
 import { VALID_PLUGIN_PERMISSIONS, type PluginPermission } from '../plugins/pluginManifest.js';
-import type { PluginManager } from '../plugins/pluginManager.js';
+import { HOST_PLUGIN_API_VERSION, isSemverCompatible, type PluginManager } from '../plugins/pluginManager.js';
 import type { PluginStore } from '../plugins/pluginStore.js';
 import type { WasmComputeManager } from '../plugins/wasmRuntime.js';
 import { MAX_PLUGIN_PACKAGE_BYTES } from '../plugins/safeZip.js';
@@ -22,6 +22,36 @@ interface SandboxSessionRecord {
 const MAX_SANDBOX_SESSIONS = 64;
 const SANDBOX_SESSION_TTL_MS = 60 * 60 * 1000;
 const MAX_CONCURRENT_VALIDATIONS = 4;
+const MAX_BASE64_CHARS = Math.ceil((MAX_PLUGIN_PACKAGE_BYTES * 4) / 3) + 4;
+const STRICT_BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+
+function decodeStrictZipBase64(
+  zipBase64: unknown
+): { ok: true; buffer: Buffer } | { ok: false; status: number; error: string } {
+  if (typeof zipBase64 !== 'string' || !zipBase64.trim()) {
+    return { ok: false, status: 400, error: 'zipBase64 is required' };
+  }
+  const clean = zipBase64.trim();
+  if (clean.length > MAX_BASE64_CHARS) {
+    return {
+      ok: false,
+      status: 413,
+      error: `Package exceeds ${MAX_PLUGIN_PACKAGE_BYTES} bytes`,
+    };
+  }
+  if (clean.length % 4 !== 0 || !STRICT_BASE64_RE.test(clean)) {
+    return { ok: false, status: 400, error: 'Malformed zipBase64 payload' };
+  }
+  const buf = Buffer.from(clean, 'base64');
+  if (buf.length === 0 || buf.length > MAX_PLUGIN_PACKAGE_BYTES) {
+    return {
+      ok: false,
+      status: 413,
+      error: `Package must be 1..${MAX_PLUGIN_PACKAGE_BYTES} bytes`,
+    };
+  }
+  return { ok: true, buffer: buf };
+}
 
 export function createPluginsRouter(
   pluginManager: PluginManager,
@@ -364,19 +394,24 @@ export function createPluginsRouter(
     }
     activeValidations += 1;
     try {
-      const { zipBase64 } = (req.body ?? {}) as { zipBase64?: unknown };
-      if (typeof zipBase64 !== 'string' || !zipBase64.trim()) {
-        res.status(400).json({ error: 'zipBase64 is required' });
+      const decoded = decodeStrictZipBase64((req.body ?? {}).zipBase64);
+      if (!decoded.ok) {
+        res.status(decoded.status).json({ error: decoded.error });
         return;
       }
-      const buf = Buffer.from(zipBase64, 'base64');
-      if (buf.length === 0 || buf.length > MAX_PLUGIN_PACKAGE_BYTES) {
-        res.status(413).json({ error: `Package must be 1..${MAX_PLUGIN_PACKAGE_BYTES} bytes` });
-        return;
-      }
+      const buf = decoded.buffer;
       const result = await validatePluginZipBuffer(buf);
+      const apiCompatible = result.manifest
+        ? isSemverCompatible(result.manifest.apiVersion, HOST_PLUGIN_API_VERSION)
+        : false;
+      const errors = [...result.errors];
+      if (result.manifest && !apiCompatible) {
+        errors.push(
+          `Incompatible apiVersion "${result.manifest.apiVersion}" (host is ${HOST_PLUGIN_API_VERSION})`
+        );
+      }
       res.json({
-        valid: result.valid,
+        valid: result.valid && apiCompatible,
         sha256: result.sha256,
         fileCount: result.fileCount,
         totalBytes: result.totalBytes,
@@ -386,12 +421,14 @@ export function createPluginsRouter(
               name: result.manifest.name,
               version: result.manifest.version,
               apiVersion: result.manifest.apiVersion,
+              hostApiVersion: HOST_PLUGIN_API_VERSION,
+              apiCompatible,
               tier: result.manifest.tier,
               permissions: result.manifest.permissions,
               panels: result.manifest.panels.map((p) => p.id),
             }
           : null,
-        errors: result.errors,
+        errors,
         warnings: result.warnings,
       });
     } catch (err) {
@@ -407,15 +444,12 @@ export function createPluginsRouter(
         zipBase64?: unknown;
         allowUpdate?: unknown;
       };
-      if (typeof zipBase64 !== 'string' || !zipBase64.trim()) {
-        res.status(400).json({ error: 'zipBase64 is required' });
+      const decoded = decodeStrictZipBase64(zipBase64);
+      if (!decoded.ok) {
+        res.status(decoded.status).json({ error: decoded.error });
         return;
       }
-      const buf = Buffer.from(zipBase64, 'base64');
-      if (buf.length > MAX_PLUGIN_PACKAGE_BYTES) {
-        res.status(413).json({ error: `Package exceeds ${MAX_PLUGIN_PACKAGE_BYTES} bytes` });
-        return;
-      }
+      const buf = decoded.buffer;
       const plugin = await pluginManager.installFromZipBuffer(buf, {
         allowUpdate: allowUpdate === true,
       });

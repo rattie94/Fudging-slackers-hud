@@ -4,12 +4,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   canAccessPluginManagerUi,
+  canInstallValidatedPackage,
+  computeUnapprovedPermissions,
   fetchInstalledPlugins,
   fetchPluginDetail,
   formatApiCompatibilityLabel,
   formatPluginStatusBadge,
   formatPluginTierLabel,
+  installOrUpdatePluginPackage,
+  MAX_PLUGIN_ZIP_BYTES,
   sanitizePluginSummary,
+  validatePluginPackage,
+  validatePluginZipSelection,
   type InstalledPluginSummary,
 } from '../src/utils/pluginManagerClient.ts';
 
@@ -186,13 +192,210 @@ test('PluginsManagerSection.tsx implements all read-only states without mutation
   assert.match(src, /fetchPluginDetail/);
   assert.match(src, /Declared \(Not Granted\)/);
 
-  // Must not call mutation or log endpoints
-  assert.equal(src.includes('/install'), false);
+  // Must not call permission-grant, settings-write, log, or rollback/uninstall endpoints
   assert.equal(src.includes('/uninstall'), false);
   assert.equal(src.includes('/enable'), false);
   assert.equal(src.includes('/disable'), false);
   assert.equal(src.includes('/rollback'), false);
   assert.equal(src.includes('/logs'), false);
+  assert.equal(src.includes('/permissions'), false);
+
+  // Must include Phase 4B.2 host-only ZIP selection, validation review, explicit confirmation & duplicate-submit lock
+  assert.match(src, /plugins-select-zip-btn/);
+  assert.match(src, /plugins-validation-review/);
+  assert.match(src, /plugins-confirm-install-btn/);
+  assert.match(src, /plugins-new-permissions-notice/);
+  assert.match(src, /operationLockRef/);
+  assert.match(src, /disabled=\{installingZip \|\| validatingZip\}/);
+});
+
+test('Phase 4B.2 validatePluginZipSelection handles cancellation, invalid types, empty, and oversized archives', () => {
+  const canceled = validatePluginZipSelection({ canceled: true });
+  assert.equal(canceled.ok, false);
+  assert.equal(canceled.canceled, true);
+  assert.equal(canceled.error, null);
+
+  const wrongExt = validatePluginZipSelection({
+    canceled: false,
+    fileName: 'malware.exe',
+    sizeBytes: 128,
+    zipBase64: 'AAAA',
+  });
+  assert.equal(wrongExt.ok, false);
+  assert.match(wrongExt.error || '', /Only \.zip/);
+
+  const empty = validatePluginZipSelection({
+    canceled: false,
+    fileName: 'empty.zip',
+    sizeBytes: 0,
+    zipBase64: '',
+  });
+  assert.equal(empty.ok, false);
+  assert.match(empty.error || '', /empty/i);
+
+  const oversized = validatePluginZipSelection({
+    canceled: false,
+    fileName: 'huge.zip',
+    sizeBytes: MAX_PLUGIN_ZIP_BYTES + 1,
+    zipBase64: 'AAAA',
+  });
+  assert.equal(oversized.ok, false);
+  assert.match(oversized.error || '', /limit/);
+
+  const valid = validatePluginZipSelection({
+    canceled: false,
+    fileName: 'plugin.zip',
+    sizeBytes: 4,
+    zipBase64: 'UEsDBA==',
+  });
+  assert.equal(valid.ok, true);
+  assert.equal(valid.fileName, 'plugin.zip');
+});
+
+test('Phase 4B.2 validatePluginPackage, compatibility gate, and install/update workflow', async () => {
+  // Oversized base64 rejected client-side without hitting API
+  let called = false;
+  const tooBigB64 = 'A'.repeat(Math.ceil((MAX_PLUGIN_ZIP_BYTES + 32) * 4 / 3));
+  const sizeBlocked = await validatePluginPackage('http://localhost:1080', tooBigB64, async () => {
+    called = true;
+    return new Response('{}', { status: 200 });
+  });
+  assert.equal(called, false);
+  assert.equal(sizeBlocked.ok, false);
+
+  // Validation with warnings & compatible manifest
+  const valOk = await validatePluginPackage('http://localhost:1080', 'UEsDBA==', async () =>
+    new Response(
+      JSON.stringify({
+        valid: true,
+        fileCount: 3,
+        totalBytes: 512,
+        manifest: {
+          id: 'com.fs.test',
+          name: 'Test Plugin',
+          version: '1.1.0',
+          apiVersion: '^2.0.0',
+          hostApiVersion: '2.0.0',
+          apiCompatible: true,
+          tier: 'declarative',
+          permissions: ['telemetry:watching', 'storage:plugin'],
+          panels: ['main'],
+        },
+        errors: [],
+        warnings: ['Requests permissions'],
+      }),
+      { status: 200 }
+    )
+  );
+  assert.equal(valOk.ok, true);
+  assert.equal(valOk.valid, true);
+  assert.equal(valOk.warnings.length, 1);
+  assert.equal(canInstallValidatedPackage(valOk), true);
+
+  // Incompatible package cannot be installed
+  const valIncompat = await validatePluginPackage('http://localhost:1080', 'UEsDBA==', async () =>
+    new Response(
+      JSON.stringify({
+        valid: false,
+        fileCount: 3,
+        totalBytes: 512,
+        manifest: {
+          id: 'com.fs.test',
+          name: 'Test Plugin',
+          version: '1.1.0',
+          apiVersion: '^99.0.0',
+          hostApiVersion: '2.0.0',
+          apiCompatible: false,
+          tier: 'declarative',
+          permissions: [],
+          panels: ['main'],
+        },
+        errors: ['Incompatible apiVersion'],
+        warnings: [],
+      }),
+      { status: 200 }
+    )
+  );
+  assert.equal(canInstallValidatedPackage(valIncompat), false);
+
+  // New install & update permission-grant preservation
+  assert.deepEqual(
+    computeUnapprovedPermissions(['telemetry:watching', 'storage:plugin'], null),
+    ['telemetry:watching', 'storage:plugin']
+  );
+  const existing = makePlugin({ grantedPermissions: ['telemetry:watching'] });
+  assert.deepEqual(
+    computeUnapprovedPermissions(['telemetry:watching', 'storage:plugin'], existing),
+    ['storage:plugin']
+  );
+
+  // New install sends allowUpdate: false; Update sends allowUpdate: true
+  const seenBodies: Array<{ allowUpdate: boolean }> = [];
+  const newInstall = await installOrUpdatePluginPackage(
+    'http://localhost:1080',
+    { zipBase64: 'UEsDBA==', allowUpdate: false },
+    async (_url, init) => {
+      seenBodies.push(JSON.parse(String(init?.body)));
+      return new Response(
+        JSON.stringify({
+          success: true,
+          plugin: makePlugin({ enabled: false, status: 'blocked', grantedPermissions: [] }),
+        }),
+        { status: 200 }
+      );
+    }
+  );
+  assert.equal(newInstall.ok, true);
+  assert.equal(newInstall.plugin?.status, 'blocked');
+  assert.deepEqual(newInstall.plugin?.grantedPermissions, []);
+  assert.equal(seenBodies[0].allowUpdate, false);
+
+  const updateInstall = await installOrUpdatePluginPackage(
+    'http://localhost:1080',
+    { zipBase64: 'UEsDBA==', allowUpdate: true },
+    async (_url, init) => {
+      seenBodies.push(JSON.parse(String(init?.body)));
+      return new Response(
+        JSON.stringify({
+          success: true,
+          plugin: makePlugin({ version: '1.3.0', enabled: false, status: 'blocked' }),
+        }),
+        { status: 200 }
+      );
+    }
+  );
+  assert.equal(updateInstall.ok, true);
+  assert.equal(updateInstall.plugin?.version, '1.3.0');
+  assert.equal(seenBodies[1].allowUpdate, true);
+
+  // Auth error on install
+  const forbiddenInstall = await installOrUpdatePluginPackage(
+    'http://localhost:1080',
+    { zipBase64: 'UEsDBA==', allowUpdate: false },
+    async () => new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403 })
+  );
+  assert.equal(forbiddenInstall.ok, false);
+  assert.match(forbiddenInstall.errorMessage || '', /Host authentication required/);
+});
+
+test('Electron preload & main IPC expose narrowly scoped selectPluginZip without raw path leakage', () => {
+  const preloadSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../../desktop/src/preload.cts'),
+    'utf8'
+  );
+  const mainSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../../desktop/src/main.ts'),
+    'utf8'
+  );
+  assert.match(preloadSrc, /selectPluginZip:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('overlay:selectPluginZip'\)/);
+  assert.match(mainSrc, /ipcMain\.handle\('overlay:selectPluginZip'/);
+  assert.match(mainSrc, /extensions:\s*\['zip'\]/);
+  assert.match(mainSrc, /MAX_PLUGIN_ZIP_BYTES/);
+  assert.match(mainSrc, /lstat\.isSymbolicLink\(\)/);
+  assert.match(mainSrc, /fs\.openSync\(selectedPath,\s*'r'\)/);
+  assert.match(mainSrc, /fs\.fstatSync\(fd\)/);
+  assert.match(mainSrc, /fs\.readSync\(fd,/);
+  assert.match(mainSrc, /fileName:\s*path\.basename\(selectedPath\)/);
 });
 
 test('SettingsHubWindow preserves v1 MODS tab alongside host-only v2 PLUGINS tab', () => {

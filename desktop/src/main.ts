@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { app, BrowserWindow, clipboard, globalShortcut, ipcMain, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, screen, shell } from 'electron';
 import {
   ALL_PANEL_IDS,
   HUD_PANEL_IDS,
@@ -1011,6 +1011,94 @@ ipcMain.handle(
     }
   }
 );
+
+const MAX_PLUGIN_ZIP_BYTES = 10 * 1024 * 1024;
+
+ipcMain.handle('overlay:selectPluginZip', async (evt) => {
+  const parentWin = BrowserWindow.fromWebContents(evt.sender) ?? undefined;
+  const dialogOpts: Electron.OpenDialogOptions = {
+    title: 'Select Plugin Package (.zip)',
+    properties: ['openFile'],
+    filters: [{ name: 'Plugin Packages', extensions: ['zip'] }],
+  };
+  const result = parentWin
+    ? await dialog.showOpenDialog(parentWin, dialogOpts)
+    : await dialog.showOpenDialog(dialogOpts);
+  if (result.canceled || result.filePaths.length === 0) {
+    return { canceled: true };
+  }
+  const selectedPath = result.filePaths[0];
+  if (path.extname(selectedPath).toLowerCase() !== '.zip') {
+    return { canceled: false, error: 'Only .zip plugin packages are supported.' };
+  }
+  let fd: number | null = null;
+  try {
+    const lstat = fs.lstatSync(selectedPath);
+    if (lstat.isSymbolicLink() || !lstat.isFile()) {
+      return { canceled: false, error: 'Selected item is not a regular file.' };
+    }
+    if (lstat.size <= 0) {
+      return { canceled: false, error: 'Selected ZIP file is empty.' };
+    }
+    if (lstat.size > MAX_PLUGIN_ZIP_BYTES) {
+      return {
+        canceled: false,
+        error: `Selected ZIP file exceeds the ${MAX_PLUGIN_ZIP_BYTES} byte limit.`,
+      };
+    }
+    fd = fs.openSync(selectedPath, 'r');
+    const fstat = fs.fstatSync(fd);
+    if (!fstat.isFile()) {
+      return { canceled: false, error: 'Selected item is not a regular file.' };
+    }
+    if (lstat.ino !== 0 && (fstat.ino !== lstat.ino || fstat.dev !== lstat.dev)) {
+      return { canceled: false, error: 'Selected file changed during validation.' };
+    }
+    if (fstat.size <= 0) {
+      return { canceled: false, error: 'Selected ZIP file is empty.' };
+    }
+    if (fstat.size > MAX_PLUGIN_ZIP_BYTES) {
+      return {
+        canceled: false,
+        error: `Selected ZIP file exceeds the ${MAX_PLUGIN_ZIP_BYTES} byte limit.`,
+      };
+    }
+    const maxRead = Math.min(fstat.size, MAX_PLUGIN_ZIP_BYTES) + 1;
+    const scratch = Buffer.allocUnsafe(maxRead);
+    let totalRead = 0;
+    while (totalRead < maxRead) {
+      const bytesRead = fs.readSync(fd, scratch, totalRead, maxRead - totalRead, totalRead);
+      if (bytesRead <= 0) break;
+      totalRead += bytesRead;
+    }
+    if (totalRead === 0) {
+      return { canceled: false, error: 'Selected ZIP file is empty.' };
+    }
+    if (totalRead > MAX_PLUGIN_ZIP_BYTES) {
+      return {
+        canceled: false,
+        error: `Selected ZIP file exceeds the ${MAX_PLUGIN_ZIP_BYTES} byte limit.`,
+      };
+    }
+    const buf = scratch.subarray(0, totalRead);
+    return {
+      canceled: false,
+      fileName: path.basename(selectedPath),
+      sizeBytes: buf.length,
+      zipBase64: buf.toString('base64'),
+    };
+  } catch {
+    return { canceled: false, error: 'Unable to read the selected ZIP file.' };
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore close failure
+      }
+    }
+  }
+});
 
 ipcMain.handle('overlay:getWsTicket', () => {
   return serverHandle?.security?.issueWsTicket('host') ?? null;

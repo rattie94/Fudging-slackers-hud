@@ -1,24 +1,33 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  FileArchive,
   Lock,
   Puzzle,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Upload,
   WifiOff,
+  X,
 } from 'lucide-react';
 import {
   canAccessPluginManagerUi,
+  canInstallValidatedPackage,
+  computeUnapprovedPermissions,
   fetchInstalledPlugins,
   fetchPluginDetail,
   formatApiCompatibilityLabel,
   formatPluginStatusBadge,
   formatPluginTierLabel,
+  installOrUpdatePluginPackage,
+  validatePluginPackage,
+  validatePluginZipSelection,
   type FetchLike,
   type InstalledPluginSummary,
   type PluginManagerLoadState,
+  type PluginValidationResponse,
 } from '../utils/pluginManagerClient.ts';
 
 export interface PluginsManagerSectionProps {
@@ -91,6 +100,21 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
     return initialSnapshot.plugins.find((p) => p.id === targetId) ?? initialSnapshot.plugins[0];
   });
 
+  // Phase 4B.2 host-only ZIP selection, validation, and install/update workflow
+  const [pendingZip, setPendingZip] = useState<{
+    fileName: string;
+    sizeBytes: number;
+    zipBase64: string;
+  } | null>(null);
+  const [selectionError, setSelectionError] = useState<string | null>(null);
+  const [validatingZip, setValidatingZip] = useState(false);
+  const [validationResult, setValidationResult] = useState<PluginValidationResponse | null>(null);
+  const [installingZip, setInstallingZip] = useState(false);
+  const [actionFeedback, setActionFeedback] = useState<{ ok: boolean; message: string } | null>(
+    null
+  );
+  const operationLockRef = useRef(false);
+
   const loadList = useCallback(async () => {
     if (!isHostAllowed) return;
     setLoadState('loading');
@@ -133,6 +157,108 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
     }
   };
 
+  const clearPendingPackage = () => {
+    if (validatingZip || installingZip || operationLockRef.current) return;
+    setPendingZip(null);
+    setSelectionError(null);
+    setValidationResult(null);
+  };
+
+  const handleSelectZip = async () => {
+    if (!isHostAllowed || operationLockRef.current || validatingZip || installingZip) return;
+    const selectFn = window.electronOverlay?.selectPluginZip;
+    if (!selectFn) {
+      setSelectionError('Native ZIP file dialog is only available in the host desktop app.');
+      return;
+    }
+    operationLockRef.current = true;
+    setSelectionError(null);
+    setActionFeedback(null);
+    try {
+      const rawSelection = await selectFn();
+      const checked = validatePluginZipSelection(rawSelection);
+      if (checked.canceled) {
+        return;
+      }
+      if (!checked.ok) {
+        setPendingZip(null);
+        setValidationResult(null);
+        setSelectionError(checked.error || 'Invalid plugin ZIP selection.');
+        return;
+      }
+      setPendingZip({
+        fileName: checked.fileName,
+        sizeBytes: checked.sizeBytes,
+        zipBase64: checked.zipBase64,
+      });
+      setValidationResult(null);
+      setValidatingZip(true);
+      const valRes = await validatePluginPackage(apiBase, checked.zipBase64, fetchImpl);
+      setValidationResult(valRes);
+    } finally {
+      setValidatingZip(false);
+      operationLockRef.current = false;
+    }
+  };
+
+  const handleConfirmInstallOrUpdate = async () => {
+    if (
+      !isHostAllowed ||
+      !pendingZip ||
+      !canInstallValidatedPackage(validationResult) ||
+      operationLockRef.current ||
+      validatingZip ||
+      installingZip
+    ) {
+      return;
+    }
+    const manifestId = validationResult?.manifest?.id || '';
+    const existingPlugin = plugins.find((p) => p.id === manifestId) ?? null;
+    const allowUpdate = Boolean(existingPlugin);
+    const unapprovedPerms = computeUnapprovedPermissions(
+      validationResult?.manifest?.permissions ?? [],
+      existingPlugin
+    );
+
+    operationLockRef.current = true;
+    setInstallingZip(true);
+    setActionFeedback(null);
+    try {
+      const installRes = await installOrUpdatePluginPackage(
+        apiBase,
+        { zipBase64: pendingZip.zipBase64, allowUpdate },
+        fetchImpl
+      );
+      if (!installRes.ok || !installRes.plugin) {
+        setActionFeedback({
+          ok: false,
+          message: installRes.errorMessage || 'Plugin installation failed.',
+        });
+        return;
+      }
+
+      await loadList();
+      setSelectedId(installRes.plugin.id);
+      setSelectedDetail(installRes.plugin);
+      setPendingZip(null);
+      setValidationResult(null);
+      setSelectionError(null);
+
+      const actionWord = allowUpdate ? 'Updated' : 'Installed';
+      const permNote =
+        unapprovedPerms.length > 0
+          ? ` Unapproved permissions (${unapprovedPerms.join(', ')}) were not granted automatically; plugin remains ${installRes.plugin.status} until permissions are reviewed.`
+          : '';
+      setActionFeedback({
+        ok: true,
+        message: `${actionWord} ${installRes.plugin.name} v${installRes.plugin.version}.${permNote}`,
+      });
+    } finally {
+      setInstallingZip(false);
+      operationLockRef.current = false;
+    }
+  };
+
   if (!isHostAllowed) {
     return (
       <div
@@ -155,9 +281,18 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
       ? selectedDetail
       : plugins.find((p) => p.id === selectedId) ?? null;
 
+  const validatedManifest = validationResult?.manifest ?? null;
+  const existingTargetPlugin = validatedManifest
+    ? plugins.find((p) => p.id === validatedManifest.id) ?? null
+    : null;
+  const unapprovedPermissionsOnInstall = validatedManifest
+    ? computeUnapprovedPermissions(validatedManifest.permissions, existingTargetPlugin)
+    : [];
+  const installAllowed = canInstallValidatedPackage(validationResult);
+
   return (
     <div className="space-y-4 text-xs" data-testid="plugins-manager-section">
-      {/* Header & Refresh */}
+      {/* Header, Select ZIP & Refresh */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Puzzle className="h-4 w-4 text-pink-400" />
@@ -167,20 +302,216 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
           <span className="rounded border border-pink-400/40 bg-pink-500/20 px-1.5 py-0.5 text-[10px] font-mono-tabular text-pink-200">
             {plugins.length}
           </span>
-          <span className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] text-zinc-300">
-            Read-Only
-          </span>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadList()}
-          disabled={loadState === 'loading'}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-pink-400/45 bg-pink-500/20 px-2.5 py-1 text-[11px] font-bold text-pink-200 hover:bg-pink-500/35 disabled:opacity-50 transition"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loadState === 'loading' ? 'animate-spin' : ''}`} />
-          Refresh
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            data-testid="plugins-select-zip-btn"
+            onClick={() => void handleSelectZip()}
+            disabled={validatingZip || installingZip}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded bg-amber-400 px-2.5 py-1 text-[11px] font-black text-zinc-950 hover:bg-amber-300 disabled:opacity-50 transition"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            Select ZIP
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadList()}
+            disabled={loadState === 'loading' || validatingZip || installingZip}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-pink-400/45 bg-pink-500/20 px-2.5 py-1 text-[11px] font-bold text-pink-200 hover:bg-pink-500/35 disabled:opacity-50 transition"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loadState === 'loading' ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
       </div>
+
+      {/* Action Feedback Banner */}
+      {actionFeedback && (
+        <div
+          data-testid="plugins-action-feedback"
+          className={`rounded-xl border px-3.5 py-2.5 flex items-start justify-between gap-2 text-[11px] ${
+            actionFeedback.ok
+              ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-100'
+              : 'border-rose-400/50 bg-rose-500/15 text-rose-100'
+          }`}
+        >
+          <span>{actionFeedback.message}</span>
+          <button
+            type="button"
+            onClick={() => setActionFeedback(null)}
+            className="cursor-pointer rounded p-0.5 hover:bg-white/10"
+            title="Dismiss"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Selection Error Banner */}
+      {selectionError && (
+        <div
+          data-testid="plugins-selection-error"
+          className="rounded-xl border border-rose-400/50 bg-rose-500/15 px-3.5 py-2.5 flex items-start justify-between gap-2 text-[11px] text-rose-100"
+        >
+          <span>{selectionError}</span>
+          <button
+            type="button"
+            onClick={clearPendingPackage}
+            className="cursor-pointer rounded p-0.5 hover:bg-white/10"
+            title="Dismiss"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Validation & Install/Update Review Card */}
+      {pendingZip && (
+        <div
+          data-testid="plugins-validation-review"
+          className="rounded-xl border border-amber-400/55 bg-[#1b0825] p-3.5 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <FileArchive className="h-4 w-4 text-amber-300 shrink-0" />
+              <span className="font-bold text-white truncate">{pendingZip.fileName}</span>
+              <span className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] font-mono-tabular text-zinc-300">
+                {(pendingZip.sizeBytes / 1024).toFixed(1)} KB
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={clearPendingPackage}
+              disabled={validatingZip || installingZip}
+              className="cursor-pointer rounded border border-white/20 bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-zinc-200 hover:bg-white/15 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+          </div>
+
+          {validatingZip && (
+            <div data-testid="plugins-validating-state" className="text-amber-200 font-semibold">
+              Validating plugin package...
+            </div>
+          )}
+
+          {!validatingZip && validationResult && (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`rounded border px-2 py-0.5 text-[10px] font-bold uppercase ${
+                    installAllowed
+                      ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                      : 'border-rose-400/50 bg-rose-500/20 text-rose-200'
+                  }`}
+                >
+                  {installAllowed ? 'Validation Passed' : 'Validation Failed'}
+                </span>
+                {validatedManifest && (
+                  <span
+                    className={`rounded border px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      existingTargetPlugin
+                        ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
+                        : 'border-pink-400/45 bg-pink-500/20 text-pink-200'
+                    }`}
+                  >
+                    {existingTargetPlugin
+                      ? `Update Existing (v${existingTargetPlugin.version} → v${validatedManifest.version})`
+                      : 'New Installation'}
+                  </span>
+                )}
+              </div>
+
+              {validatedManifest && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-lg border border-white/10 bg-black/35 p-2.5 text-[11px]">
+                  <div>
+                    <div className="text-[10px] uppercase text-zinc-400">Plugin</div>
+                    <div className="font-bold text-white">{validatedManifest.name}</div>
+                    <div className="font-mono-tabular text-[10px] text-zinc-400">
+                      {validatedManifest.id}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase text-zinc-400">Version</div>
+                    <div className="font-mono-tabular text-white">v{validatedManifest.version}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase text-zinc-400">Tier</div>
+                    <div className="text-white">{formatPluginTierLabel(validatedManifest.tier)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase text-zinc-400">Compatibility</div>
+                    <div className="font-mono-tabular text-white">
+                      {formatApiCompatibilityLabel(validatedManifest).label}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {validatedManifest && unapprovedPermissionsOnInstall.length > 0 && (
+                <div
+                  data-testid="plugins-new-permissions-notice"
+                  className="rounded-lg border border-amber-400/45 bg-amber-500/10 p-2.5 text-[11px] text-amber-100 space-y-1"
+                >
+                  <div className="font-bold text-amber-300">
+                    Permission Review Required ({unapprovedPermissionsOnInstall.length})
+                  </div>
+                  <p>
+                    Newly requested permissions ({unapprovedPermissionsOnInstall.join(', ')}) are{' '}
+                    <strong>not granted automatically</strong>. The plugin may remain disabled or
+                    blocked until permissions are reviewed.
+                  </p>
+                </div>
+              )}
+
+              {validationResult.errors.length > 0 && (
+                <div
+                  data-testid="plugins-validation-errors"
+                  className="rounded-lg border border-rose-400/50 bg-rose-500/15 p-2.5 text-[11px] text-rose-100 space-y-1"
+                >
+                  <div className="font-bold uppercase text-[10px] text-rose-300">Errors</div>
+                  {validationResult.errors.map((err, idx) => (
+                    <div key={idx}>• {err}</div>
+                  ))}
+                </div>
+              )}
+
+              {validationResult.warnings.length > 0 && (
+                <div
+                  data-testid="plugins-validation-warnings"
+                  className="rounded-lg border border-amber-400/45 bg-amber-500/10 p-2.5 text-[11px] text-amber-100 space-y-1"
+                >
+                  <div className="font-bold uppercase text-[10px] text-amber-300">Warnings</div>
+                  {validationResult.warnings.map((w, idx) => (
+                    <div key={idx}>• {w}</div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                {installAllowed && (
+                  <button
+                    type="button"
+                    data-testid="plugins-confirm-install-btn"
+                    onClick={() => void handleConfirmInstallOrUpdate()}
+                    disabled={installingZip || validatingZip}
+                    className="cursor-pointer rounded bg-pink-500 px-3 py-1.5 text-[11px] font-black text-white hover:bg-pink-400 disabled:opacity-50 transition"
+                  >
+                    {installingZip
+                      ? existingTargetPlugin
+                        ? 'Updating...'
+                        : 'Installing...'
+                      : existingTargetPlugin
+                        ? 'Update Plugin'
+                        : 'Install Plugin'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Loading State */}
       {loadState === 'loading' && plugins.length === 0 && (
