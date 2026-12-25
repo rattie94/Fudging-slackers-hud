@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Sandboxed Widget</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div class="container">
+      <div id="title" class="title">Sandboxed Live Card</div>
+      <div class="metric-row">
+        <div class="metric">
+          <div class="label">Power</div>
+          <div id="power" class="value">-- W</div>
+        </div>
+        <div class="metric">
+          <div class="label">Heart Rate</div>
+          <div id="hr" class="value">-- bpm</div>
+        </div>
+      </div>
+      <div id="status" class="status">Waiting for host handshake...</div>
+    </div>
+    <script src="./app.js"></script>
+  </body>
+</html>

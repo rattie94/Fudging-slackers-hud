@@ -1,0 +1,18 @@
+{
+  "manifestVersion": 2,
+  "id": "com.example.tier3-wasm-compute",
+  "name": "Tier 3 WASM Compute",
+  "description": "Starter restricted WASM compute plugin using the fs_host_v1 ABI.",
+  "version": "1.0.0",
+  "apiVersion": "^2.0.0",
+  "author": "Fudging Slackers Community",
+  "tier": "worker",
+  "platforms": ["windows", "macos", "linux", "android", "web"],
+  "permissions": ["telemetry:watching"],
+  "panels": [],
+  "compute": {
+    "entry": "compute.wasm",
+    "exportName": "fs_compute"
+  },
+  "settings": []
+}

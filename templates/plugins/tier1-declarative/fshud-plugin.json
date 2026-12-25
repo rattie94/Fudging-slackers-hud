@@ -1,0 +1,37 @@
+{
+  "manifestVersion": 2,
+  "id": "com.example.tier1-power-glance",
+  "name": "Tier 1 Power Glance",
+  "description": "Starter declarative HUD panel showing live watched-rider power and route progress.",
+  "version": "1.0.0",
+  "apiVersion": "^2.0.0",
+  "author": "Fudging Slackers Community",
+  "tier": "declarative",
+  "platforms": ["windows", "macos", "linux", "android", "web"],
+  "permissions": ["telemetry:watching", "telemetry:route"],
+  "panels": [
+    {
+      "id": "glance",
+      "title": "Power Glance",
+      "dockLabel": "Glance",
+      "category": "Mod",
+      "entry": "panels/main.json",
+      "defaults": {
+        "title": "Power Glance",
+        "width": 340,
+        "height": 240,
+        "minW": 220,
+        "minH": 140,
+        "transparent": true
+      }
+    }
+  ],
+  "settings": [
+    {
+      "key": "headerLabel",
+      "type": "string",
+      "label": "Header Label",
+      "default": "Live Effort"
+    }
+  ]
+}

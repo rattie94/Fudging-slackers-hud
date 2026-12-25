@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "id": "glance",
+  "title": "Power Glance",
+  "refreshMs": 500,
+  "root": {
+    "type": "card",
+    "title": { "bind": "settings.headerLabel", "fallback": "Live Effort" },
+    "children": [
+      {
+        "type": "heading",
+        "level": 2,
+        "text": { "bind": "watching.name", "fallback": "Waiting for rider..." }
+      },
+      {
+        "type": "metric-group",
+        "children": [
+          {
+            "type": "metric",
+            "label": "Power",
+            "value": { "bind": "watching.power", "format": "integer" },
+            "unit": "W",
+            "tone": "pink"
+          },
+          {
+            "type": "metric",
+            "label": "Heart Rate",
+            "value": { "bind": "watching.heartrate", "format": "integer" },
+            "unit": "bpm"
+          }
+        ]
+      },
+      {
+        "type": "progress-bar",
+        "label": { "bind": "route.routeName", "fallback": "Route Progress" },
+        "progress": { "bind": "route.progressPct" },
+        "max": 100
+      }
+    ]
+  }
+}

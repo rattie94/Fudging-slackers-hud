@@ -1,0 +1,56 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: system-ui, -apple-system, sans-serif;
+  color: #ffffff;
+  background: transparent;
+  padding: 12px;
+}
+
+.container {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.title {
+  font-size: 13px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #f5b700;
+}
+
+.metric-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.metric {
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 31, 142, 0.35);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.label {
+  font-size: 10px;
+  text-transform: uppercase;
+  color: #d4d4d8;
+}
+
+.value {
+  font-size: 20px;
+  font-weight: 900;
+  margin-top: 2px;
+}
+
+.status {
+  font-size: 11px;
+  color: #a1a1aa;
+}

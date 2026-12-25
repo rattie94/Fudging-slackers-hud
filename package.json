@@ -12,7 +12,10 @@
                     "package:mac":  "npm run build \u0026\u0026 npm --prefix desktop run dist:mac",
                     "package:linux":  "npm run build \u0026\u0026 npm --prefix desktop run dist:linux",
                     "start":  "npm --prefix server run start",
-                    "install:all":  "npm install \u0026\u0026 npm --prefix server install \u0026\u0026 npm --prefix client install \u0026\u0026 npm --prefix desktop install"
+                    "install:all":  "npm install \u0026\u0026 npm --prefix server install \u0026\u0026 npm --prefix client install \u0026\u0026 npm --prefix desktop install",
+                    "plugin:create":  "node scripts/plugin-cli.mjs create",
+                    "plugin:validate":  "node scripts/plugin-cli.mjs validate",
+                    "plugin:pack":  "node scripts/plugin-cli.mjs pack"
                 },
     "devDependencies":  {
                             "concurrently":  "^9.1.2"

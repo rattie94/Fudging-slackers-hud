@@ -1,0 +1,37 @@
+{
+  "manifestVersion": 2,
+  "id": "com.example.tier2-sandboxed-widget",
+  "name": "Tier 2 Sandboxed Widget",
+  "description": "Starter sandboxed iframe UI plugin using the host postMessage bridge.",
+  "version": "1.0.0",
+  "apiVersion": "^2.0.0",
+  "author": "Fudging Slackers Community",
+  "tier": "sandboxed-ui",
+  "platforms": ["windows", "macos", "linux", "android", "web"],
+  "permissions": ["telemetry:watching", "storage:plugin"],
+  "panels": [
+    {
+      "id": "widget",
+      "title": "Sandboxed Widget",
+      "dockLabel": "Widget",
+      "category": "Mod",
+      "entry": "ui/index.html",
+      "defaults": {
+        "title": "Sandboxed Widget",
+        "width": 360,
+        "height": 260,
+        "minW": 240,
+        "minH": 160,
+        "transparent": true
+      }
+    }
+  ],
+  "settings": [
+    {
+      "key": "title",
+      "type": "string",
+      "label": "Widget Title",
+      "default": "Sandboxed Live Card"
+    }
+  ]
+}

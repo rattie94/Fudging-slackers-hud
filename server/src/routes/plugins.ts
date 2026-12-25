@@ -7,6 +7,7 @@ import type { PluginManager } from '../plugins/pluginManager.js';
 import type { PluginStore } from '../plugins/pluginStore.js';
 import type { WasmComputeManager } from '../plugins/wasmRuntime.js';
 import { MAX_PLUGIN_PACKAGE_BYTES } from '../plugins/safeZip.js';
+import { validatePluginZipBuffer } from '../plugins/pluginPackager.js';
 
 interface SandboxSessionRecord {
   sessionId: string;
@@ -20,6 +21,7 @@ interface SandboxSessionRecord {
 
 const MAX_SANDBOX_SESSIONS = 64;
 const SANDBOX_SESSION_TTL_MS = 60 * 60 * 1000;
+const MAX_CONCURRENT_VALIDATIONS = 4;
 
 export function createPluginsRouter(
   pluginManager: PluginManager,
@@ -29,6 +31,7 @@ export function createPluginsRouter(
 ) {
   const router = express.Router();
   const sandboxSessions = new Map<string, SandboxSessionRecord>();
+  let activeValidations = 0;
 
   const pruneSandboxSessions = () => {
     const now = Date.now();
@@ -351,6 +354,50 @@ export function createPluginsRouter(
       res.json({ logs: pluginManager.getLogs(req.params.id) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid plugin ID' });
+    }
+  });
+
+  router.post('/validate', async (req, res) => {
+    if (activeValidations >= MAX_CONCURRENT_VALIDATIONS) {
+      res.status(429).json({ error: 'Too many concurrent validation requests' });
+      return;
+    }
+    activeValidations += 1;
+    try {
+      const { zipBase64 } = (req.body ?? {}) as { zipBase64?: unknown };
+      if (typeof zipBase64 !== 'string' || !zipBase64.trim()) {
+        res.status(400).json({ error: 'zipBase64 is required' });
+        return;
+      }
+      const buf = Buffer.from(zipBase64, 'base64');
+      if (buf.length === 0 || buf.length > MAX_PLUGIN_PACKAGE_BYTES) {
+        res.status(413).json({ error: `Package must be 1..${MAX_PLUGIN_PACKAGE_BYTES} bytes` });
+        return;
+      }
+      const result = await validatePluginZipBuffer(buf);
+      res.json({
+        valid: result.valid,
+        sha256: result.sha256,
+        fileCount: result.fileCount,
+        totalBytes: result.totalBytes,
+        manifest: result.manifest
+          ? {
+              id: result.manifest.id,
+              name: result.manifest.name,
+              version: result.manifest.version,
+              apiVersion: result.manifest.apiVersion,
+              tier: result.manifest.tier,
+              permissions: result.manifest.permissions,
+              panels: result.manifest.panels.map((p) => p.id),
+            }
+          : null,
+        errors: result.errors,
+        warnings: result.warnings,
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Plugin validation failed' });
+    } finally {
+      activeValidations = Math.max(0, activeValidations - 1);
     }
   });
 
