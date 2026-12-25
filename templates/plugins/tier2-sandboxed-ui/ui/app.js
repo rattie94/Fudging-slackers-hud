@@ -41,6 +41,16 @@ window.addEventListener('message', (event) => {
       },
       '*'
     );
+    window.parent.postMessage(
+      {
+        type: 'fs-plugin:request',
+        sessionId,
+        requestId: 'init-storage-get',
+        capability: 'storage:get',
+        payload: { key: 'visitCount' },
+      },
+      '*'
+    );
     return;
   }
 
@@ -49,8 +59,29 @@ window.addEventListener('message', (event) => {
     return;
   }
 
-  if (msg.type === 'fs-host:response' && msg.requestId === 'init-tel' && msg.ok) {
-    renderTelemetry(msg.result);
+  if (msg.type === 'fs-host:response') {
+    if (msg.requestId === 'init-tel' && msg.ok) {
+      renderTelemetry(msg.result);
+      return;
+    }
+    if (msg.requestId === 'init-storage-get') {
+      const nextCount = msg.ok && typeof msg.result === 'number' ? msg.result + 1 : 1;
+      const statusEl = document.getElementById('status');
+      if (statusEl) {
+        statusEl.textContent = `Connected (sessions: ${nextCount})`;
+      }
+      window.parent.postMessage(
+        {
+          type: 'fs-plugin:request',
+          sessionId,
+          requestId: 'init-storage-set',
+          capability: 'storage:set',
+          payload: { key: 'visitCount', value: nextCount },
+        },
+        '*'
+      );
+      return;
+    }
     return;
   }
 

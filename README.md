@@ -36,3 +36,8 @@ npm run dev
 
 - Local API + WebSocket: `http://localhost:1080`
 - Dashboard UI: `http://localhost:5173`
+
+## Plugin Development
+
+- [Plugin Developer Guide](docs/PLUGIN_DEVELOPER_GUIDE.md) — Manifest v2 reference, Tier 1/2/3 runtimes, permissions, security model, CLI (`plugin:create`, `plugin:validate`, `plugin:pack`), and HUD management workflow.
+- Starter templates: `templates/plugins/tier1-declarative/`, `templates/plugins/tier2-sandboxed-ui/`, and `templates/plugins/tier3-wasm-compute/`.
