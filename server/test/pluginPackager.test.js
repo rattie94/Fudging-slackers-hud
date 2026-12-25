@@ -9,7 +9,11 @@ import express from 'express';
 import { ChaseEngine } from '../dist/chase/engine.js';
 import { startApiServer } from '../dist/index.js';
 import { HostCapabilityBroker } from '../dist/plugins/capabilityBroker.js';
-import { PluginManager } from '../dist/plugins/pluginManager.js';
+import {
+  PluginManager,
+  sanitizePluginLogMessage,
+  sanitizePluginLogs,
+} from '../dist/plugins/pluginManager.js';
 import { PluginStore } from '../dist/plugins/pluginStore.js';
 import { WasmComputeManager } from '../dist/plugins/wasmRuntime.js';
 import { createPluginsRouter } from '../dist/routes/plugins.js';
@@ -974,4 +978,197 @@ test('Phase 4B.4.1 settings editor server validation, persistence, isolation, Pa
     fs.rmSync(workDir, { recursive: true, force: true });
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
+});
+
+test('Phase 4B.4.2 plugin log viewer: auth, isolation, sanitization, bounded reads, malformed entries & query abuse', async () => {
+  // 1. Unit tests for centralized log sanitization & bounded reads
+  const redacted = sanitizePluginLogMessage(
+    'Authorization: Bearer secretTok123 hostToken=abc12345 pairToken:xyz987 obsToken=obs123 ' +
+      'password="mySecretPass" sessionId=sess_abc123 roomCode=ALPHA99 ' +
+      'C:\\Users\\adamj\\secret\\state.json /home/adamj/.config/secret.key ' +
+      'Error: boom\n    at Object.<anonymous> (C:\\app\\index.js:12:3)'
+  );
+  assert.equal(redacted.includes('secretTok123'), false);
+  assert.equal(redacted.includes('abc12345'), false);
+  assert.equal(redacted.includes('xyz987'), false);
+  assert.equal(redacted.includes('obs123'), false);
+  assert.equal(redacted.includes('mySecretPass'), false);
+  assert.equal(redacted.includes('sess_abc123'), false);
+  assert.equal(redacted.includes('ALPHA99'), false);
+  assert.equal(redacted.includes('state.json'), false);
+  assert.equal(redacted.includes('secret.key'), false);
+  assert.match(redacted, /\[REDACTED\]/);
+  assert.match(redacted, /\[REDACTED_ROOM\]/);
+  assert.match(redacted, /\[REDACTED_PATH\]/);
+
+  // Oversized message is bounded
+  const longMsg = sanitizePluginLogMessage('x'.repeat(1000));
+  assert.ok(longMsg.length <= 500);
+  assert.match(longMsg, /\.\.\. \[truncated\]$/);
+
+  // Malformed entries & oversized result sets are bounded
+  const manyEntries = [
+    null,
+    'not-an-object',
+    { tsIso: 'bad-date', level: 'invalid', message: { nested: 1 } },
+    ...Array.from({ length: 150 }, (_, i) => ({
+      tsIso: '2026-12-25T22:00:00.000Z',
+      level: i % 2 === 0 ? 'info' : 'debug',
+      category: 'runtime',
+      message: `Event ${i}`,
+    })),
+  ];
+  const bounded = sanitizePluginLogs(manyEntries, 999999);
+  assert.equal(bounded.logs.length, 100);
+  assert.equal(bounded.truncated, true);
+
+  // 2. End-to-end HTTP authorization, isolation, lifecycle, and query parameter abuse
+  const dataDir = makeTempDir('fs-logs-4b42-');
+  const declTemplate = path.join(TEMPLATES_DIR, 'tier1-declarative');
+  const packed = packPluginDirectory(declTemplate);
+  assert.equal(packed.ok, true);
+
+  const handle = await startApiServer({ dataDir, port: 0 });
+  const baseUrl = `http://127.0.0.1:${handle.port}`;
+  try {
+    const inst = await fetch(`${baseUrl}/api/plugins/install`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ zipBase64: packed.zipBuffer.toString('base64'), allowUpdate: false }),
+    });
+    assert.equal(inst.status, 200);
+    const { plugin } = await inst.json();
+
+    // Unauthenticated -> 401
+    const unauth = await fetch(`${baseUrl}/api/plugins/${plugin.id}/logs`);
+    assert.equal(unauth.status, 401);
+
+    // Pair & OBS -> 403
+    const pairRes = await fetch(`${baseUrl}/api/plugins/${plugin.id}/logs`, {
+      headers: { Authorization: `Bearer ${handle.security.pairToken}` },
+    });
+    assert.equal(pairRes.status, 403);
+
+    const obsRes = await fetch(`${baseUrl}/api/plugins/${plugin.id}/logs`, {
+      headers: { 'X-FS-Obs-Token': handle.security.obsToken },
+    });
+    assert.equal(obsRes.status, 403);
+
+    // Invalid plugin ID / traversal -> 400; missing plugin -> 404
+    const badIdRes = await fetch(`${baseUrl}/api/plugins/..%2Fother/logs`, {
+      headers: { 'X-FS-Host-Token': handle.security.hostToken },
+    });
+    assert.equal(badIdRes.status, 400);
+
+    const missingRes = await fetch(`${baseUrl}/api/plugins/com.example.does-not-exist/logs`, {
+      headers: { 'X-FS-Host-Token': handle.security.hostToken },
+    });
+    assert.equal(missingRes.status, 404);
+
+    // Host access succeeds even when plugin is installed/disabled/blocked, and clamps abusive query params
+    const hostRes = await fetch(
+      `${baseUrl}/api/plugins/${plugin.id}/logs?limit=999999&all=true`,
+      { headers: { 'X-FS-Host-Token': handle.security.hostToken } }
+    );
+    assert.equal(hostRes.status, 200);
+    const hostJson = await hostRes.json();
+    assert.equal(hostJson.pluginId, plugin.id);
+    assert.ok(Array.isArray(hostJson.logs) && hostJson.logs.length >= 1);
+
+    // Uninstalled plugin -> 404; reinstalling same ID does not expose stale logs
+    const delRes = await fetch(`${baseUrl}/api/plugins/${plugin.id}`, {
+      method: 'DELETE',
+      headers: { 'X-FS-Host-Token': handle.security.hostToken },
+    });
+    assert.equal(delRes.status, 200);
+    const afterDel = await fetch(`${baseUrl}/api/plugins/${plugin.id}/logs`, {
+      headers: { 'X-FS-Host-Token': handle.security.hostToken },
+    });
+    assert.equal(afterDel.status, 404);
+
+    // Reinstall same plugin ID: must start with fresh logs (not stale logs from earlier install)
+    const reinst = await fetch(`${baseUrl}/api/plugins/install`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ zipBase64: packed.zipBuffer.toString('base64'), allowUpdate: false }),
+    });
+    assert.equal(reinst.status, 200);
+    const reinstLogs = await fetch(`${baseUrl}/api/plugins/${plugin.id}/logs`, {
+      headers: { 'X-FS-Host-Token': handle.security.hostToken },
+    });
+    assert.equal(reinstLogs.status, 200);
+    const reinstJson = await reinstLogs.json();
+    assert.equal(reinstJson.logs.length, 1);
+
+    // Repeated, negative, fractional, and non-numeric limit parameters behave safely
+    for (const qs of ['limit=5&limit=10', 'limit=-5', 'limit=2.5', 'limit=abc']) {
+      const qRes = await fetch(`${baseUrl}/api/plugins/${plugin.id}/logs?${qs}`, {
+        headers: { 'X-FS-Host-Token': handle.security.hostToken },
+      });
+      assert.equal(qRes.status, 200, `Expected 200 for ?${qs}`);
+      const qJson = await qRes.json();
+      assert.ok(Array.isArray(qJson.logs) && qJson.logs.length <= 100);
+    }
+
+    // Concurrent log reads and writes
+    const [cr1, cr2, cr3] = await Promise.all([
+      fetch(`${baseUrl}/api/plugins/${plugin.id}/logs`, {
+        headers: { 'X-FS-Host-Token': handle.security.hostToken },
+      }),
+      fetch(`${baseUrl}/api/plugins/${plugin.id}/permissions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-FS-Host-Token': handle.security.hostToken,
+        },
+        body: JSON.stringify({ grant: [plugin.requestedPermissions[0]] }),
+      }),
+      fetch(`${baseUrl}/api/plugins/${plugin.id}/logs`, {
+        headers: { 'X-FS-Host-Token': handle.security.hostToken },
+      }),
+    ]);
+    assert.equal(cr1.status, 200);
+    assert.equal(cr2.status, 200);
+    assert.equal(cr3.status, 200);
+  } finally {
+    await handle.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('Phase 4B.4.2.1 audit: Basic auth, URL-encoded secrets, query params, Unicode, and full 32KB serialized response cap', () => {
+  const encodedAndBasic = sanitizePluginLogMessage(
+    'Authorization: Basic dXNlcjpwYXNz Bearer%20encBearer99 ' +
+      'https://example.com/cb?token=qTok123&obsToken=qObs456&pairToken%3DencPair789 ' +
+      '🚀\u0000\u0007safe-unicode'
+  );
+  assert.equal(encodedAndBasic.includes('dXNlcjpwYXNz'), false);
+  assert.equal(encodedAndBasic.includes('encBearer99'), false);
+  assert.equal(encodedAndBasic.includes('qTok123'), false);
+  assert.equal(encodedAndBasic.includes('qObs456'), false);
+  assert.equal(encodedAndBasic.includes('encPair789'), false);
+  assert.match(encodedAndBasic, /🚀/);
+  assert.match(encodedAndBasic, /safe-unicode/);
+  assert.equal(/[\u0000-\u0008]/.test(encodedAndBasic), false);
+
+  // 100 entries with 500-char multi-byte Unicode messages must still fit under 32 KB including JSON wrapper
+  const unicodeEntries = Array.from({ length: 100 }, () => ({
+    tsIso: '2026-12-25T22:00:00.000Z',
+    level: 'info',
+    category: 'runtime-category-with-some-len',
+    message: '🔥'.repeat(240),
+  }));
+  const bounded = sanitizePluginLogs(unicodeEntries, 100);
+  const totalBytes = Buffer.byteLength(
+    JSON.stringify({ pluginId: 'x'.repeat(64), logs: bounded.logs, truncated: bounded.truncated }),
+    'utf8'
+  );
+  assert.ok(totalBytes <= 32 * 1024, `Expected <= 32768 bytes, got ${totalBytes}`);
+  assert.equal(bounded.truncated, true);
 });

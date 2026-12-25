@@ -381,7 +381,17 @@ export function createPluginsRouter(
         res.status(404).json({ error: `Plugin not found: ${req.params.id}` });
         return;
       }
-      res.json({ logs: pluginManager.getLogs(req.params.id) });
+      const rawLimit = req.query?.limit;
+      const parsedLimit =
+        typeof rawLimit === 'string' && /^\d+$/.test(rawLimit.trim())
+          ? Number(rawLimit.trim())
+          : undefined;
+      const bounded = pluginManager.getBoundedLogs(req.params.id, parsedLimit);
+      res.json({
+        pluginId: status.id,
+        logs: bounded.logs,
+        truncated: bounded.truncated,
+      });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid plugin ID' });
     }

@@ -19,6 +19,7 @@ import {
   canAccessPluginManagerUi,
   canInstallValidatedPackage,
   computeUnapprovedPermissions,
+  createPluginLogsController,
   fetchInstalledPlugins,
   fetchPluginDetail,
   formatApiCompatibilityLabel,
@@ -26,6 +27,7 @@ import {
   formatPluginTierLabel,
   getPermissionDescription,
   installOrUpdatePluginPackage,
+  MAX_DISPLAYED_PLUGIN_LOGS,
   savePluginSettings,
   updatePluginPermissions,
   validatePluginPackage,
@@ -33,6 +35,8 @@ import {
   validatePluginZipSelection,
   type FetchLike,
   type InstalledPluginSummary,
+  type PluginLogEntry,
+  type PluginLogsController,
   type PluginManagerLoadState,
   type PluginSettingsValues,
   type PluginValidationResponse,
@@ -136,7 +140,13 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
     return initial ? buildInitialSettingsDraft(initial.settingsSchema, initial.settings) : {};
   });
   const [savingSettings, setSavingSettings] = useState(false);
+  // Phase 4B.4.2 read-only log viewer state (manual refresh + on selection, no polling)
+  const [logsState, setLogsState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [pluginLogs, setPluginLogs] = useState<PluginLogEntry[]>([]);
+  const [logsTruncated, setLogsTruncated] = useState(false);
+  const [logsError, setLogsError] = useState<string | null>(null);
   const operationLockRef = useRef(false);
+  const logsControllerRef = useRef<PluginLogsController | null>(null);
 
   const loadList = useCallback(async () => {
     if (!isHostAllowed) return;
@@ -333,6 +343,47 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
     }
   };
 
+  const activeDetail =
+    selectedDetail && selectedId === selectedDetail.id
+      ? selectedDetail
+      : plugins.find((p) => p.id === selectedId) ?? null;
+
+  useEffect(() => {
+    const controller = createPluginLogsController({
+      apiBase,
+      fetchImpl,
+      limit: MAX_DISPLAYED_PLUGIN_LOGS,
+      onChange: (next) => {
+        setLogsState(next.status);
+        setPluginLogs(next.logs);
+        setLogsTruncated(next.truncated);
+        setLogsError(next.errorMessage);
+      },
+    });
+    logsControllerRef.current = controller;
+    return () => {
+      controller.dispose();
+      if (logsControllerRef.current === controller) {
+        logsControllerRef.current = null;
+      }
+    };
+  }, [apiBase, fetchImpl]);
+
+  const loadPluginLogs = useCallback(async (pluginId: string) => {
+    if (!isHostAllowed || !pluginId) return;
+    await logsControllerRef.current?.refresh(pluginId);
+  }, [isHostAllowed]);
+
+  useEffect(() => {
+    if (!activeDetail) {
+      setSettingsDraft({});
+      void logsControllerRef.current?.selectPlugin(null, false);
+      return;
+    }
+    setSettingsDraft(buildInitialSettingsDraft(activeDetail.settingsSchema, activeDetail.settings));
+    void logsControllerRef.current?.selectPlugin(activeDetail.id, !initialSnapshot);
+  }, [activeDetail?.id, initialSnapshot]);
+
   if (!isHostAllowed) {
     return (
       <div
@@ -349,19 +400,6 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
       </div>
     );
   }
-
-  const activeDetail =
-    selectedDetail && selectedId === selectedDetail.id
-      ? selectedDetail
-      : plugins.find((p) => p.id === selectedId) ?? null;
-
-  useEffect(() => {
-    if (!activeDetail) {
-      setSettingsDraft({});
-      return;
-    }
-    setSettingsDraft(buildInitialSettingsDraft(activeDetail.settingsSchema, activeDetail.settings));
-  }, [activeDetail?.id]);
 
   const handleCancelSettingsEdit = () => {
     if (!activeDetail || savingSettings) return;
@@ -1339,6 +1377,102 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
                   </div>
                 );
               })()}
+
+              {/* Read-Only Plugin Logs */}
+              <div
+                data-testid="plugins-logs-section"
+                className="rounded-lg border border-white/10 bg-black/35 p-2.5 space-y-2 text-[11px]"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                      Plugin Logs
+                    </span>
+                    <span className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[9px] font-mono-tabular text-zinc-300">
+                      {pluginLogs.length} / max {MAX_DISPLAYED_PLUGIN_LOGS}
+                    </span>
+                    {logsTruncated && (
+                      <span className="text-[9px] text-amber-300">Showing latest entries</span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="plugins-logs-refresh-btn"
+                    disabled={logsState === 'loading'}
+                    onClick={() => void loadPluginLogs(activeDetail.id)}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-pink-400/40 bg-pink-500/15 px-2 py-0.5 text-[10px] font-semibold text-pink-200 hover:bg-pink-500/30 disabled:opacity-50 transition"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${logsState === 'loading' ? 'animate-spin' : ''}`}
+                    />
+                    Refresh Logs
+                  </button>
+                </div>
+
+                {logsState === 'loading' && (
+                  <div data-testid="plugins-logs-loading" className="text-zinc-300 py-2">
+                    Loading plugin logs...
+                  </div>
+                )}
+
+                {logsState === 'error' && (
+                  <div
+                    data-testid="plugins-logs-error"
+                    className="rounded border border-rose-400/45 bg-rose-500/15 px-2.5 py-1.5 text-rose-200"
+                  >
+                    {logsError || 'Plugin logs are unavailable.'}
+                  </div>
+                )}
+
+                {logsState !== 'loading' && logsState !== 'error' && pluginLogs.length === 0 && (
+                  <div data-testid="plugins-logs-empty" className="text-zinc-400 py-1">
+                    No log entries recorded for this plugin.
+                  </div>
+                )}
+
+                {logsState === 'ready' && pluginLogs.length > 0 && (
+                  <div
+                    data-testid="plugins-logs-list"
+                    className="max-h-48 overflow-y-auto space-y-1 pr-1"
+                  >
+                    {pluginLogs.map((entry, idx) => {
+                      const levelCls =
+                        entry.level === 'error'
+                          ? 'border-rose-400/45 bg-rose-500/20 text-rose-200'
+                          : entry.level === 'warn'
+                            ? 'border-amber-400/45 bg-amber-500/20 text-amber-200'
+                            : entry.level === 'debug'
+                              ? 'border-purple-400/45 bg-purple-500/20 text-purple-200'
+                              : 'border-sky-400/40 bg-sky-500/15 text-sky-200';
+                      return (
+                        <div
+                          key={`${entry.tsIso}-${idx}`}
+                          className="rounded border border-white/10 bg-black/40 px-2 py-1 space-y-0.5"
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5 text-[9px]">
+                            <span
+                              className={`rounded border px-1 py-0.2 font-bold uppercase ${levelCls}`}
+                            >
+                              {entry.level}
+                            </span>
+                            {entry.category && (
+                              <span className="rounded border border-white/15 bg-white/5 px-1 py-0.2 font-mono-tabular text-zinc-300">
+                                {entry.category}
+                              </span>
+                            )}
+                            <span className="font-mono-tabular text-zinc-400">
+                              {entry.tsIso || '—'}
+                            </span>
+                          </div>
+                          <div className="font-mono-tabular text-[11px] text-zinc-200 break-words">
+                            {entry.message}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[10px] text-zinc-400 font-mono-tabular">
                 <span className="inline-flex items-center gap-1">

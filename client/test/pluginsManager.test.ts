@@ -9,15 +9,19 @@ import {
   canAccessPluginManagerUi,
   canInstallValidatedPackage,
   computeUnapprovedPermissions,
+  createPluginLogsController,
   fetchInstalledPlugins,
   fetchPluginDetail,
+  fetchPluginLogs,
   formatApiCompatibilityLabel,
   formatPluginStatusBadge,
   formatPluginTierLabel,
   getPermissionDescription,
   installOrUpdatePluginPackage,
+  MAX_DISPLAYED_PLUGIN_LOGS,
   MAX_PLUGIN_ZIP_BYTES,
   PERMISSION_DESCRIPTIONS,
+  sanitizeClientLogEntry,
   sanitizePluginSummary,
   savePluginSettings,
   updatePluginPermissions,
@@ -586,6 +590,216 @@ test('Phase 4B.4.1 settings draft, validation, dirty state, and savePluginSettin
   assert.match(sectionSrc, /plugins-settings-disabled-notice/);
   assert.match(sectionSrc, /plugins-settings-permission-notice/);
   assert.match(sectionSrc, /handleSaveSettings/);
+});
+
+test('Phase 4B.4.2 fetchPluginLogs, sanitizeClientLogEntry, and read-only log viewer UI boundaries', async () => {
+  const malformed = sanitizeClientLogEntry(null);
+  assert.equal(malformed.level, 'warn');
+  assert.equal(malformed.message, '[malformed log entry]');
+
+  const scriptEntry = sanitizeClientLogEntry({
+    tsIso: '2026-12-25T22:00:00.000Z',
+    level: 'error',
+    category: 'runtime',
+    message: '<script>alert(1)</script>',
+  });
+  assert.equal(scriptEntry.level, 'error');
+  assert.equal(scriptEntry.message, '<script>alert(1)</script>');
+
+  const logsOk = await fetchPluginLogs(
+    'http://localhost:1080',
+    'com.example.demo-plugin',
+    MAX_DISPLAYED_PLUGIN_LOGS,
+    async (url) => {
+      assert.match(url, /\/api\/plugins\/com\.example\.demo-plugin\/logs\?limit=50$/);
+      return new Response(
+        JSON.stringify({
+          logs: [scriptEntry],
+          truncated: false,
+        }),
+        { status: 200 }
+      );
+    }
+  );
+  assert.equal(logsOk.ok, true);
+  assert.equal(logsOk.logs.length, 1);
+
+  const logsForbidden = await fetchPluginLogs(
+    'http://localhost:1080',
+    'com.example.demo-plugin',
+    50,
+    async () => new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403 })
+  );
+  assert.equal(logsForbidden.ok, false);
+  assert.match(logsForbidden.errorMessage || '', /Host authentication required/);
+
+  const logsNetErr = await fetchPluginLogs(
+    'http://localhost:1080',
+    'com.example.demo-plugin',
+    50,
+    async () => {
+      throw new TypeError('Network down');
+    }
+  );
+  assert.equal(logsNetErr.ok, false);
+  assert.match(logsNetErr.errorMessage || '', /unavailable/i);
+
+  const sectionSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../src/components/PluginsManagerSection.tsx'),
+    'utf8'
+  );
+  assert.match(sectionSrc, /plugins-logs-section/);
+  assert.match(sectionSrc, /plugins-logs-refresh-btn/);
+  assert.match(sectionSrc, /plugins-logs-loading/);
+  assert.match(sectionSrc, /plugins-logs-error/);
+  assert.match(sectionSrc, /plugins-logs-empty/);
+  assert.match(sectionSrc, /plugins-logs-list/);
+  assert.match(sectionSrc, /createPluginLogsController/);
+  assert.match(sectionSrc, /controller\.dispose\(\)/);
+  assert.match(sectionSrc, /logsState === 'ready' && pluginLogs\.length > 0/);
+  assert.equal(sectionSrc.includes('dangerouslySetInnerHTML'), false);
+  assert.equal(sectionSrc.includes('setInterval'), false);
+});
+
+test('Phase 4B.4.2.2 async log viewer race verification: switch, late response, refresh, states, and unmount', async () => {
+  type Deferred = {
+    url: string;
+    resolve: (res: Response) => void;
+    reject: (err: unknown) => void;
+  };
+  const pending: Deferred[] = [];
+  const fetchImpl = (url: string) =>
+    new Promise<Response>((resolve, reject) => {
+      pending.push({ url, resolve, reject });
+    });
+
+  const observedChanges: Array<{ activePluginId: string | null; status: string; count: number }> = [];
+  const ctrl = createPluginLogsController({
+    apiBase: 'http://localhost:1080',
+    fetchImpl,
+    onChange: (st) => {
+      observedChanges.push({
+        activePluginId: st.activePluginId,
+        status: st.status,
+        count: st.logs.length,
+      });
+    },
+  });
+
+  // 1. Select Plugin A and start loading its logs
+  const pA = ctrl.selectPlugin('com.fs.plugin-a', true);
+  assert.equal(ctrl.getState().activePluginId, 'com.fs.plugin-a');
+  assert.equal(ctrl.getState().status, 'loading');
+  assert.equal(ctrl.getState().logs.length, 0);
+  assert.equal(pending.length, 1);
+
+  // 2. Switch to Plugin B before Plugin A's request completes
+  const pB = ctrl.selectPlugin('com.fs.plugin-b', true);
+  assert.equal(ctrl.getState().activePluginId, 'com.fs.plugin-b');
+  assert.equal(ctrl.getState().status, 'loading');
+  assert.equal(ctrl.getState().logs.length, 0);
+  assert.equal(pending.length, 2);
+
+  // 3 & 4. Complete Plugin A's request after the switch -> must NOT appear in Plugin B's log view
+  pending[0].resolve(
+    new Response(
+      JSON.stringify({
+        logs: [{ tsIso: '2026-12-25T22:00:00.000Z', level: 'info', message: 'Plugin A log' }],
+        truncated: false,
+      }),
+      { status: 200 }
+    )
+  );
+  await pA;
+  assert.equal(ctrl.getState().activePluginId, 'com.fs.plugin-b');
+  assert.equal(ctrl.getState().status, 'loading');
+  assert.deepEqual(ctrl.getState().logs, []);
+
+  // 5. Complete Plugin B's request -> only Plugin B's logs appear
+  pending[1].resolve(
+    new Response(
+      JSON.stringify({
+        logs: [{ tsIso: '2026-12-25T22:01:00.000Z', level: 'warn', message: 'Plugin B log' }],
+        truncated: false,
+      }),
+      { status: 200 }
+    )
+  );
+  await pB;
+  assert.equal(ctrl.getState().activePluginId, 'com.fs.plugin-b');
+  assert.equal(ctrl.getState().status, 'ready');
+  assert.equal(ctrl.getState().logs.length, 1);
+  assert.equal(ctrl.getState().logs[0].message, 'Plugin B log');
+
+  // 6. Start a refresh for active Plugin B -> loading clears stale logs, then displays refreshed logs
+  const pRefB = ctrl.refresh();
+  assert.equal(ctrl.getState().status, 'loading');
+  assert.deepEqual(ctrl.getState().logs, []);
+  pending[2].resolve(
+    new Response(
+      JSON.stringify({
+        logs: [
+          { tsIso: '2026-12-25T22:01:00.000Z', level: 'warn', message: 'Plugin B log' },
+          { tsIso: '2026-12-25T22:02:00.000Z', level: 'info', message: 'Plugin B refreshed' },
+        ],
+        truncated: false,
+      }),
+      { status: 200 }
+    )
+  );
+  await pRefB;
+  assert.equal(ctrl.getState().status, 'ready');
+  assert.equal(ctrl.getState().logs.length, 2);
+  assert.equal(ctrl.getState().logs[1].message, 'Plugin B refreshed');
+
+  // 7. Switch plugins while a refresh is pending -> old refresh response is ignored
+  const pRefB2 = ctrl.refresh();
+  const pA2 = ctrl.selectPlugin('com.fs.plugin-a', true);
+  assert.equal(ctrl.getState().activePluginId, 'com.fs.plugin-a');
+  assert.equal(ctrl.getState().status, 'loading');
+  pending[3].resolve(
+    new Response(
+      JSON.stringify({
+        logs: [{ tsIso: '2026-12-25T22:03:00.000Z', level: 'info', message: 'Stale B refresh' }],
+      }),
+      { status: 200 }
+    )
+  );
+  await pRefB2;
+  assert.equal(ctrl.getState().activePluginId, 'com.fs.plugin-a');
+  assert.equal(ctrl.getState().status, 'loading');
+  assert.deepEqual(ctrl.getState().logs, []);
+
+  // 8. Empty & error states do not display stale entries
+  pending[4].resolve(new Response(JSON.stringify({ logs: [], truncated: false }), { status: 200 }));
+  await pA2;
+  assert.equal(ctrl.getState().status, 'ready');
+  assert.deepEqual(ctrl.getState().logs, []);
+
+  const pErr = ctrl.refresh();
+  pending[5].resolve(new Response(JSON.stringify({ error: 'Server error' }), { status: 500 }));
+  await pErr;
+  assert.equal(ctrl.getState().status, 'error');
+  assert.deepEqual(ctrl.getState().logs, []);
+  assert.match(ctrl.getState().errorMessage || '', /Server error/);
+
+  // 9. Unmounting (dispose) prevents pending requests from updating state
+  const changeCountBeforeUnmount = observedChanges.length;
+  const pUnmount = ctrl.refresh();
+  // Reset change count right after synchronous loading transition
+  const countAtDispose = observedChanges.length;
+  assert.ok(countAtDispose > changeCountBeforeUnmount);
+  ctrl.dispose();
+  pending[6].resolve(
+    new Response(
+      JSON.stringify({
+        logs: [{ tsIso: '2026-12-25T22:04:00.000Z', level: 'info', message: 'After unmount' }],
+      }),
+      { status: 200 }
+    )
+  );
+  await pUnmount;
+  assert.equal(observedChanges.length, countAtDispose);
 });
 
 test('SettingsHubWindow preserves v1 MODS tab alongside host-only v2 PLUGINS tab', () => {

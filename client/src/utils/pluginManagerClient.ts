@@ -888,3 +888,214 @@ export async function savePluginSettings(
     };
   }
 }
+
+export type PluginLogLevel = 'debug' | 'info' | 'warn' | 'error';
+
+export interface PluginLogEntry {
+  tsIso: string;
+  level: PluginLogLevel;
+  category?: string;
+  message: string;
+}
+
+export interface PluginLogsFetchResult {
+  ok: boolean;
+  logs: PluginLogEntry[];
+  truncated: boolean;
+  errorMessage: string | null;
+}
+
+export const MAX_DISPLAYED_PLUGIN_LOGS = 50;
+
+export function sanitizeClientLogEntry(raw: unknown): PluginLogEntry {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {
+      tsIso: '',
+      level: 'warn',
+      category: 'system',
+      message: '[malformed log entry]',
+    };
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawLevel = typeof obj.level === 'string' ? obj.level.toLowerCase() : 'info';
+  const level: PluginLogLevel =
+    rawLevel === 'debug' || rawLevel === 'info' || rawLevel === 'warn' || rawLevel === 'error'
+      ? rawLevel
+      : 'info';
+  const tsIso = typeof obj.tsIso === 'string' ? obj.tsIso : '';
+  const category =
+    typeof obj.category === 'string' && obj.category.trim() ? obj.category.trim() : 'lifecycle';
+  const msg =
+    typeof obj.message === 'string' && obj.message.trim()
+      ? obj.message.slice(0, 500)
+      : '[empty log entry]';
+  return { tsIso, level, category, message: msg };
+}
+
+export async function fetchPluginLogs(
+  apiBase: string,
+  pluginId: string,
+  limit = MAX_DISPLAYED_PLUGIN_LOGS,
+  fetchImpl: FetchLike = apiFetch
+): Promise<PluginLogsFetchResult> {
+  const base = apiBase.replace(/\/+$/, '');
+  const boundedLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+  try {
+    const res = await fetchImpl(
+      `${base}/api/plugins/${encodeURIComponent(pluginId)}/logs?limit=${boundedLimit}`
+    );
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        logs: [],
+        truncated: false,
+        errorMessage: 'Host authentication required to view plugin logs.',
+      };
+    }
+    if (!res.ok) {
+      let msg = `Failed to load plugin logs (HTTP ${res.status}).`;
+      try {
+        const errBody = (await res.json()) as { error?: string };
+        if (errBody?.error) msg = errBody.error;
+      } catch {
+        // ignore
+      }
+      return {
+        ok: false,
+        logs: [],
+        truncated: false,
+        errorMessage: msg,
+      };
+    }
+    const payload = (await res.json()) as { logs?: unknown[]; truncated?: boolean };
+    const logs = Array.isArray(payload?.logs)
+      ? payload.logs.slice(-boundedLimit).map(sanitizeClientLogEntry)
+      : [];
+    return {
+      ok: true,
+      logs,
+      truncated: Boolean(payload?.truncated),
+      errorMessage: null,
+    };
+  } catch {
+    return {
+      ok: false,
+      logs: [],
+      truncated: false,
+      errorMessage: 'Plugin logs are currently unavailable.',
+    };
+  }
+}
+
+export interface PluginLogsViewState {
+  activePluginId: string | null;
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  logs: PluginLogEntry[];
+  truncated: boolean;
+  errorMessage: string | null;
+}
+
+export interface PluginLogsController {
+  getState: () => PluginLogsViewState;
+  selectPlugin: (pluginId: string | null, autoFetch?: boolean) => Promise<void>;
+  refresh: (pluginId?: string) => Promise<void>;
+  dispose: () => void;
+}
+
+export function createPluginLogsController(opts: {
+  apiBase: string;
+  fetchImpl?: FetchLike;
+  limit?: number;
+  onChange?: (state: PluginLogsViewState) => void;
+}): PluginLogsController {
+  let disposed = false;
+  let seq = 0;
+  let state: PluginLogsViewState = {
+    activePluginId: null,
+    status: 'idle',
+    logs: [],
+    truncated: false,
+    errorMessage: null,
+  };
+
+  const emit = (next: PluginLogsViewState) => {
+    if (disposed) return;
+    state = next;
+    opts.onChange?.(state);
+  };
+
+  const loadFor = async (pluginId: string) => {
+    if (disposed || !pluginId) return;
+    const reqSeq = ++seq;
+    emit({
+      activePluginId: pluginId,
+      status: 'loading',
+      logs: [],
+      truncated: false,
+      errorMessage: null,
+    });
+    const res = await fetchPluginLogs(
+      opts.apiBase,
+      pluginId,
+      opts.limit ?? MAX_DISPLAYED_PLUGIN_LOGS,
+      opts.fetchImpl
+    );
+    if (disposed || seq !== reqSeq || state.activePluginId !== pluginId) {
+      return;
+    }
+    if (!res.ok) {
+      emit({
+        activePluginId: pluginId,
+        status: 'error',
+        logs: [],
+        truncated: false,
+        errorMessage: res.errorMessage || 'Plugin logs unavailable.',
+      });
+      return;
+    }
+    emit({
+      activePluginId: pluginId,
+      status: 'ready',
+      logs: res.logs,
+      truncated: res.truncated,
+      errorMessage: null,
+    });
+  };
+
+  return {
+    getState: () => state,
+    selectPlugin: async (pluginId: string | null, autoFetch = true) => {
+      if (disposed) return;
+      seq += 1;
+      if (!pluginId) {
+        emit({
+          activePluginId: null,
+          status: 'idle',
+          logs: [],
+          truncated: false,
+          errorMessage: null,
+        });
+        return;
+      }
+      emit({
+        activePluginId: pluginId,
+        status: autoFetch ? 'loading' : 'idle',
+        logs: [],
+        truncated: false,
+        errorMessage: null,
+      });
+      if (autoFetch) {
+        await loadFor(pluginId);
+      }
+    },
+    refresh: async (pluginId?: string) => {
+      const target = pluginId ?? state.activePluginId;
+      if (!target || disposed) return;
+      await loadFor(target);
+    },
+    dispose: () => {
+      disposed = true;
+      seq += 1;
+    },
+  };
+}

@@ -34,11 +34,134 @@ import { extractSafeZipToDir, sha256Hex } from './safeZip.js';
 
 export const HOST_PLUGIN_API_VERSION = '2.0.0';
 export const MAX_PLUGIN_LOG_ENTRIES = 200;
+export const MAX_RETURNED_LOG_ENTRIES = 100;
+export const MAX_LOG_MESSAGE_CHARS = 500;
+export const MAX_LOGS_RESPONSE_BYTES = 32 * 1024;
+
+export type PluginLogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 export interface PluginLogEntry {
   tsIso: string;
-  level: 'info' | 'warn' | 'error';
+  level: PluginLogLevel;
+  category?: string;
   message: string;
+}
+
+const VALID_LOG_LEVELS = new Set<PluginLogLevel>(['debug', 'info', 'warn', 'error']);
+
+export function sanitizePluginLogMessage(raw: unknown): string {
+  if (typeof raw !== 'string') {
+    if (raw === null || raw === undefined) return '[empty log entry]';
+    try {
+      raw = JSON.stringify(raw);
+    } catch {
+      return '[malformed log entry]';
+    }
+  }
+  let text = String(raw)
+    // Strip control characters except tab/space
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, ' ')
+    // Strip stack trace frames
+    .replace(/\s+at\s+[^\r\n]+?\([^)]*:\d+:\d+\)/g, ' [stack redacted]')
+    .replace(/(^|\n)\s*at\s+[^\r\n]+/g, '$1[stack redacted]')
+    // Redact Bearer / Basic Authorization headers (including URL-encoded spaces)
+    .replace(
+      /(authorization\s*(?:[:=]|%3[ad])\s*(?:bearer|basic)(?:\s+|%20))[^\s,;'"`&]+/gi,
+      '$1[REDACTED]'
+    )
+    .replace(/\b(Bearer|Basic)(?:\s+|%20)[A-Za-z0-9._~+/=-]{6,}/gi, '$1 [REDACTED]')
+    // Redact FS custom auth headers & sensitive key/value / query-param pairs (raw or URL-encoded)
+    .replace(
+      /(X-FS-(?:Host|Pair|Obs)-Token\s*(?:[:=]|%3[ad])\s*)[^\s,;'"`&]+/gi,
+      '$1[REDACTED]'
+    )
+    .replace(
+      /\b(hostToken|pairToken|obsToken|access_token|refresh_token|apiKey|api_key|secret|password|passwd|sessionId|session_id|token)\s*([:=]|%3[ad])\s*("[^"]*"|'[^']*'|[^\s,;&"']+)/gi,
+      '$1$2[REDACTED]'
+    )
+    // Redact private Net-Connect room codes
+    .replace(
+      /\b(roomCode|room_code|room)\s*([:=]|\s+)\s*("[^"]*"|'[^']*'|#[A-Za-z0-9_-]{3,}|[A-Z0-9]{4,16})\b/gi,
+      '$1$2[REDACTED_ROOM]'
+    )
+    // Redact Windows & Unix filesystem paths
+    .replace(/[A-Za-z]:\\(?:[^\s"'<>|*?\r\n]+\\?)+/g, '[REDACTED_PATH]')
+    .replace(/\/(?:Users|home|var|tmp|etc|opt|srv|app|mnt|proc)(?:\/[^\s"'<>|\r\n]+)+/g, '[REDACTED_PATH]')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!text) return '[empty log entry]';
+  const suffix = '... [truncated]';
+  if (text.length > MAX_LOG_MESSAGE_CHARS) {
+    text = `${text.slice(0, MAX_LOG_MESSAGE_CHARS - suffix.length)}${suffix}`;
+  }
+  return text;
+}
+
+export function sanitizePluginLogEntry(raw: unknown): PluginLogEntry | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  const tsIso =
+    typeof obj.tsIso === 'string' && !Number.isNaN(Date.parse(obj.tsIso))
+      ? obj.tsIso
+      : '';
+  const level: PluginLogLevel =
+    typeof obj.level === 'string' && VALID_LOG_LEVELS.has(obj.level as PluginLogLevel)
+      ? (obj.level as PluginLogLevel)
+      : 'info';
+  const category =
+    typeof obj.category === 'string' && obj.category.trim()
+      ? obj.category.trim().slice(0, 32)
+      : 'lifecycle';
+  const message = sanitizePluginLogMessage(obj.message);
+  return { tsIso, level, category, message };
+}
+
+export function sanitizePluginLogs(
+  entries: unknown[],
+  requestedLimit?: number
+): { logs: PluginLogEntry[]; truncated: boolean } {
+  const maxLimit =
+    typeof requestedLimit === 'number' && Number.isFinite(requestedLimit)
+      ? Math.max(1, Math.min(MAX_RETURNED_LOG_ENTRIES, Math.floor(requestedLimit)))
+      : MAX_RETURNED_LOG_ENTRIES;
+
+  if (!Array.isArray(entries) || entries.length === 0) {
+    return { logs: [], truncated: false };
+  }
+
+  let truncated = entries.length > maxLimit;
+  const sliced = entries.slice(-maxLimit);
+  const sanitized: PluginLogEntry[] = [];
+  for (const item of sliced) {
+    const clean = sanitizePluginLogEntry(item);
+    if (clean) {
+      sanitized.push(clean);
+    } else {
+      sanitized.push({
+        tsIso: '',
+        level: 'warn',
+        category: 'system',
+        message: '[malformed log entry]',
+      });
+    }
+  }
+
+  // Enforce bounded total serialized response size (including outer JSON wrapper)
+  while (
+    sanitized.length > 0 &&
+    Buffer.byteLength(
+      JSON.stringify({ pluginId: 'x'.repeat(64), logs: sanitized, truncated: true }),
+      'utf8'
+    ) > MAX_LOGS_RESPONSE_BYTES
+  ) {
+    sanitized.shift();
+    truncated = true;
+  }
+
+  return { logs: sanitized, truncated };
 }
 
 export interface ManagedPluginStatus {
@@ -161,12 +284,18 @@ export class PluginManager {
     throw lastErr;
   }
 
-  private appendLog(pluginId: string, level: PluginLogEntry['level'], message: string): void {
+  private appendLog(
+    pluginId: string,
+    level: PluginLogEntry['level'],
+    message: string,
+    category = 'lifecycle'
+  ): void {
     const list = this.logs.get(pluginId) ?? [];
     list.push({
       tsIso: new Date().toISOString(),
       level,
-      message,
+      category,
+      message: sanitizePluginLogMessage(message),
     });
     if (list.length > MAX_PLUGIN_LOG_ENTRIES) {
       list.splice(0, list.length - MAX_PLUGIN_LOG_ENTRIES);
@@ -176,7 +305,25 @@ export class PluginManager {
 
   public getLogs(pluginId: string): PluginLogEntry[] {
     validatePluginId(pluginId);
-    return [...(this.logs.get(pluginId) ?? [])];
+    const raw = this.logs.get(pluginId);
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .slice(-MAX_PLUGIN_LOG_ENTRIES)
+      .map((item) => sanitizePluginLogEntry(item) ?? { tsIso: '', level: 'warn', category: 'system', message: '[malformed log entry]' });
+  }
+
+  public getBoundedLogs(
+    pluginId: string,
+    limit = MAX_RETURNED_LOG_ENTRIES
+  ): { logs: PluginLogEntry[]; truncated: boolean } {
+    validatePluginId(pluginId);
+    const raw = this.logs.get(pluginId);
+    if (!Array.isArray(raw)) return { logs: [], truncated: false };
+    const clamped =
+      typeof limit === 'number' && Number.isFinite(limit)
+        ? Math.max(1, Math.min(MAX_RETURNED_LOG_ENTRIES, Math.floor(limit)))
+        : MAX_RETURNED_LOG_ENTRIES;
+    return sanitizePluginLogs(raw, clamped);
   }
 
   private getPluginRoot(pluginId: string): string {
@@ -525,6 +672,9 @@ export class PluginManager {
 
         if (existing && !options.allowUpdate) {
           throw new Error(`Plugin "${manifest.id}" is already installed`);
+        }
+        if (!existing) {
+          this.logs.delete(manifest.id);
         }
 
         fs.mkdirSync(pluginRoot, { recursive: true });
