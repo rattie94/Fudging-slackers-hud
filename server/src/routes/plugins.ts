@@ -1,0 +1,498 @@
+import crypto from 'node:crypto';
+import express from 'express';
+import { getRequestAuthIdentityHash, getRequestAuthRole } from '../security/apiSecurity.js';
+import type { HostCapabilityBroker } from '../plugins/capabilityBroker.js';
+import { VALID_PLUGIN_PERMISSIONS, type PluginPermission } from '../plugins/pluginManifest.js';
+import type { PluginManager } from '../plugins/pluginManager.js';
+import type { PluginStore } from '../plugins/pluginStore.js';
+import type { WasmComputeManager } from '../plugins/wasmRuntime.js';
+import { MAX_PLUGIN_PACKAGE_BYTES } from '../plugins/safeZip.js';
+
+interface SandboxSessionRecord {
+  sessionId: string;
+  panelId: string;
+  pluginId: string;
+  pluginVersion: string;
+  role: 'host' | 'pair' | 'obs';
+  authIdentityHash: string;
+  createdAt: number;
+}
+
+const MAX_SANDBOX_SESSIONS = 64;
+const SANDBOX_SESSION_TTL_MS = 60 * 60 * 1000;
+
+export function createPluginsRouter(
+  pluginManager: PluginManager,
+  pluginStore: PluginStore,
+  broker: HostCapabilityBroker,
+  wasmRuntime?: WasmComputeManager
+) {
+  const router = express.Router();
+  const sandboxSessions = new Map<string, SandboxSessionRecord>();
+
+  const pruneSandboxSessions = () => {
+    const now = Date.now();
+    for (const [k, v] of sandboxSessions.entries()) {
+      if (now - v.createdAt > SANDBOX_SESSION_TTL_MS) {
+        sandboxSessions.delete(k);
+      }
+    }
+    while (sandboxSessions.size >= MAX_SANDBOX_SESSIONS) {
+      const oldestKey = sandboxSessions.keys().next().value;
+      if (!oldestKey) break;
+      sandboxSessions.delete(oldestKey);
+    }
+  };
+
+  const revokeSandboxSessionsForPlugin = (pluginId: string) => {
+    for (const [k, v] of sandboxSessions.entries()) {
+      if (v.pluginId === pluginId) {
+        sandboxSessions.delete(k);
+      }
+    }
+  };
+
+  // Runtime read endpoints for host-rendered Tier 1 & Tier 2 plugin panels.
+  // Plugin identity is established strictly from server-side PluginManager state (never client claims).
+  router.get('/runtime/panels', (_req, res) => {
+    const role = getRequestAuthRole(res);
+    if (!role) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    res.json({ panels: pluginManager.listActiveRuntimePanels() });
+  });
+
+  router.get('/runtime/panels/:panelId/data', (req, res) => {
+    const role = getRequestAuthRole(res);
+    if (!role) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    try {
+      const panel = pluginManager.getActiveRegisteredPanel(req.params.panelId);
+      if (!panel) {
+        res.status(404).json({ error: 'Plugin panel is inactive or not registered' });
+        return;
+      }
+      // Establish plugin execution context exclusively from the trusted registered panel descriptor.
+      const ctx = broker.createContext(panel.pluginId, role);
+      const hasAnyTelemetryPerm = panel.grantedPermissions.some((p) => p.startsWith('telemetry:'));
+      const telemetry = hasAnyTelemetryPerm ? broker.getTelemetrySnapshot(ctx) : {};
+      res.json({
+        panelId: panel.id,
+        telemetry,
+        settings: panel.settings,
+        grantedPermissions: panel.grantedPermissions,
+        refreshedAt: Date.now(),
+      });
+    } catch (err) {
+      res.status(403).json({
+        error: err instanceof Error ? err.message : 'Capability access denied',
+      });
+    }
+  });
+
+  router.get('/runtime/sandbox/:panelId/entry', (req, res) => {
+    const role = getRequestAuthRole(res);
+    const authIdentityHash = getRequestAuthIdentityHash(res);
+    if (!role || !authIdentityHash) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const nonce = crypto.randomBytes(16).toString('base64');
+    const assembled = pluginManager.assembleSandboxedEntryHtml(req.params.panelId, nonce);
+    if (!assembled) {
+      res.status(404).json({ error: 'Sandboxed plugin panel is inactive or not registered' });
+      return;
+    }
+    const status = pluginManager.getStatus(assembled.panel.pluginId);
+    if (!status || !status.enabled) {
+      res.status(404).json({ error: 'Sandboxed plugin panel is inactive or not registered' });
+      return;
+    }
+    pruneSandboxSessions();
+    const sessionId = crypto.randomBytes(24).toString('base64url');
+    sandboxSessions.set(sessionId, {
+      sessionId,
+      panelId: assembled.panel.id,
+      pluginId: assembled.panel.pluginId,
+      pluginVersion: status.version,
+      role,
+      authIdentityHash,
+      createdAt: Date.now(),
+    });
+    res.setHeader('Content-Security-Policy', assembled.csp);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      panelId: assembled.panel.id,
+      sessionId,
+      html: assembled.html,
+      csp: assembled.csp,
+      settings: assembled.panel.settings,
+      grantedPermissions: assembled.panel.grantedPermissions,
+    });
+  });
+
+  router.post('/runtime/sandbox/:panelId/teardown', (req, res) => {
+    const role = getRequestAuthRole(res);
+    const authIdentityHash = getRequestAuthIdentityHash(res);
+    if (!role || !authIdentityHash) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    if (role === 'obs') {
+      res.status(403).json({ error: 'OBS role is read-only' });
+      return;
+    }
+    const body = (req.body ?? {}) as { sessionId?: unknown };
+    if (typeof body.sessionId === 'string') {
+      const rec = sandboxSessions.get(body.sessionId);
+      if (
+        rec &&
+        rec.panelId === req.params.panelId &&
+        rec.authIdentityHash === authIdentityHash
+      ) {
+        sandboxSessions.delete(body.sessionId);
+      }
+    }
+    res.json({ ok: true });
+  });
+
+  router.post('/runtime/sandbox/:panelId/bridge', async (req, res) => {
+    const role = getRequestAuthRole(res);
+    const authIdentityHash = getRequestAuthIdentityHash(res);
+    if (!role || !authIdentityHash) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    if (role === 'obs') {
+      res.status(403).json({ error: 'OBS role is read-only and cannot invoke plugin bridge mutations' });
+      return;
+    }
+    const panel = pluginManager.getActiveRegisteredPanel(req.params.panelId);
+    if (!panel || panel.tier !== 'sandboxed-ui') {
+      res.status(404).json({ error: 'Sandboxed plugin panel is inactive or not registered' });
+      return;
+    }
+    const status = pluginManager.getStatus(panel.pluginId);
+    if (!status || !status.enabled) {
+      res.status(404).json({ error: 'Sandboxed plugin panel is inactive or not registered' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      sessionId?: unknown;
+      capability?: string;
+      payload?: Record<string, unknown>;
+    };
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId : '';
+    const sessionRec = sessionId ? sandboxSessions.get(sessionId) : undefined;
+    const isExpired = sessionRec ? Date.now() - sessionRec.createdAt > SANDBOX_SESSION_TTL_MS : false;
+    if (
+      !sessionRec ||
+      isExpired ||
+      sessionRec.panelId !== panel.id ||
+      sessionRec.pluginId !== panel.pluginId ||
+      sessionRec.pluginVersion !== status.version ||
+      sessionRec.role !== role ||
+      sessionRec.authIdentityHash !== authIdentityHash
+    ) {
+      if (sessionRec && isExpired) sandboxSessions.delete(sessionId);
+      res.status(403).json({ error: 'Invalid or expired sandbox session' });
+      return;
+    }
+
+    try {
+      const ctx = broker.createContext(panel.pluginId, role);
+      const capability = body.capability;
+      const payload = body.payload && typeof body.payload === 'object' ? body.payload : {};
+
+      switch (capability) {
+        case 'telemetry:get': {
+          const telemetry = broker.getTelemetrySnapshot(ctx);
+          res.json({ ok: true, result: telemetry });
+          return;
+        }
+        case 'storage:get': {
+          const key = typeof payload.key === 'string' ? payload.key : '';
+          const value = broker.getStorageItem(ctx, key);
+          res.json({ ok: true, result: value });
+          return;
+        }
+        case 'storage:set': {
+          const key = typeof payload.key === 'string' ? payload.key : '';
+          broker.setStorageItem(ctx, key, payload.value);
+          res.json({ ok: true, result: true });
+          return;
+        }
+        case 'storage:delete': {
+          const key = typeof payload.key === 'string' ? payload.key : '';
+          const deleted = broker.deleteStorageItem(ctx, key);
+          res.json({ ok: true, result: deleted });
+          return;
+        }
+        case 'alert:emit': {
+          const title = typeof payload.title === 'string' ? payload.title : panel.title;
+          const detail =
+            typeof payload.detail === 'string'
+              ? payload.detail
+              : typeof payload.message === 'string'
+                ? payload.message
+                : '';
+          const severity =
+            payload.severity === 'warn' || payload.severity === 'danger'
+              ? payload.severity
+              : payload.level === 'warn'
+                ? 'warn'
+                : payload.level === 'error'
+                  ? 'danger'
+                  : 'info';
+          const result = broker.emitAlert(ctx, { title, detail, severity });
+          res.json({ ok: true, result });
+          return;
+        }
+        case 'network:fetch': {
+          const url = typeof payload.url === 'string' ? payload.url : '';
+          const method = payload.method === 'HEAD' ? 'HEAD' : 'GET';
+          const result = await broker.proxyFetch(ctx, url, { method });
+          res.json({ ok: true, result });
+          return;
+        }
+        default:
+          res.status(400).json({ error: `Unsupported bridge capability: ${String(capability)}` });
+      }
+    } catch (err) {
+      res.status(403).json({
+        error: err instanceof Error ? err.message : 'Capability access denied',
+      });
+    }
+  });
+
+  router.post('/runtime/compute/:pluginId', async (req, res) => {
+    const role = getRequestAuthRole(res);
+    if (!role) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    if (role === 'obs') {
+      res.status(403).json({ error: 'OBS role is read-only and cannot invoke compute' });
+      return;
+    }
+    if (!wasmRuntime) {
+      res.status(503).json({ error: 'WASM compute runtime unavailable' });
+      return;
+    }
+    try {
+      const result = await wasmRuntime.invokeCompute(req.params.pluginId, req.body ?? {});
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'WASM compute failed';
+      const status = msg.includes('not active') || msg.includes('not a Tier 3') ? 404 : 400;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  router.get('/runtime/compute/:pluginId/latest', (req, res) => {
+    const role = getRequestAuthRole(res);
+    if (!role) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    if (!wasmRuntime) {
+      res.status(503).json({ error: 'WASM compute runtime unavailable' });
+      return;
+    }
+    const status = pluginManager.getStatus(req.params.pluginId);
+    if (!status || !status.enabled) {
+      res.status(404).json({ error: 'Compute plugin is inactive or not found' });
+      return;
+    }
+    res.json({
+      pluginId: req.params.pluginId,
+      latest: wasmRuntime.getLatestOutput(req.params.pluginId),
+    });
+  });
+
+  // Strictly host-only for all plugin management & settings write routes
+  router.use((_req, res, next) => {
+    if (getRequestAuthRole(res) !== 'host') {
+      res.status(403).json({ error: 'Host authentication required for plugin management' });
+      return;
+    }
+    next();
+  });
+
+  router.get('/', (_req, res) => {
+    res.json({ plugins: pluginManager.listStatuses() });
+  });
+
+  router.get('/:id', (req, res) => {
+    try {
+      const status = pluginManager.getStatus(req.params.id);
+      if (!status) {
+        res.status(404).json({ error: `Plugin not found: ${req.params.id}` });
+        return;
+      }
+      const logs = pluginManager.getLogs(req.params.id);
+      res.json({ plugin: status, logs });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid plugin ID' });
+    }
+  });
+
+  router.get('/:id/logs', (req, res) => {
+    try {
+      const status = pluginManager.getStatus(req.params.id);
+      if (!status) {
+        res.status(404).json({ error: `Plugin not found: ${req.params.id}` });
+        return;
+      }
+      res.json({ logs: pluginManager.getLogs(req.params.id) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid plugin ID' });
+    }
+  });
+
+  router.post('/install', async (req, res) => {
+    try {
+      const { zipBase64, allowUpdate } = (req.body ?? {}) as {
+        zipBase64?: unknown;
+        allowUpdate?: unknown;
+      };
+      if (typeof zipBase64 !== 'string' || !zipBase64.trim()) {
+        res.status(400).json({ error: 'zipBase64 is required' });
+        return;
+      }
+      const buf = Buffer.from(zipBase64, 'base64');
+      if (buf.length > MAX_PLUGIN_PACKAGE_BYTES) {
+        res.status(413).json({ error: `Package exceeds ${MAX_PLUGIN_PACKAGE_BYTES} bytes` });
+        return;
+      }
+      const plugin = await pluginManager.installFromZipBuffer(buf, {
+        allowUpdate: allowUpdate === true,
+      });
+      if (allowUpdate === true) {
+        revokeSandboxSessionsForPlugin(plugin.id);
+        await wasmRuntime?.terminatePluginWorker(plugin.id);
+      }
+      res.json({ success: true, plugin });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Plugin install failed' });
+    }
+  });
+
+  router.post('/:id/enable', async (req, res) => {
+    try {
+      const plugin = await pluginManager.enable(req.params.id);
+      res.json({ success: true, plugin });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Enable failed' });
+    }
+  });
+
+  router.post('/:id/disable', async (req, res) => {
+    try {
+      const plugin = await pluginManager.disable(req.params.id);
+      revokeSandboxSessionsForPlugin(req.params.id);
+      await wasmRuntime?.terminatePluginWorker(req.params.id);
+      broker.notifyPermissionRevoked(req.params.id);
+      res.json({ success: true, plugin });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Disable failed' });
+    }
+  });
+
+  router.post('/:id/permissions', (req, res) => {
+    try {
+      const id = req.params.id;
+      const status = pluginManager.getStatus(id);
+      if (!status) {
+        res.status(404).json({ error: `Plugin not found: ${id}` });
+        return;
+      }
+      const { grant, revoke } = (req.body ?? {}) as {
+        grant?: unknown;
+        revoke?: unknown;
+      };
+      const grantList = Array.isArray(grant) ? grant : [];
+      const revokeList = Array.isArray(revoke) ? revoke : [];
+
+      for (const perm of [...grantList, ...revokeList]) {
+        if (typeof perm !== 'string' || !VALID_PLUGIN_PERMISSIONS.includes(perm as PluginPermission)) {
+          res.status(400).json({ error: `Invalid permission: ${String(perm)}` });
+          return;
+        }
+      }
+      for (const perm of grantList as string[]) {
+        pluginStore.grantPermission(id, perm);
+      }
+      for (const perm of revokeList as string[]) {
+        pluginStore.revokePermission(id, perm);
+        broker.notifyPermissionRevoked(id, perm);
+      }
+      if (revokeList.length > 0) {
+        revokeSandboxSessionsForPlugin(id);
+        void wasmRuntime?.terminatePluginWorker(id);
+      }
+
+      res.json({ success: true, plugin: pluginManager.getStatus(id) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Permission update failed' });
+    }
+  });
+
+  router.post('/:id/settings', (req, res) => {
+    try {
+      const id = req.params.id;
+      const status = pluginManager.getStatus(id);
+      if (!status || !status.enabled) {
+        res.status(404).json({ error: `Active plugin not found: ${id}` });
+        return;
+      }
+      const rec = pluginStore.getPlugin(id);
+      const manifest = rec ? (JSON.parse(rec.manifestJson) as { settings?: unknown[] }) : null;
+      const defs = Array.isArray(manifest?.settings) ? manifest.settings : [];
+      const validated = pluginManager.validateSettingValues(
+        defs as Parameters<PluginManager['validateSettingValues']>[0],
+        (req.body ?? {}) as Record<string, unknown>
+      );
+      const ctx = broker.createContext(id, 'host');
+      broker.setStorageItem(ctx, 'settings', validated);
+      res.json({ success: true, settings: validated });
+    } catch (err) {
+      res.status(403).json({
+        error: err instanceof Error ? err.message : 'Failed to save plugin settings',
+      });
+    }
+  });
+
+  router.post('/:id/rollback', async (req, res) => {
+    try {
+      const plugin = await pluginManager.rollback(req.params.id);
+      revokeSandboxSessionsForPlugin(req.params.id);
+      await wasmRuntime?.terminatePluginWorker(req.params.id);
+      res.json({ success: true, plugin });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Rollback failed' });
+    }
+  });
+
+  router.delete('/:id', async (req, res) => {
+    try {
+      const removed = await pluginManager.uninstall(req.params.id);
+      if (!removed) {
+        res.status(404).json({ error: `Plugin not found: ${req.params.id}` });
+        return;
+      }
+      revokeSandboxSessionsForPlugin(req.params.id);
+      await wasmRuntime?.terminatePluginWorker(req.params.id);
+      broker.notifyPermissionRevoked(req.params.id);
+      res.json({ success: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Uninstall failed' });
+    }
+  });
+
+  return router;
+}

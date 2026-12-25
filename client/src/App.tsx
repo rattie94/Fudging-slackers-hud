@@ -3,10 +3,14 @@ import { useChaseSocket } from './hooks/useChaseSocket';
 import { useBleTrainer } from './hooks/useBleTrainer';
 import { ConnectionModal } from './components/ConnectionModal';
 import { FudgingSlackersDock, type ModPanelId } from './components/FudgingSlackersDock';
+import { createInitialOpenPanels, isValidPluginPanelId, MOD_PANEL_IDS } from '../../shared/panelRegistry';
+import { useDeclarativeRuntimePanels } from './plugins/DeclarativePluginHost';
+import { PluginPanelHost } from './plugins/PluginPanelHost';
 import type { ProfileStoreSnapshot } from './components/SettingsHubWindow';
 import { useGlobalHudPrefs } from './utils/panelTheme';
 import { useVoiceTacticalCallouts } from './utils/voiceAlerts';
 import { exportDiscordRaceCard } from './utils/discordCard';
+import { apiFetch } from './utils/apiClient';
 
 const ChaseCardsWindow = lazy(() =>
   import('./components/ChaseCardsWindow').then((module) => ({ default: module.ChaseCardsWindow }))
@@ -89,24 +93,7 @@ function PanelLoadBoundary({
   );
 }
 
-const ALL_MOD_PANELS: ModPanelId[] = [
-  'chasecards',
-  'chasehud',
-  'livedata',
-  'powerzones',
-  'packradar',
-  'routecard',
-  'vs',
-  'route',
-  'nearby',
-  'groups',
-  'map',
-  'chat',
-  'ttt',
-  'voice',
-  'gears',
-  'workout',
-];
+const ALL_MOD_PANELS: ModPanelId[] = MOD_PANEL_IDS;
 
 function isModPanelId(val: string): val is ModPanelId {
   return (ALL_MOD_PANELS as string[]).includes(val);
@@ -115,6 +102,7 @@ function isModPanelId(val: string): val is ModPanelId {
 interface ElectronOverlayBridge {
   isElectron: boolean;
   setAlwaysOnTop: (enabled: boolean) => Promise<boolean>;
+  getAlwaysOnTop?: () => Promise<boolean>;
   setOpacity: (opacity: number) => Promise<void>;
   setCompact: (compact: boolean) => Promise<void>;
   setClickThrough: (locked: boolean) => Promise<boolean>;
@@ -141,15 +129,23 @@ interface ElectronOverlayBridge {
   setHidePanels: (hidden: boolean) => Promise<void>;
   resizeSelf: (width: number | null, height: number) => Promise<void>;
   getSelfBounds?: () => Promise<{ x: number; y: number; width: number; height: number } | null>;
-  setSelfBounds?: (bounds: { x: number; y: number; width: number; height: number }) => Promise<void>;
+  setSelfBounds?: (bounds: { x: number; y: number; width: number; height: number }, options?: { snap?: boolean }) => Promise<void>;
   minimizeApp: () => void;
   onClickThroughChanged: (cb: (locked: boolean) => void) => () => void;
   onLockPositionsChanged?: (cb: (locked: boolean) => void) => () => void;
   onThemeUpdated?: (cb: () => void) => () => void;
+  onAlwaysOnTopChanged?: (cb: (enabled: boolean) => void) => () => void;
+  onProfilesUpdated?: (cb: () => void) => () => void;
   onAudioMutedChanged?: (cb: (muted: boolean) => void) => () => void;
   onPanelOpened?: (cb: (panel: string) => void) => () => void;
   onPanelClosed: (cb: (panel: string) => void) => () => void;
   sendZwiftChat?: (text: string, openChatKey?: string) => Promise<{ ok: boolean; error?: string }>;
+  getWsTicket?: () => Promise<string | null>;
+  apiRequest?: (
+    method: string,
+    apiPath: string,
+    body?: unknown
+  ) => Promise<{ ok: boolean; status: number; data: unknown }>;
   closeApp: () => void;
 }
 
@@ -188,6 +184,7 @@ export function App() {
 
   const [panelsHidden, setPanelsHidden] = useState(false);
   const [panelsMenuOpen, setPanelsMenuOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [dockStyleOpen, setDockStyleOpen] = useState(false);
   const [availableUpdateVersion, setAvailableUpdateVersion] = useState<string | null>(null);
 
@@ -195,7 +192,7 @@ export function App() {
     if (panelParam) return;
     const t = setTimeout(() => {
       const base = (apiBase || window.location.origin).replace(/\/$/, '');
-      void fetch(`${base}/api/app/update-check`)
+      void apiFetch(`${base}/api/app/update-check`)
         .then((r) => (r.ok ? r.json() : null))
         .then((d: { updateAvailable?: boolean; latestVersion?: string } | null) => {
           if (d?.updateAvailable && d.latestVersion) {
@@ -207,25 +204,10 @@ export function App() {
     return () => clearTimeout(t);
   }, [panelParam, apiBase]);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [openPanels, setOpenPanels] = useState<Record<ModPanelId, boolean>>({
-    chasecards: false,
-    chasehud: false,
-    livedata: false,
-    powerzones: false,
-    packradar: false,
-    routecard: false,
-    vs: false,
-    route: false,
-    nearby: false,
-    groups: false,
-    map: false,
-    chat: false,
-    ttt: false,
-    voice: false,
-    gears: false, bikeadvisor: false, zrl: false, ladder: false, tt: false,
-    workout: false,
-  });
+  const [openPanels, setOpenPanels] = useState<Record<ModPanelId, boolean>>(createInitialOpenPanels);
   const [inlineSettingsPanel, setInlineSettingsPanel] = useState<ModPanelId | null>(null);
+  const { panels: runtimePluginPanels } = useDeclarativeRuntimePanels(apiBase);
+  const [openPluginPanels, setOpenPluginPanels] = useState<Record<string, boolean>>({});
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const [clickThrough, setClickThrough] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
@@ -276,6 +258,8 @@ export function App() {
       void window.electronOverlay?.resizeSelf(840, 640);
     } else if (panelsMenuOpen) {
       void window.electronOverlay?.resizeSelf(null, 565);
+    } else if (profileMenuOpen) {
+      void window.electronOverlay?.resizeSelf(null, 380);
     } else if (dockStyleOpen) {
       void window.electronOverlay?.resizeSelf(null, 225);
     } else if (clickThrough) {
@@ -283,7 +267,7 @@ export function App() {
     } else {
       void window.electronOverlay?.resizeSelf(null, 76);
     }
-  }, [isElectron, panelParam, modalOpen, panelsMenuOpen, dockStyleOpen, clickThrough]);
+  }, [isElectron, panelParam, modalOpen, panelsMenuOpen, profileMenuOpen, dockStyleOpen, clickThrough]);
 
   // Global hotkeys: arrow keys nudge the gap, Space pauses or resumes.
   useEffect(() => {
@@ -657,6 +641,19 @@ export function App() {
     );
   }
 
+  if (panelParam && isValidPluginPanelId(panelParam)) {
+    return (
+      <PanelLoadBoundary standalone>
+        <PluginPanelHost
+          panelId={panelParam}
+          apiBase={apiBase || window.location.origin}
+          standaloneWindow
+          onClose={() => window.electronOverlay?.closeApp()}
+        />
+      </PanelLoadBoundary>
+    );
+  }
+
   const handleTogglePanel = async (panel: ModPanelId, openSettings = false) => {
     if (isElectron && window.electronOverlay) {
       const isOpen = await window.electronOverlay.togglePanel(panel, openSettings);
@@ -722,6 +719,7 @@ export function App() {
           }}
           availableUpdateVersion={availableUpdateVersion}
           onPanelsMenuChange={setPanelsMenuOpen}
+          onProfileMenuChange={setProfileMenuOpen}
           onStyleDrawerChange={setDockStyleOpen}
         />
 
@@ -738,7 +736,7 @@ export function App() {
               <button
                 type="button"
                 onClick={async () => {
-                  await fetch(`${(apiBase || window.location.origin).replace(/\/$/, '')}/api/ttt/config`, {
+                  await apiFetch(`${(apiBase || window.location.origin).replace(/\/$/, '')}/api/ttt/config`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ action: 'rotate' }),
@@ -1024,6 +1022,70 @@ export function App() {
                   onClose={() => setOpenPanels((p) => ({ ...p, nearby: false }))}
                 />
               </PanelLoadBoundary>
+            )}
+
+            {runtimePluginPanels.length > 0 && (
+              <div className="col-span-full space-y-2 pt-2 border-t border-white/10">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-zinc-400">
+                    Plugins
+                  </span>
+                  {runtimePluginPanels.map((pluginPanel) => {
+                    const isOpen = Boolean(openPluginPanels[pluginPanel.id]);
+                    return (
+                      <button
+                        key={pluginPanel.id}
+                        type="button"
+                        onClick={() => {
+                          if (isElectron && window.electronOverlay) {
+                            void window.electronOverlay
+                              .togglePanel(pluginPanel.id, false)
+                              .then((opened) =>
+                                setOpenPluginPanels((prev) => ({
+                                  ...prev,
+                                  [pluginPanel.id]: opened,
+                                }))
+                              );
+                          } else {
+                            setOpenPluginPanels((prev) => ({
+                              ...prev,
+                              [pluginPanel.id]: !prev[pluginPanel.id],
+                            }));
+                          }
+                        }}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition ${
+                          isOpen
+                            ? 'border-pink-400/60 bg-pink-500/20 text-white'
+                            : 'border-white/15 bg-black/30 text-zinc-300 hover:border-pink-400/40 hover:text-white'
+                        }`}
+                      >
+                        {pluginPanel.dockLabel || pluginPanel.title}
+                      </button>
+                    );
+                  })}
+                </div>
+                {!isElectron && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {runtimePluginPanels
+                      .filter((pluginPanel) => openPluginPanels[pluginPanel.id])
+                      .map((pluginPanel) => (
+                        <PanelLoadBoundary key={pluginPanel.id}>
+                          <PluginPanelHost
+                            panelId={pluginPanel.id}
+                            apiBase={apiBase || window.location.origin}
+                            initialPanel={pluginPanel}
+                            onClose={() =>
+                              setOpenPluginPanels((prev) => ({
+                                ...prev,
+                                [pluginPanel.id]: false,
+                              }))
+                            }
+                          />
+                        </PanelLoadBoundary>
+                      ))}
+                  </div>
+                )}
+              </div>
             )}
           </div>
         )}

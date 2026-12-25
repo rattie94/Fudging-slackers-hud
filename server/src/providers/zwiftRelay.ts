@@ -12,6 +12,8 @@ import {
   type DecodedPlayerState,
   type RelayServerEndpoint,
 } from './zwiftProto.js';
+import { UDP_RIDER_RETENTION_MS } from '../chase/nearbyFeed.js';
+import { isNearbyDiagEnabled, nearbyDiag } from '../diag/nearbyDiag.js';
 
 const ZWIFT_HOST = 'https://us-or-rly101.zwift.com';
 const ZWIFT_EPOCH_MS = Date.UTC(2014, 0, 1, 0, 0, 0);
@@ -336,6 +338,13 @@ export class ZwiftGameRelay {
     if (!this.status.enabled) return;
 
     if (worldChanged || riderChanged) {
+      nearbyDiag.record('relay_liveStates_clear', {
+        reason: worldChanged ? 'worldChanged' : 'riderChanged',
+        prevSize: this.liveStates.size,
+        worldId: this.worldId,
+        watchingRiderId,
+        udpHost: this.status.udpHost,
+      });
       this.liveStates.clear();
       if (worldChanged) { this.watchingPos = {}; }
       this.udpShardOverrideIdx = -1;
@@ -395,6 +404,14 @@ export class ZwiftGameRelay {
           this.udpShardOverrideIdx = nextIdx;
           this.activeUdpServer = pool[nextIdx];
           this.status.udpHost = `${pool[nextIdx].ip}:${pool[nextIdx].port || 3024}`;
+          nearbyDiag.record('relay_liveStates_clear', {
+            reason: 'shard_rotate_8s',
+            prevSize: this.liveStates.size,
+            worldId: this.worldId,
+            watchingRiderId: this.watchingRiderId,
+            prevHost: this.status.udpHost,
+            nextHost: `${pool[nextIdx].ip}:${pool[nextIdx].port || 3024}`,
+          });
           this.liveStates.clear();
           this.openUdpSocketOnly();
           return;
@@ -437,6 +454,10 @@ export class ZwiftGameRelay {
       this.reconnectTimer = null;
     }
     this.closeSockets();
+    nearbyDiag.record('relay_liveStates_clear', {
+      reason: 'stop',
+      prevSize: this.liveStates.size,
+    });
     this.liveStates.clear();
   }
 
@@ -634,6 +655,11 @@ export class ZwiftGameRelay {
     this.udpShardOpenedAt = Date.now();
     this.udpLastRxAt = 0;
     this.lastHelloRetryAt = 0;
+    nearbyDiag.record('relay_liveStates_clear', {
+      reason: 'openUdpSocketOnly',
+      prevSize: this.liveStates.size,
+      udpHost: this.status.udpHost,
+    });
     this.liveStates.clear();
     if (!this.activeUdpServer) return;
     this.udpConnId = (this.udpConnId + 1) & 0xffff;
@@ -808,13 +834,8 @@ export class ZwiftGameRelay {
       }
       if (msg.hasSimultLogin) {
         this.status.simultLogin = true;
-        this.status.state = 'error';
-        this.status.lastError =
-          'Simultaneous login detected on Monitor Account — retrying in 25s (ensure Monitor Account is not logged into Zwift game).';
-        this.closeSockets();
-        this.scheduleReconnect(25_000);
-        return;
-      } else if (msg.expungeReason && msg.expungeReason > 0) {
+      }
+      if (msg.expungeReason && msg.expungeReason > 0) {
         this.status.state = 'connecting';
         this.status.lastError = `Zwift relay session expired (code=${msg.expungeReason}) — auto-reconnecting...`;
         this.closeSockets();
@@ -867,6 +888,22 @@ export class ZwiftGameRelay {
           }
         }
         this.pruneStaleStates(now);
+        if (isNearbyDiagEnabled()) {
+          const sampleSet = new Set(nearbyDiag.getSampleIds());
+          const sampleInPkt = msg.playerStates
+            .map((ps) => ps.id)
+            .filter((id): id is number => Boolean(id && sampleSet.has(id)));
+          nearbyDiag.record(
+            'relay_udp_rx',
+            {
+              channel: isTcp ? 'tcp' : 'udp',
+              pktRiders: msg.playerStates.length,
+              liveStatesSize: this.liveStates.size,
+              sampleInPkt,
+            },
+            'relay_udp_rx'
+          );
+        }
         this.onPlayerStates(msg.playerStates);
       }
     } catch (err) {
@@ -1025,7 +1062,7 @@ export class ZwiftGameRelay {
 
   private pruneStaleStates(now = Date.now()) {
     for (const [id, entry] of this.liveStates.entries()) {
-      if (now - entry.receivedAt > 5_000) {
+      if (now - entry.receivedAt > UDP_RIDER_RETENTION_MS) {
         this.liveStates.delete(id);
       }
     }

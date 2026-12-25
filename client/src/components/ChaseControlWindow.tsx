@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { apiFetch } from '../utils/apiClient';
 import {
   ArrowLeftRight,
   Bluetooth,
@@ -151,7 +152,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
     let dead = false;
     setProfileLoading(true);
     const loadProfile = () => {
-      void fetch(`${apiBase}/api/zwift/rider/${profileRiderId}`)
+      void apiFetch(`${apiBase}/api/zwift/rider/${profileRiderId}`)
         .then((r) => r.json())
         .then((d: { success?: boolean; profile?: typeof profileDetails }) => {
           if (!dead && d?.success && d.profile) setProfileDetails(d.profile);
@@ -206,7 +207,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
   const handleImportEventRoster = async () => {
     setImportingEvent(true);
     try {
-      const res = await fetch(`${apiBase}/api/roster/import-event`, {
+      const res = await apiFetch(`${apiBase}/api/roster/import-event`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}),
@@ -285,7 +286,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
     const activeSubgroup = telemetry.watching?.state?.eventSubgroupId ?? 0;
     if (!selectedEventTitle && activeSubgroup <= 0) return;
     const timer = window.setInterval(() => {
-      void fetch(`${apiBase}/api/roster/import-event`, {
+      void apiFetch(`${apiBase}/api/roster/import-event`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}),
@@ -300,7 +301,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
     setEventsLoading(true);
     setEventsError(null);
     try {
-      const res = await fetch(`${apiBase}/api/zwift/events`);
+      const res = await apiFetch(`${apiBase}/api/zwift/events`);
       const data = (await res.json()) as { success?: boolean; events?: ZwiftEventInfo[]; error?: string };
       if (!res.ok || !data.success) throw new Error(data.error || 'Connect Zwift in Connections first');
       setEventsList(data.events ?? []);
@@ -325,7 +326,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
       setRaceFormat('chase');
     }
     try {
-      await fetch(`${apiBase}/api/zwift/select-event`, {
+      await apiFetch(`${apiBase}/api/zwift/select-event`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify((() => {

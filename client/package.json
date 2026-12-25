@@ -5,7 +5,8 @@
     "type":  "module",
     "scripts":  {
                     "dev":  "vite",
-                    "build":  "tsc -b \u0026\u0026 vite build",
+                    "build":  "tsc -b && vite build",
+                    "test":  "node --test test/*.test.ts",
                     "preview":  "vite preview"
                 },
     "dependencies":  {

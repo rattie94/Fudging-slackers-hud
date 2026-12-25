@@ -1,6 +1,7 @@
 import { HudInstructionsButton, HudTooltip } from './HudTooltip';
 import { installModFromManifest, isModEnabled, isModInDockPanel, loadInstalledMods, toggleInstalledMod, toggleModInDockPanel, uninstallInstalledMod, type InstalledHudMod } from '../utils/modRegistry';
 import React, { useEffect, useRef, useState } from 'react';
+import { apiFetch } from '../utils/apiClient';
 import {
   AlertCircle,
   Bluetooth,
@@ -25,10 +26,12 @@ import {
 } from 'lucide-react';
 import type { ChaseConfig, ChaseTelemetry, ZwiftEventInfo } from '../types';
 import { exportDiscordRaceCard } from '../utils/discordCard';
+import { PANEL_REGISTRY } from '../../../shared/panelRegistry';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
 import {
   applyThemeToAllPanels,
   DEFAULT_PANEL_THEME,
+  isObsBroadcastMode,
   resetAllPanelThemes,
   THEME_PRESETS,
   useGlobalHudPrefs,
@@ -105,23 +108,14 @@ export interface SettingsHubWindowProps {
   onClose?: () => void;
 }
 
-const getHudWindowCatalog = (): Array<{ id: string; label: string; category: string }> => [
-  { id: 'livedata', label: 'Live Data Strip', category: 'Core' },
-  { id: 'powerzones', label: 'Power Zone Bars (Z1–Z7)', category: 'Core' },
-  { id: 'packradar', label: 'Peloton Rider Strip (Top)', category: 'Peloton' },
-  { id: 'nearby', label: 'Zwifters Nearby (Race v2)', category: 'Peloton' },
-  { id: 'routecard', label: 'Overview (Route & Rider)', category: 'Route' },
-  { id: 'route', label: 'Elevation Profile & Sprints', category: 'Route' },
-  { id: 'groups', label: 'Groups (Pack Gaps)', category: 'Peloton' },
-  { id: 'map', label: 'Live Pack Map (2D Radar)', category: 'Peloton' },
-  { id: 'chat', label: 'Live Chat Feed', category: 'Social' },
-  { id: 'ttt', label: 'TTT Rotation & FS Squad', category: 'Team' },
-  ...(isModEnabled('beacon-chat') ? [{ id: 'voice', label: 'Beacon Chat [MOD]', category: 'Mod' }] : []),
-  ...(isModEnabled('workout-interval-power') ? [{ id: 'workout', label: 'Workout Interval Announcer [MOD]', category: 'Mod' }] : []),
-  { id: 'chasecards', label: 'Chase Gap & Timer Cards', category: 'Chase' },
-  { id: 'chasehud', label: 'Chase Control & Roster', category: 'Chase' },
-  { id: 'vs', label: 'VS Head-to-Head Pill', category: 'Chase' },
-];
+const getHudWindowCatalog = (): Array<{ id: string; label: string; category: string }> =>
+  PANEL_REGISTRY.filter(
+    (p) => p.includeInCatalog && (!p.modId || isModEnabled(p.modId))
+  ).map((p) => ({
+    id: p.id,
+    label: p.label,
+    category: p.category,
+  }));
 
 function formatAge(ts: number): string {
   const diffSec = Math.max(0, Math.round((Date.now() - ts) / 1000));
@@ -216,6 +210,8 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
     autoHideHeader: false,
   });
   const [lanUrl, setLanUrl] = useState<string | null>(null);
+  const [secPairToken, setSecPairToken] = useState<string | null>(null);
+  const [secObsToken, setSecObsToken] = useState<string | null>(null);
   const [logStatus, setLogStatus] = useState<ZwiftLogStatus | null>(null);
   const [customLogPath, setCustomLogPath] = useState('');
   const [chaserPen, setChaserPen] = useState(telemetry.config.chaserPen);
@@ -306,22 +302,26 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
     const offClick = window.electronOverlay.onClickThroughChanged((locked) => {
       setClickThrough(locked);
     });
+    const offProfiles = window.electronOverlay.onProfilesUpdated?.(() => {
+      void window.electronOverlay?.getProfiles?.().then((s) => s && setProfileStore(s));
+    });
     return () => {
       offOpen?.();
       offClose();
       offLock?.();
       offClick();
+      offProfiles?.();
     };
   }, []);
 
   const loadSettingsMeta = () => {
-    void fetch(`${apiBase}/api/app/update-check`)
+    void apiFetch(`${apiBase}/api/app/update-check`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (d && typeof d.currentVersion === 'string') setUpdateInfo(d);
       })
       .catch(() => {});
-    void fetch(`${apiBase}/api/net/status`)
+    void apiFetch(`${apiBase}/api/net/status`)
       .then((r) => (r.ok ? r.json() : null))
       .then(
         (
@@ -342,7 +342,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
         }
       )
       .catch(() => {});
-    void fetch(`${apiBase}/api/settings`)
+    void apiFetch(`${apiBase}/api/settings`)
       .then((r) => r.json())
       .then((s: {
         zwiftAuth?: {
@@ -360,6 +360,15 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
         tacticalConfig?: { wPrimeKj?: number; cpWatts?: number | null };
       }) => {
         if (s.lanUrl) setLanUrl(s.lanUrl);
+        if (isElectron && !isObsBroadcastMode()) {
+          void apiFetch(`${apiBase}/api/security/tokens`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((td: { pairToken?: string; obsToken?: string } | null) => {
+              if (td?.pairToken) setSecPairToken(td.pairToken);
+              if (td?.obsToken) setSecObsToken(td.obsToken);
+            })
+            .catch(() => {});
+        }
         if (s.tacticalConfig) {
           if (typeof s.tacticalConfig.wPrimeKj === 'number') {
             setWPrimeKjInput(String(s.tacticalConfig.wPrimeKj));
@@ -383,7 +392,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
 
   // Poll Zwift settings, log watcher, and relay diagnostics
   useEffect(() => {
-    void fetch(`${apiBase}/api/zwift/log`)
+    void apiFetch(`${apiBase}/api/zwift/log`)
       .then((r) => r.json())
       .then((d: ZwiftLogStatus) => {
         setLogStatus(d);
@@ -394,7 +403,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
     loadSettingsMeta();
 
     const fetchRelay = () => {
-      void fetch(`${apiBase}/api/zwift/relay`)
+      void apiFetch(`${apiBase}/api/zwift/relay`)
         .then((r) => r.json())
         .then((d: { relay?: ZwiftRelayStatus }) => {
           if (d.relay) setRelayStatus(d.relay);
@@ -447,7 +456,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
     setAuthLoading(true);
     setStatusBanner(null);
     try {
-      const res = await fetch(`${apiBase}/api/zwift/connect`, {
+      const res = await apiFetch(`${apiBase}/api/zwift/connect`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -485,7 +494,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
     setAuthLoading(true);
     setStatusBanner(null);
     try {
-      const r = await fetch(`${apiBase}/api/zwift/connect-saved`, { method: 'POST' });
+      const r = await apiFetch(`${apiBase}/api/zwift/connect-saved`, { method: 'POST' });
       const d = (await r.json()) as { success?: boolean; error?: string };
       if (!r.ok || !d.success) throw new Error(d.error || 'Auto-login failed');
       flash(true, 'Reconnected to Zwift using saved login.');
@@ -498,7 +507,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
   };
 
   const handleForgetLogin = async () => {
-    await fetch(`${apiBase}/api/zwift/forget`, { method: 'POST' });
+    await apiFetch(`${apiBase}/api/zwift/forget`, { method: 'POST' });
     setHasSavedLogin(false);
     setMainProfile(null);
     setUsername('');
@@ -510,7 +519,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
   };
 
   const handleForgetMonitor = async () => {
-    await fetch(`${apiBase}/api/zwift/forget-monitor`, { method: 'POST' });
+    await apiFetch(`${apiBase}/api/zwift/forget-monitor`, { method: 'POST' });
     setMonitorUsername('');
     setMonitorPassword('');
     flash(true, 'Logged out Monitor Zwift account.');
@@ -520,7 +529,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
   const handleLoadEvents = async () => {
     setAuthLoading(true);
     try {
-      const evRes = await fetch(`${apiBase}/api/zwift/events`);
+      const evRes = await apiFetch(`${apiBase}/api/zwift/events`);
       const evJson = (await evRes.json()) as {
         success?: boolean;
         events?: ZwiftEventInfo[];
@@ -539,7 +548,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
   const handleSelectEvent = async (eventId: number) => {
     setAuthLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/zwift/select-event`, {
+      const res = await apiFetch(`${apiBase}/api/zwift/select-event`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ eventId, chaserPen, targetPen }),
@@ -717,7 +726,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                       onClick={async () => {
                         setCheckingUpdate(true);
                         try {
-                          const res = await fetch(`${apiBase}/api/app/update-check`);
+                          const res = await apiFetch(`${apiBase}/api/app/update-check`);
                           if (res.ok) {
                             const d = (await res.json()) as {
                               currentVersion: string;
@@ -754,7 +763,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                           setUpdateProgress({ status: 'downloading', progressPct: 0, downloadedBytes: 0, totalBytes: updateInfo.assetSizeBytes || 0 });
                           const poller = window.setInterval(async () => {
                             try {
-                              const pr = await fetch(`${apiBase}/api/app/update-progress`);
+                              const pr = await apiFetch(`${apiBase}/api/app/update-progress`);
                               if (pr.ok) {
                                 const ps = (await pr.json()) as {
                                   status: string;
@@ -769,7 +778,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                             }
                           }, 350);
                           try {
-                            const dlRes = await fetch(`${apiBase}/api/app/download-update`, {
+                            const dlRes = await apiFetch(`${apiBase}/api/app/download-update`, {
                               method: 'POST',
                               headers: { 'Content-Type': 'application/json' },
                               body: JSON.stringify({
@@ -1104,7 +1113,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                   <button
                     type="button"
                     onClick={async () => {
-                      await fetch(`${apiBase}/api/source/simulator`, { method: 'POST' });
+                      await apiFetch(`${apiBase}/api/source/simulator`, { method: 'POST' });
                       flash(true, 'Switched to built-in race simulator.');
                       await onRefresh();
                     }}
@@ -1253,6 +1262,66 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                   {lanUrl || apiBase}
                 </span>
               </div>
+              {isElectron && !isObsBroadcastMode() && (
+                <>
+                  <div className="grid grid-cols-[165px_1fr] items-center gap-2">
+                    <span className="text-white/85 font-medium">LAN Pair Token:</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono-tabular text-[11px] text-amber-200">
+                        {secPairToken ? `${secPairToken.slice(0, 6)}••••${secPairToken.slice(-4)}` : '—'}
+                      </span>
+                      {secPairToken && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await navigator.clipboard.writeText(secPairToken);
+                            flash(true, 'Copied LAN Pair Token!');
+                          }}
+                          className="rounded border border-pink-400/40 bg-pink-500/20 px-2 py-0.5 text-[10px] font-bold text-pink-200 hover:bg-pink-500/35"
+                        >
+                          Copy
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const r = await apiFetch(`${apiBase}/api/security/pair-token/rotate`, { method: 'POST' });
+                          if (r.ok) {
+                            const j = (await r.json()) as { pairToken?: string };
+                            if (j.pairToken) setSecPairToken(j.pairToken);
+                            flash(true, 'Rotated LAN Pair Token & disconnected old paired sessions.');
+                          }
+                        }}
+                        className="rounded border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-200 hover:bg-amber-500/35"
+                      >
+                        Rotate
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-[165px_1fr] items-center gap-2">
+                    <span className="text-white/85 font-medium">OBS Read-Only Token:</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono-tabular text-[11px] text-purple-200">
+                        {secObsToken ? `${secObsToken.slice(0, 6)}••••${secObsToken.slice(-4)}` : '—'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const r = await apiFetch(`${apiBase}/api/security/obs-token/rotate`, { method: 'POST' });
+                          if (r.ok) {
+                            const j = (await r.json()) as { obsToken?: string };
+                            if (j.obsToken) setSecObsToken(j.obsToken);
+                            flash(true, 'Rotated OBS Token & disconnected old OBS sources.');
+                          }
+                        }}
+                        className="rounded border border-purple-400/45 bg-purple-500/20 px-2 py-0.5 text-[10px] font-bold text-purple-200 hover:bg-purple-500/35"
+                      >
+                        Rotate OBS Token
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
               <div className="grid grid-cols-[165px_1fr] items-center gap-2">
                 <span className="text-white/85 font-medium">Direct BLE Trainer:</span>
                 <div className="flex items-center gap-2">
@@ -1308,7 +1377,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                 <button
                   type="button"
                   onClick={async () => {
-                    const res = await fetch(`${apiBase}/api/zwift/log/start`, {
+                    const res = await apiFetch(`${apiBase}/api/zwift/log/start`, {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({ path: customLogPath }),
@@ -1369,7 +1438,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                     onClick={async () => {
                       const wKj = Number(wPrimeKjInput);
                       const cpVal = cpWattsInput.trim() === '' ? null : Number(cpWattsInput);
-                      const res = await fetch(`${apiBase}/api/tactical/config`, {
+                      const res = await apiFetch(`${apiBase}/api/tactical/config`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
@@ -1441,7 +1510,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                 <button
                   type="button"
                   onClick={async () => {
-                    await fetch(`${apiBase}/api/tactical/reset`, { method: 'POST' });
+                    await apiFetch(`${apiBase}/api/tactical/reset`, { method: 'POST' });
                     flash(true, "Reset W'bal tank, power peaks, and draft kJ saved.");
                   }}
                   className="rounded-lg border border-pink-500/40 bg-pink-500/15 px-3 py-1.5 text-xs font-bold text-pink-200 hover:bg-pink-500/25 transition"
@@ -1525,7 +1594,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                       <button
                         type="button"
                         onClick={async () => {
-                          await fetch(`${apiBase}/api/net/disconnect`, { method: 'POST' });
+                          await apiFetch(`${apiBase}/api/net/disconnect`, { method: 'POST' });
                           flash(true, 'Disconnected from Live Net-Connect room.');
                           await onRefresh();
                         }}
@@ -1537,7 +1606,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                     <button
                       type="button"
                       onClick={async () => {
-                        const res = await fetch(`${apiBase}/api/net/connect`, {
+                        const res = await apiFetch(`${apiBase}/api/net/connect`, {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
                           body: JSON.stringify({
@@ -1911,7 +1980,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
               <div className="max-h-56 overflow-y-auto divide-y divide-pink-500/15">
                 {hudWindowCatalog.map((w) => {
                   const isOpen = effectiveOpen(w.id);
-                  const obsUrl = `${(lanUrl || apiBase).replace(/\/$/, '')}/?panel=${w.id}&obs=1`;
+                  const obsUrl = `${(lanUrl || apiBase).replace(/\/$/, '')}/?panel=${w.id}&obs=1${secObsToken ? `&obsToken=${encodeURIComponent(secObsToken)}` : ''}`;
                   return (
                     <div
                       key={w.id}

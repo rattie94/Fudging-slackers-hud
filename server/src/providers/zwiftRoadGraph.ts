@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { RouteElevationPoint, RouteSegmentInfo } from '../types.js';
+import type { NextSegmentCountdown, RouteElevationPoint, RouteSegmentInfo } from '../types.js';
+import { roadSegmentDiag } from '../diag/roadSegmentDiag.js';
 import type { RouteGpsPoint } from './routeCatalog.js';
 
 interface GraphManifestEntry { roadId: number; start: number; end: number; reverse?: boolean; leadin?: boolean; }
@@ -14,8 +15,23 @@ interface GraphRouteDef {
 }
 interface GraphWorldSegment { id: string; name: string; roadId: number; roadStart: number; roadFinish: number; reverse?: boolean; distance: number; loop?: boolean; }
 interface GraphRoadDef { id: number; looped?: boolean; path: Array<[number, number, number]>; }
-interface BuiltRoadSection { roadId: number | null; reverse: boolean | null; start: number | null; end: number | null; leadin: boolean; weld: boolean; roadCurvePath: any; distance: number; blockOffsetDistance: number; }
+interface BuiltRoadSection { roadId: number | null; reverse: boolean | null; start: number | null; end: number | null; leadin: boolean; weld: boolean; roadCurvePath: any; distance: number; blockOffsetDistance: number; marginStartDistance?: number; }
 interface BuiltRouteMeta { sections: BuiltRoadSection[]; leadinDistance: number; lapDistance: number; }
+
+export interface RoadGraphSegmentEvaluation {
+  riderId: number;
+  routeId: number;
+  routeName: string;
+  worldId: number;
+  lapNumber: number;
+  sprintSlug: string | null;
+  climbSlug: string | null;
+  nextSprint: NextSegmentCountdown | null;
+  nextClimb: NextSegmentCountdown | null;
+  isInLeadIn: boolean;
+  riderOffsetFromLapStartM: number;
+  isFresh: boolean;
+}
 
 export interface ResolvedGraphRouteData {
   id: number; name: string; slug: string; worldSlug: string; worldId: number;
@@ -42,6 +58,13 @@ function parseConcatJson<T>(fp: string): T {
 }
 function slugifyName(n: string): string { return n.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
 function roadTimeToPercent(rt: number): number { return Math.max(0, Math.min(1, (rt - 5000) / 1_000_000)); }
+function formatSegmentDisplayName(rawName: string): string {
+  return /^sprint(\s+reverse)?$/i.test(rawName.trim()) ? 'Sprint' : rawName;
+}
+function classifySegmentType(displayName: string): 'sprint' | 'climb' {
+  const isClimb = /kom|qom|climb|hill|alpe|ventoux|epic|mountain|volcano|box|leith|fox|innsbruck|libby|kicker|brae|summit|the grade/i.test(displayName);
+  return isClimb ? 'climb' : 'sprint';
+}
 
 class ZwiftRoadGraphService {
   private initialized = false;
@@ -54,6 +77,18 @@ class ZwiftRoadGraphService {
   private routeMetaCache = new Map<number, BuiltRouteMeta>();
   private resolvedCache = new Map<string, ResolvedGraphRouteData>();
   private riderSectionCursor = new Map<string, number>();
+  private activeSegmentByRider = new Map<string, string>();
+  private lastRoadPercentByRider = new Map<
+    number,
+    {
+      routeId: number;
+      worldId: number;
+      roadId: number;
+      rp: number;
+      inferredReverse: boolean | null;
+      atMs: number;
+    }
+  >();
 
   private getDataRoot(): string {
     const moduleDir = path.dirname(fileURLToPath(import.meta.url));
@@ -146,7 +181,12 @@ class ZwiftRoadGraphService {
       if (!valid.length || totalOutKm <= 0.02) return { elev: [], gps: [] };
       const cum: Array<{ sec: BuiltRoadSection; sM: number; eM: number }> = [];
       let acc = 0;
-      for (const sec of valid) { cum.push({ sec, sM: acc, eM: acc + sec.distance }); acc += sec.distance; }
+      for (let sIdx = 0; sIdx < valid.length; sIdx++) {
+        const sec = valid[sIdx];
+        if (sIdx > 0) acc += Math.max(0, sec.marginStartDistance || 0);
+        cum.push({ sec, sM: acc, eM: acc + sec.distance });
+        acc += sec.distance;
+      }
       const elev: RouteElevationPoint[] = [];
       const gps: RouteGpsPoint[] = [];
       let ox: number | null = null, oz: number | null = null, idx = 0;
@@ -205,7 +245,7 @@ class ZwiftRoadGraphService {
       lapSegments.push({
         name: 'Lap Finish',
         slug: 'lap-finish',
-        type: 'sprint',
+        type: 'segment',
         fromKm: Number(Math.max(0, lapKm - 0.015).toFixed(3)),
         toKm: Number(lapKm.toFixed(3)),
         lengthM: 15,
@@ -226,39 +266,411 @@ class ZwiftRoadGraphService {
     return res;
   }
 
-  public locateRiderOnRoute(p: { routeId?: number; routeName?: string; worldId?: number; roadId?: number; roadTime?: number; reverse?: boolean; riderId?: number }) {
-    if (p.roadId === undefined || p.roadTime === undefined) return null;
-    const route = this.findRouteDef({ id: p.routeId, name: p.routeName, worldId: p.worldId });
-    if (!route) return null;
-    const meta = this.getBuiltMeta(route);
-    if (!meta?.sections.length) return null;
-    const rp = roadTimeToPercent(p.roadTime), rev = Boolean(p.reverse);
-    const key = `${p.riderId ?? 0}:${route.id}`, prev = this.riderSectionCursor.get(key);
-    let bestIdx = -1, bestScore = Infinity;
-    for (let i = 0; i < meta.sections.length; i++) {
-      const s = meta.sections[i];
-      if (s.weld || s.roadId !== p.roadId || Boolean(s.reverse) !== rev) continue;
-      const lo = Math.min(s.start ?? 0, s.end ?? 1) - 0.002, hi = Math.max(s.start ?? 0, s.end ?? 1) + 0.002;
-      if (rp < lo || rp > hi) continue;
-      let pen = 0;
-      if (prev !== undefined) {
-        const d = i - prev;
-        pen = (d === 0 || d === 1) ? 0 : (d > 1 && d <= 3) || (route.supportedLaps && prev >= meta.sections.length - 3 && i <= 3) ? 0.05 : 1 + Math.abs(d) * 0.1;
-      } else if (s.leadin) pen = 0.02;
-      if (pen < bestScore) { bestScore = pen; bestIdx = i; }
+  private locateSectionOnRouteWithReason(p: {
+    routeId?: number;
+    routeName?: string;
+    worldId?: number;
+    roadId?: number;
+    roadTime?: number;
+    reverse?: boolean;
+    riderId?: number;
+  }): {
+    loc: {
+      route: GraphRouteDef;
+      meta: BuiltRouteMeta;
+      sec: BuiltRoadSection;
+      rp: number;
+      rev: boolean;
+      posM: number;
+      leadinDistanceM: number;
+      lapDistanceM: number;
+      riderOffsetFromLapStartM: number;
+      bestIdx: number;
+    } | null;
+    reason: 'GRAPH_SUCCESS' | 'GRAPH_INVALID_POSITION' | 'GRAPH_NO_ROUTE' | 'GRAPH_NO_META' | 'GRAPH_NO_SECTION';
+    routeFound: boolean;
+    rp: number | null;
+  } {
+    if (p.roadId === undefined || p.roadTime === undefined) {
+      if (p.riderId !== undefined) this.lastRoadPercentByRider.delete(p.riderId);
+      return { loc: null, reason: 'GRAPH_INVALID_POSITION', routeFound: false, rp: null };
     }
-    if (bestIdx < 0) return null;
+    const rp = roadTimeToPercent(p.roadTime);
+    const route = this.findRouteDef({ id: p.routeId, name: p.routeName, worldId: p.worldId });
+    if (!route) {
+      if (p.riderId !== undefined) this.lastRoadPercentByRider.delete(p.riderId);
+      return { loc: null, reason: 'GRAPH_NO_ROUTE', routeFound: false, rp };
+    }
+    const meta = this.getBuiltMeta(route);
+    if (!meta?.sections.length) {
+      if (p.riderId !== undefined) this.lastRoadPercentByRider.delete(p.riderId);
+      return { loc: null, reason: 'GRAPH_NO_META', routeFound: true, rp };
+    }
+    const nowMs = Date.now();
+    const riderKeyNum = p.riderId ?? 0;
+    const prevRpEntry = this.lastRoadPercentByRider.get(riderKeyNum);
+    let inferredReverse: boolean | null = null;
+    let keepPrevTimestamp = false;
+    if (
+      prevRpEntry &&
+      prevRpEntry.routeId === route.id &&
+      prevRpEntry.worldId === route.worldId &&
+      prevRpEntry.roadId === p.roadId &&
+      nowMs - prevRpEntry.atMs <= 10_000 &&
+      Math.abs(rp - prevRpEntry.rp) <= 0.15
+    ) {
+      const delta = rp - prevRpEntry.rp;
+      if (delta > 0.00002) {
+        inferredReverse = false;
+      } else if (delta < -0.00002) {
+        inferredReverse = true;
+      } else {
+        inferredReverse = prevRpEntry.inferredReverse;
+        keepPrevTimestamp = true;
+      }
+    }
+    this.lastRoadPercentByRider.set(riderKeyNum, {
+      routeId: route.id,
+      worldId: route.worldId,
+      roadId: p.roadId,
+      rp,
+      inferredReverse,
+      atMs: keepPrevTimestamp && prevRpEntry ? prevRpEntry.atMs : nowMs,
+    });
+
+    const rev = Boolean(p.reverse);
+    const key = `${riderKeyNum}:${route.id}`;
+    const prev = this.riderSectionCursor.get(key);
+    const pickBestSection = (targetRev: boolean): number => {
+      let idx = -1;
+      let score = Infinity;
+      for (let i = 0; i < meta.sections.length; i++) {
+        const s = meta.sections[i];
+        if (s.weld || s.roadId !== p.roadId || Boolean(s.reverse) !== targetRev) continue;
+        const lo = Math.min(s.start ?? 0, s.end ?? 1) - 0.002;
+        const hi = Math.max(s.start ?? 0, s.end ?? 1) + 0.002;
+        if (rp < lo || rp > hi) continue;
+        let pen = 0;
+        if (prev !== undefined) {
+          const d = i - prev;
+          pen =
+            d === 0 || d === 1
+              ? 0
+              : (d > 1 && d <= 3) || (route.supportedLaps && prev >= meta.sections.length - 3 && i <= 3)
+                ? 0.05
+                : 1 + Math.abs(d) * 0.1;
+        } else if (s.leadin) {
+          pen = 0.02;
+        }
+        if (pen < score) {
+          score = pen;
+          idx = i;
+        }
+      }
+      return idx;
+    };
+
+    let bestIdx = pickBestSection(rev);
+    if (bestIdx < 0 && inferredReverse !== null && inferredReverse !== rev) {
+      bestIdx = pickBestSection(inferredReverse);
+    }
+    if (bestIdx < 0) {
+      return { loc: null, reason: 'GRAPH_NO_SECTION', routeFound: true, rp };
+    }
     this.riderSectionCursor.set(key, bestIdx);
-    const sec = meta.sections[bestIdx], s0 = sec.start ?? 0, s1 = sec.end ?? 1;
-    const d = sec.roadCurvePath ? sec.roadCurvePath.distanceAtRoadPercent(rp) / 100 : (Math.abs(s1 - s0) > 1e-6 ? (Math.abs(rp - s0) / Math.abs(s1 - s0)) * sec.distance : 0);
+    const sec = meta.sections[bestIdx];
+    const s0 = sec.start ?? 0;
+    const s1 = sec.end ?? 1;
+    const d = sec.roadCurvePath
+      ? sec.roadCurvePath.distanceAtRoadPercent(rp) / 100
+      : Math.abs(s1 - s0) > 1e-6
+        ? (Math.abs(rp - s0) / Math.abs(s1 - s0)) * sec.distance
+        : 0;
     const arcM = sec.roadCurvePath ? (sec.reverse ? sec.distance - d : d) : d;
     const posM = sec.blockOffsetDistance + Math.max(0, Math.min(sec.distance, arcM));
+    const leadinDistanceM = meta.leadinDistance || route.leadinDistanceInMeters || 0;
+    const lapDistanceM = meta.lapDistance || route.distanceInMeters;
+    const riderOffsetFromLapStartM = sec.leadin ? posM - leadinDistanceM : posM;
     return {
-      isInLeadIn: Boolean(sec.leadin),
-      lapKmPos: Number(Math.max(0, posM / 1000).toFixed(3)),
-      lapKm: Number(((meta.lapDistance || route.distanceInMeters) / 1000).toFixed(3)),
-      leadInKm: Number(((meta.leadinDistance || route.leadinDistanceInMeters || 0) / 1000).toFixed(3)),
+      loc: {
+        route,
+        meta,
+        sec,
+        rp,
+        rev,
+        posM,
+        leadinDistanceM,
+        lapDistanceM,
+        riderOffsetFromLapStartM,
+        bestIdx,
+      },
+      reason: 'GRAPH_SUCCESS',
+      routeFound: true,
+      rp,
     };
+  }
+
+  private locateSectionOnRoute(p: {
+    routeId?: number;
+    routeName?: string;
+    worldId?: number;
+    roadId?: number;
+    roadTime?: number;
+    reverse?: boolean;
+    riderId?: number;
+  }) {
+    return this.locateSectionOnRouteWithReason(p).loc;
+  }
+
+  public locateRiderOnRoute(p: { routeId?: number; routeName?: string; worldId?: number; roadId?: number; roadTime?: number; reverse?: boolean; riderId?: number }) {
+    const loc = this.locateSectionOnRoute(p);
+    if (!loc) return null;
+    return {
+      isInLeadIn: Boolean(loc.sec.leadin),
+      lapKmPos: Number(Math.max(0, loc.posM / 1000).toFixed(3)),
+      lapKm: Number((loc.lapDistanceM / 1000).toFixed(3)),
+      leadInKm: Number((loc.leadinDistanceM / 1000).toFixed(3)),
+    };
+  }
+
+  public evaluateNextSegments(p: {
+    routeId?: number;
+    routeName?: string;
+    worldId?: number;
+    roadId?: number;
+    roadTime?: number;
+    reverse?: boolean;
+    riderId?: number;
+    speedKmh?: number;
+    currentLap?: number;
+  }): RoadGraphSegmentEvaluation | null {
+    const located = this.locateSectionOnRouteWithReason(p);
+    const loc = located.loc;
+    if (!loc) {
+      roadSegmentDiag.record(
+        'evaluate_next_segments',
+        {
+          riderId: p.riderId ?? 0,
+          routeName: p.routeName ?? null,
+          routeId: p.routeId ?? null,
+          worldId: p.worldId ?? null,
+          roadId: p.roadId ?? null,
+          roadTime: p.roadTime ?? null,
+          roadPercent: located.rp,
+          reverse: Boolean(p.reverse),
+          lapNumber: Math.max(1, Math.round(p.currentLap ?? 1)),
+          routeFound: located.routeFound,
+          sectionFound: false,
+          resultPresent: false,
+          reason: located.reason,
+        },
+        `eval:${p.riderId ?? 0}`,
+        `${located.reason}:${p.routeName ?? ''}:${p.routeId ?? 0}:${p.worldId ?? 0}:${p.roadId ?? ''}:${Boolean(p.reverse)}`
+      );
+      return null;
+    }
+    const { route, sec, rp, lapDistanceM, riderOffsetFromLapStartM, bestIdx } = loc;
+    const rev = Boolean(sec.reverse);
+    const wSegs = this.worldSegments.get(route.worldId);
+    const roadPaths = this.worldRoadPaths.get(route.worldId);
+    if (!wSegs) {
+      roadSegmentDiag.record(
+        'evaluate_next_segments',
+        {
+          riderId: p.riderId ?? 0,
+          routeName: route.name,
+          routeId: route.id,
+          worldId: route.worldId,
+          roadId: p.roadId ?? null,
+          roadTime: p.roadTime ?? null,
+          roadPercent: rp,
+          reverse: rev,
+          lapNumber: Math.max(1, Math.round(p.currentLap ?? 1)),
+          routeFound: true,
+          sectionFound: true,
+          sectionIdx: bestIdx,
+          resultPresent: false,
+          reason: 'GRAPH_NO_WORLD_SEGMENTS',
+        },
+        `eval:${p.riderId ?? 0}`,
+        `GRAPH_NO_WORLD_SEGMENTS:${route.id}:${route.worldId}`
+      );
+      return null;
+    }
+
+    const riderId = p.riderId ?? 0;
+    const lapNumber = Math.max(1, Math.round(p.currentLap ?? 1));
+    const speedKmh = p.speedKmh ?? 0;
+    const speedMps = speedKmh > 1 ? speedKmh / 3.6 : null;
+    const riderRouteKey = `${riderId}:${route.id}`;
+    const isInLeadIn = Boolean(sec.leadin);
+
+    const evaluateType = (
+      type: 'sprint' | 'climb'
+    ): { countdown: NextSegmentCountdown | null; slug: string | null } => {
+      const candidates = (route.segments ?? [])
+        .filter((seg) => !seg.weldOnly)
+        .map((seg) => {
+          const info = wSegs.get(String(seg.id));
+          if (!info) return null;
+          const displayName = formatSegmentDisplayName(info.name);
+          if (classifySegmentType(displayName) !== type) return null;
+          return { seg, info, displayName, slug: slugifyName(displayName) };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x))
+        .sort((a, b) => a.seg.offset - b.seg.offset);
+
+      if (candidates.length === 0) return { countdown: null, slug: null };
+
+      const activePool = candidates.filter((c) => {
+        if (!c.seg.leadinOnly) return true;
+        if (lapNumber >= 2) return false;
+        if (isInLeadIn) return true;
+        const segEndM = c.seg.offset + c.seg.distance;
+        return segEndM > 0 && riderOffsetFromLapStartM <= segEndM;
+      });
+
+      const matchingActive: typeof activePool = [];
+      for (const c of activePool) {
+        if (c.info.roadId !== p.roadId || Boolean(c.info.reverse) !== rev) continue;
+        const segKey = `${c.seg.id}:${c.seg.offset}`;
+        const wasActive = this.activeSegmentByRider.get(`${riderRouteKey}:${type}`) === segKey;
+        const inBounds = !c.info.reverse
+          ? (wasActive ? rp >= c.info.roadStart - 0.0002 : rp >= c.info.roadStart) &&
+            rp < c.info.roadFinish
+          : (wasActive ? rp <= c.info.roadStart + 0.0002 : rp <= c.info.roadStart) &&
+            rp > c.info.roadFinish;
+        if (inBounds) matchingActive.push(c);
+      }
+
+      if (matchingActive.length > 0) {
+        // When a segment appears multiple times on a route, pick the pass closest to riderOffsetFromLapStartM
+        // rather than rejecting single occurrences on long routes due to cumulative spline drift.
+        const c =
+          matchingActive.length === 1
+            ? matchingActive[0]
+            : [...matchingActive].sort(
+                (a, b) =>
+                  Math.abs(riderOffsetFromLapStartM - (a.seg.offset + a.seg.distance * 0.5)) -
+                  Math.abs(riderOffsetFromLapStartM - (b.seg.offset + b.seg.distance * 0.5))
+              )[0];
+        const segKey = `${c.seg.id}:${c.seg.offset}`;
+        this.activeSegmentByRider.set(`${riderRouteKey}:${type}`, segKey);
+        const roadPath = roadPaths?.get(c.info.roadId);
+        let rawRemM = Math.max(0, c.seg.offset + c.seg.distance - riderOffsetFromLapStartM);
+        if (roadPath) {
+          const lo = Math.min(rp, c.info.roadFinish);
+          const hi = Math.max(rp, c.info.roadFinish);
+          const d = roadPath.subpathAtRoadPercents(lo, hi).distance() / 100;
+          if (Number.isFinite(d)) rawRemM = d;
+        }
+        const remM = Math.max(0, Math.round(rawRemM));
+        const lengthM = Math.max(40, Math.round(c.info.distance || c.seg.distance || 200));
+        return {
+          slug: c.slug,
+          countdown: {
+            name: c.displayName,
+            type,
+            lengthM,
+            distanceToStartM: 0,
+            distanceRemainingM: remM,
+            inSegment: true,
+            countdownSec: speedMps ? Math.round(remM / speedMps) : null,
+          },
+        };
+      }
+
+      this.activeSegmentByRider.delete(`${riderRouteKey}:${type}`);
+
+      let next = activePool.find((c) => c.seg.offset > riderOffsetFromLapStartM);
+      let distToStartM: number | null = null;
+      if (next) {
+        distToStartM = Math.max(0, Math.round(next.seg.offset - riderOffsetFromLapStartM));
+        if (next.info.roadId === p.roadId && Boolean(next.info.reverse) === rev) {
+          const approaching = !next.info.reverse
+            ? rp < next.info.roadStart
+            : rp > next.info.roadStart;
+          if (approaching) {
+            const roadPath = roadPaths?.get(next.info.roadId);
+            if (roadPath) {
+              const lo = Math.min(rp, next.info.roadStart);
+              const hi = Math.max(rp, next.info.roadStart);
+              const splineDist = roadPath.subpathAtRoadPercents(lo, hi).distance() / 100;
+              if (Number.isFinite(splineDist) && splineDist <= distToStartM + 50) {
+                distToStartM = Math.max(0, Math.round(splineDist));
+              }
+            }
+          }
+        }
+      } else if (route.supportedLaps) {
+        const lapCandidates = candidates.filter((c) => !c.seg.leadinOnly);
+        if (lapCandidates.length > 0) {
+          next = lapCandidates[0];
+          distToStartM = Math.max(
+            0,
+            Math.round(lapDistanceM - riderOffsetFromLapStartM + next.seg.offset)
+          );
+        }
+      }
+
+      if (!next || distToStartM === null) return { countdown: null, slug: null };
+      const lengthM = Math.max(40, Math.round(next.info.distance || next.seg.distance || 200));
+      return {
+        slug: next.slug,
+        countdown: {
+          name: next.displayName,
+          type,
+          lengthM,
+          distanceToStartM: distToStartM,
+          distanceRemainingM: null,
+          inSegment: false,
+          countdownSec: speedMps ? Math.round(distToStartM / speedMps) : null,
+        },
+      };
+    };
+
+    const sprintRes = evaluateType('sprint');
+    const climbRes = evaluateType('climb');
+
+    const result: RoadGraphSegmentEvaluation = {
+      riderId,
+      routeId: route.id,
+      routeName: route.name,
+      worldId: route.worldId,
+      lapNumber,
+      sprintSlug: sprintRes.slug,
+      climbSlug: climbRes.slug,
+      nextSprint: sprintRes.countdown,
+      nextClimb: climbRes.countdown,
+      isInLeadIn,
+      riderOffsetFromLapStartM: Number(riderOffsetFromLapStartM.toFixed(2)),
+      isFresh: true,
+    };
+    roadSegmentDiag.record(
+      'evaluate_next_segments',
+      {
+        riderId,
+        routeName: route.name,
+        routeId: route.id,
+        worldId: route.worldId,
+        roadId: p.roadId ?? null,
+        roadTime: p.roadTime ?? null,
+        roadPercent: rp,
+        reverse: rev,
+        lapNumber,
+        routeFound: true,
+        sectionFound: true,
+        sectionIdx: bestIdx,
+        riderOffsetFromLapStartM: result.riderOffsetFromLapStartM,
+        resultPresent: true,
+        reason: 'GRAPH_SUCCESS',
+        nextSprint: sprintRes.countdown ? `${sprintRes.countdown.name}:${sprintRes.countdown.inSegment}` : null,
+        nextClimb: climbRes.countdown ? `${climbRes.countdown.name}:${climbRes.countdown.inSegment}` : null,
+      },
+      `eval:${riderId}`,
+      `GRAPH_SUCCESS:${route.id}:${lapNumber}:${bestIdx}:${sprintRes.countdown?.name ?? ''}:${sprintRes.countdown?.inSegment ?? false}:${climbRes.countdown?.name ?? ''}:${climbRes.countdown?.inSegment ?? false}`
+    );
+    return result;
   }
 
   public computeSameRoadGapM(p: {

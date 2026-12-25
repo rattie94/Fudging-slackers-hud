@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChaseTelemetry, FsNearbyRider } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
 import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
+import { splitPelotonRadarOrder } from '../utils/nearbyOrder';
 import { getReadableTextShadow, hexToRgba, useGlobalHudPrefs, usePanelTheme } from '../utils/panelTheme';
 
 interface PelotonStripSettings {
@@ -182,19 +183,10 @@ export const PelotonRadarWindow: React.FC<PelotonRadarWindowProps> = ({
   const hasWatchedRider = nearby.some(
     (r) => r.isWatching || r.athleteId === telemetry.watching.id
   );
-  const ridersByPosition = useMemo(() => {
-    const positioned = nearby
-      .filter((r) => !r.isWatching && r.athleteId !== telemetry.watching.id)
-      .map((r) => ({ rider: r, gapM: getSignedGapM(r, refSpeedMps) }));
-    return {
-      ahead: positioned
-        .filter((entry) => entry.gapM >= 0)
-        .sort((a, b) => a.gapM - b.gapM),
-      behind: positioned
-        .filter((entry) => entry.gapM < 0)
-        .sort((a, b) => b.gapM - a.gapM),
-    };
-  }, [nearby, refSpeedMps, telemetry.watching.id]);
+  const ridersByPosition = useMemo(
+    () => splitPelotonRadarOrder(nearby, telemetry.watching.id, refSpeedMps),
+    [nearby, refSpeedMps, telemetry.watching.id]
+  );
   const noBg = theme.bgOpacity <= 1;
   const textShadow = getReadableTextShadow(theme.bgOpacity);
   const showBar = barOpen || settingsOpen;

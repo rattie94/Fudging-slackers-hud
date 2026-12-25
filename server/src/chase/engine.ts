@@ -1,8 +1,16 @@
 import { buildRouteWithLeadIn, findZwiftRoute, type RouteGpsPoint } from '../providers/routeCatalog.js';
+import type { RoadGraphSegmentEvaluation } from '../providers/zwiftRoadGraph.js';
+import { SegmentTimingEngine } from '../segments/segmentTimingEngine.js';
+import { evaluateGhostComparison, type GhostSplitPoint } from '../segments/liveGhost.js';
+import { buildCanonicalSegmentKey, inferDirection, type SegmentStore } from '../storage/segmentStore.js';
+import type { SegmentReadClient } from '../storage/segmentReadWorker.js';
+import { roadSegmentDiag } from '../diag/roadSegmentDiag.js';
 import type { LocalStore } from '../storage/store.js';
 import type {
+  ActiveSegmentEffort,
   ChaseConfig,
   ChaseTelemetry,
+  CompletedSegmentResult,
   GapTrend,
   MatchupState,
   NetSyncStatus,
@@ -26,8 +34,10 @@ import type {
 } from '../types.js';
 import {
   isNearbyFeedFresh,
+  UDP_RIDER_RETENTION_MS,
   type NearbyFeedKind,
 } from './nearbyFeed.js';
+import { isNearbyDiagEnabled, nearbyDiag } from '../diag/nearbyDiag.js';
 
 export const DEFAULT_CHASE_CONFIG: ChaseConfig = {
   chaserPen: 'PEN C',
@@ -436,6 +446,8 @@ export class ChaseEngine {
   private peloton: PelotonSummary | null = null;
   private chatMessages: ChatMessage[] = [];
   private routeMeta: {
+    routeId?: number;
+    worldId?: number;
     worldName: string;
     routeName: string;
     lap: boolean;
@@ -491,6 +503,8 @@ export class ChaseEngine {
   private gpsTrackRiderId: number | null = null;
   private gpsPosHistory: Array<{ xM: number; zM: number }> = [];
   private lastGpsSearchMs = 0;
+  private roadSegmentEvalCache: (RoadGraphSegmentEvaluation & { updatedAtMs: number }) | null = null;
+  private segmentTiming = new SegmentTimingEngine();
   private lastGpsSearchLen = 0;
   private gpsTransform: {
     cosT: number;
@@ -581,9 +595,23 @@ export class ChaseEngine {
   private squadLocalPowerUp: string | null = null;
   private squadLocalCallout: string | null = null;
   private squadMembers = new Map<string, SquadMember>();
+  private segmentStore?: SegmentStore;
+  private segmentReadClient?: SegmentReadClient;
+  private pbCurveCache = new Map<string, { pbElapsedMs: number; splits: GhostSplitPoint[] | null } | null>();
+  private pbGenByKey = new Map<string, number>();
+  private pbContextGen = 0;
+  private pendingPbKeys = new Set<string>();
+  private lastCompletedOutcome: CompletedSegmentResult | null = null;
 
-  constructor(initial?: Partial<ChaseConfig>, store?: LocalStore) {
+  constructor(
+    initial?: Partial<ChaseConfig>,
+    store?: LocalStore,
+    segmentStore?: SegmentStore,
+    segmentReadClient?: SegmentReadClient
+  ) {
     this.store = store;
+    this.segmentStore = segmentStore;
+    this.segmentReadClient = segmentReadClient;
     const saved = store?.getState();
     const prefs = saved?.preferences;
 
@@ -900,6 +928,8 @@ export class ChaseEngine {
   public reset(): ChaseTelemetry {
     const resetGap = Math.max(60, this.config.startDelayMin * 60);
     this.resetLiveGapTracking(true);
+    this.segmentTiming.handleContextChange('RESET');
+    this.invalidatePbCache();
     return this.updateConfig({
       gapSec: resetGap,
       initialGapSec: resetGap,
@@ -1475,15 +1505,41 @@ export class ChaseEngine {
     feedKind: NearbyFeedKind = 'live',
     updatedAt = Date.now()
   ) {
+    const prevCount = this.nearby.length;
+    const prevWasLiveRecent =
+      this.nearbyFeedKind === 'live' &&
+      updatedAt - this.nearbyUpdatedAt >= 0 &&
+      updatedAt - this.nearbyUpdatedAt <= UDP_RIDER_RETENTION_MS;
     this.nearby = riders;
     this.nearbyFeedKind = feedKind;
     this.nearbyUpdatedAt = updatedAt;
-    if (feedKind === 'snapshot') this.peloton = null;
+    if (feedKind === 'snapshot' && !prevWasLiveRecent) {
+      this.peloton = null;
+    }
+    if (isNearbyDiagEnabled() && (riders.length === 0 || prevCount - riders.length >= 3)) {
+      nearbyDiag.record('engine_set_nearby_drop', {
+        feedKind,
+        prevCount,
+        nextCount: riders.length,
+        updatedAt,
+      });
+    }
   }
 
   private getNearbyForDisplay(now: number): FsNearbyRider[] {
     if (isNearbyFeedFresh(this.nearbyFeedKind, this.nearbyUpdatedAt, now)) {
       return this.nearby;
+    }
+    if (isNearbyDiagEnabled() && this.nearby.length > 0 && this.status.source !== 'simulator') {
+      nearbyDiag.record(
+        'engine_feed_expired',
+        {
+          feedKind: this.nearbyFeedKind,
+          ageMs: now - this.nearbyUpdatedAt,
+          droppedCount: this.nearby.length,
+        },
+        'engine_feed_expired'
+      );
     }
     return this.status.source === 'simulator' ? this.buildSimulatedNearby() : [];
   }
@@ -1570,6 +1626,9 @@ export class ChaseEngine {
       return;
     }
 
+    if (cleanLap !== this.routeMeta.currentLap) {
+      this.roadSegmentEvalCache = null;
+    }
     this.routeMeta.currentLap = cleanLap;
     if (this.routeMeta.lapProfile.length > 0) {
       const lapSegsAdjusted = this.routeMeta.lapSegments;
@@ -1619,6 +1678,7 @@ export class ChaseEngine {
       .sort((a, b) => a.fromKm - b.fromKm);
 
     this.routeMeta.segments = cleaned;
+    this.roadSegmentEvalCache = null;
     if (this.routeMeta.routeName) {
       this.store?.saveCustomRouteSegments(this.routeMeta.routeName, cleaned);
     }
@@ -1626,6 +1686,7 @@ export class ChaseEngine {
   }
 
   public resetCustomRouteSegments(): RouteSegmentInfo[] {
+    this.roadSegmentEvalCache = null;
     if (this.routeMeta.routeName) {
       this.store?.clearCustomRouteSegments(this.routeMeta.routeName);
     }
@@ -1707,6 +1768,7 @@ export class ChaseEngine {
       const leadInChanged =
         Math.abs((this.routeMeta.activeLeadInKm ?? 0) - effectiveLeadIn) > 0.05;
 
+      this.routeMeta.routeId = resolved.id;
       this.routeMeta.worldName = resolved.world;
       this.routeMeta.routeName = resolved.name;
       this.routeMeta.lap = resolved.lap;
@@ -1726,6 +1788,9 @@ export class ChaseEngine {
       if (!sameRoute || isManualOverride) {
         this.gpsTransform = null;
         this.gpsPosHistory = [];
+        this.roadSegmentEvalCache = null;
+        this.segmentTiming.handleContextChange('ROUTE_OR_WORLD_CHANGED');
+        this.invalidatePbCache();
       }
 
       if (
@@ -1770,6 +1835,11 @@ export class ChaseEngine {
       const sameRoute = this.routeMeta.routeName === query.name;
       this.routeMeta.routeName = query.name;
       if (!sameRoute) {
+        this.routeMeta.routeId = undefined;
+        this.routeMeta.worldId = undefined;
+        this.roadSegmentEvalCache = null;
+        this.segmentTiming.handleContextChange('ROUTE_OR_WORLD_CHANGED');
+        this.invalidatePbCache();
         // Clear stale segments & elevation profile from the previous route so old arches never stick!
         const customSegs = this.store?.getCustomRouteSegments(query.name);
         this.routeMeta.segments = customSegs ?? [];
@@ -2271,9 +2341,12 @@ export class ChaseEngine {
   }
 
   public setWatching(athlete: FsAthlete) {
-    const switchedRider = athlete.id && this.watching.id && athlete.id !== this.watching.id;
+    const switchedRider = athlete.id !== this.watching.id;
     this.watching = athlete;
     if (switchedRider) {
+      this.roadSegmentEvalCache = null;
+      this.segmentTiming.handleContextChange('RIDER_CHANGED');
+      this.invalidatePbCache();
       this.resetTacticalSession();
     }
   }
@@ -2990,6 +3063,277 @@ export class ChaseEngine {
     return list.sort((a, b) => a.gapSec - b.gapSec);
   }
 
+  public setRoadSegmentEvaluation(evalRes: RoadGraphSegmentEvaluation | null, nowMs = Date.now()) {
+    if (!evalRes) return;
+    if (evalRes.worldId) {
+      this.routeMeta.worldId = evalRes.worldId;
+    }
+    this.roadSegmentEvalCache = {
+      ...evalRes,
+      isFresh: true,
+      updatedAtMs: nowMs,
+    };
+    if (evalRes.isFresh) {
+      if (evalRes.nextSprint) {
+        this.warmPbCacheIfNeeded(
+          evalRes.riderId,
+          evalRes.worldId,
+          evalRes.nextSprint.type,
+          evalRes.sprintSlug || evalRes.nextSprint.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+          evalRes.nextSprint.name,
+          null
+        );
+      }
+      if (evalRes.nextClimb) {
+        this.warmPbCacheIfNeeded(
+          evalRes.riderId,
+          evalRes.worldId,
+          evalRes.nextClimb.type,
+          evalRes.climbSlug || evalRes.nextClimb.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+          evalRes.nextClimb.name,
+          null
+        );
+      }
+
+      const timingRes = this.segmentTiming.processEvaluation(evalRes, {
+        riderId: this.watching.id,
+        riderName: this.watching.fullName,
+        weightKg: this.watching.weightKg ?? this.config.riderWeightKg ?? null,
+        powerW: this.watching.state.power ?? null,
+        speedKmh: this.watching.state.speed ?? null,
+        heartrate: this.watching.state.heartrate ?? null,
+        cadence: this.watching.state.cadence ?? null,
+        wallClockMs: nowMs,
+      });
+      if (timingRes.newlyFinished.length > 0) {
+        const src = this.status.source === 'simulator' ? 'simulator' : 'zwift-road-graph';
+        for (const done of timingRes.newlyFinished) {
+          if (done.status !== 'COMPLETED') continue;
+          let enriched: CompletedSegmentResult = done;
+          if (this.segmentStore) {
+            try {
+              const outcome = this.segmentStore.recordCompletedAttempt(done, { source: src });
+              if (outcome.recorded) {
+                enriched = {
+                  ...done,
+                  isPb: outcome.isPb,
+                  prevPbMs: outcome.prevPbMs,
+                  deltaVsPrevPbMs: outcome.deltaVsPrevPbMs,
+                };
+                if (outcome.isPb) {
+                  const cacheKey = this.buildPbCacheKey(
+                    done.riderId,
+                    done.worldId,
+                    done.type,
+                    done.slug,
+                    done.name,
+                    done.graphSegmentId
+                  );
+                  this.pbGenByKey.set(cacheKey, (this.pbGenByKey.get(cacheKey) ?? 0) + 1);
+                  this.setBoundedPbCache(cacheKey, {
+                    pbElapsedMs: done.elapsedMs,
+                    splits: done.splits ?? null,
+                  });
+                }
+              }
+            } catch (err) {
+              console.error(
+                '[ChaseEngine] Failed to persist segment attempt:',
+                err instanceof Error ? err.message : String(err)
+              );
+            }
+          }
+          this.lastCompletedOutcome = enriched;
+        }
+      }
+    }
+  }
+
+  private invalidatePbCache() {
+    this.pbContextGen += 1;
+    this.pbCurveCache.clear();
+    this.pendingPbKeys.clear();
+    this.lastCompletedOutcome = null;
+  }
+
+  private setBoundedPbCache(
+    cacheKey: string,
+    entry: { pbElapsedMs: number; splits: GhostSplitPoint[] | null } | null
+  ) {
+    if (this.pbCurveCache.has(cacheKey)) {
+      this.pbCurveCache.delete(cacheKey);
+    } else if (this.pbCurveCache.size >= 100) {
+      const oldest = this.pbCurveCache.keys().next().value;
+      if (oldest !== undefined) this.pbCurveCache.delete(oldest);
+    }
+    this.pbCurveCache.set(cacheKey, entry);
+  }
+
+  private buildPbCacheKey(
+    riderId: number,
+    worldId: number,
+    type: 'sprint' | 'climb' | 'segment',
+    slug: string,
+    name: string,
+    graphSegmentId?: string | null
+  ): string {
+    const canonicalKey = buildCanonicalSegmentKey({
+      worldId,
+      type,
+      slug,
+      direction: inferDirection(slug, name),
+      graphSegmentId: graphSegmentId ?? null,
+    });
+    return `${riderId}:${canonicalKey}`;
+  }
+
+  private warmPbCacheIfNeeded(
+    riderId: number,
+    worldId: number,
+    type: 'sprint' | 'climb' | 'segment',
+    slug: string,
+    name: string,
+    graphSegmentId?: string | null
+  ) {
+    if (!this.segmentReadClient || !slug || !Number.isFinite(worldId) || worldId <= 0 || !Number.isFinite(riderId) || riderId <= 0) {
+      return;
+    }
+    const canonicalKey = buildCanonicalSegmentKey({
+      worldId,
+      type,
+      slug,
+      direction: inferDirection(slug, name),
+      graphSegmentId: graphSegmentId ?? null,
+    });
+    const cacheKey = `${riderId}:${canonicalKey}`;
+    if (this.pbCurveCache.has(cacheKey)) return;
+
+    const ctxGen = this.pbContextGen;
+    const keyGen = this.pbGenByKey.get(cacheKey) ?? 0;
+    const pendingId = `${cacheKey}:${ctxGen}:${keyGen}`;
+    if (this.pendingPbKeys.has(pendingId)) return;
+
+    this.pendingPbKeys.add(pendingId);
+    void this.segmentReadClient
+      .lookupPb(riderId, canonicalKey)
+      .then((res) => {
+        if (ctxGen !== this.pbContextGen) return;
+        if ((this.pbGenByKey.get(cacheKey) ?? 0) !== keyGen) return;
+        this.setBoundedPbCache(
+          cacheKey,
+          res ? { pbElapsedMs: res.pb.bestElapsedMs, splits: res.splits } : null
+        );
+      })
+      .catch((err) => {
+        console.error(
+          '[ChaseEngine] Async PB lookup failed:',
+          err instanceof Error ? err.message : String(err)
+        );
+      })
+      .finally(() => {
+        this.pendingPbKeys.delete(pendingId);
+      });
+  }
+
+  public getCompletedSegmentResults(includeAborted = false): CompletedSegmentResult[] {
+    return this.segmentTiming.getCompletedResults(includeAborted);
+  }
+
+  public getActiveSegmentEfforts(): ActiveSegmentEffort[] {
+    return this.segmentTiming.getActiveEfforts();
+  }
+
+  public clearRoadSegmentEvaluation() {
+    this.roadSegmentEvalCache = null;
+  }
+
+  public getRoadSegmentEvaluationState(nowMs = Date.now()): (RoadGraphSegmentEvaluation & { isCached: boolean }) | null {
+    return this.resolveRoadSegmentSelection(nowMs).evalState;
+  }
+
+  private resolveRoadSegmentSelection(nowMs = Date.now()): {
+    evalState: (RoadGraphSegmentEvaluation & { isCached: boolean }) | null;
+    sourcePath: 'road_graph_fresh' | 'road_graph_cache' | 'legacy_1d_fallback';
+    reason:
+      | 'CACHE_FRESH'
+      | 'CACHE_STALE_GRACE'
+      | 'CACHE_EMPTY'
+      | 'CACHE_EXPIRED'
+      | 'CACHE_IDENTITY_MISMATCH'
+      | 'CUSTOM_SEGMENTS_ACTIVE';
+    cacheAgeMs: number | null;
+    cacheIdentityValid: boolean;
+    hasCustomSegments: boolean;
+  } {
+    const hasCustomSegments =
+      this.routeMeta.segments.some((s) => s.slug.startsWith('custom-')) ||
+      Boolean(this.routeMeta.routeName && this.store?.getCustomRouteSegments(this.routeMeta.routeName));
+    if (hasCustomSegments) {
+      return {
+        evalState: null,
+        sourcePath: 'legacy_1d_fallback',
+        reason: 'CUSTOM_SEGMENTS_ACTIVE',
+        cacheAgeMs: null,
+        cacheIdentityValid: false,
+        hasCustomSegments: true,
+      };
+    }
+    if (!this.roadSegmentEvalCache) {
+      return {
+        evalState: null,
+        sourcePath: 'legacy_1d_fallback',
+        reason: 'CACHE_EMPTY',
+        cacheAgeMs: null,
+        cacheIdentityValid: false,
+        hasCustomSegments: false,
+      };
+    }
+
+    const cache = this.roadSegmentEvalCache;
+    const ageMs = nowMs - cache.updatedAtMs;
+    if (ageMs > 2500) {
+      this.roadSegmentEvalCache = null;
+      return {
+        evalState: null,
+        sourcePath: 'legacy_1d_fallback',
+        reason: 'CACHE_EXPIRED',
+        cacheAgeMs: ageMs,
+        cacheIdentityValid: true,
+        hasCustomSegments: false,
+      };
+    }
+    const identityMatches =
+      cache.riderId === this.watching.id &&
+      cache.routeName === this.routeMeta.routeName &&
+      (!this.routeMeta.routeId || cache.routeId === this.routeMeta.routeId) &&
+      (!this.routeMeta.worldId || cache.worldId === this.routeMeta.worldId) &&
+      cache.lapNumber === Math.max(1, this.routeMeta.currentLap);
+    if (!identityMatches) {
+      this.roadSegmentEvalCache = null;
+      return {
+        evalState: null,
+        sourcePath: 'legacy_1d_fallback',
+        reason: 'CACHE_IDENTITY_MISMATCH',
+        cacheAgeMs: ageMs,
+        cacheIdentityValid: false,
+        hasCustomSegments: false,
+      };
+    }
+    const isCached = ageMs > 400;
+    return {
+      evalState: {
+        ...cache,
+        isFresh: !isCached,
+        isCached,
+      },
+      sourcePath: isCached ? 'road_graph_cache' : 'road_graph_fresh',
+      reason: isCached ? 'CACHE_STALE_GRACE' : 'CACHE_FRESH',
+      cacheAgeMs: ageMs,
+      cacheIdentityValid: true,
+      hasCustomSegments: false,
+    };
+  }
+
   private computeNextSegment(
     type: 'sprint' | 'climb',
     riddenKm: number,
@@ -3099,6 +3443,42 @@ export class ChaseEngine {
       : 0;
     const isInLeadIn = displayedLeadInKm > 0 && riddenKm < displayedLeadInKm;
 
+    const selection = this.resolveRoadSegmentSelection();
+    const roadEval = selection.evalState;
+    const nextSprint = roadEval
+      ? roadEval.nextSprint
+      : this.computeNextSegment(
+          'sprint',
+          riddenKm,
+          totalKm,
+          this.config.speedKmh
+        );
+    const nextClimb = roadEval
+      ? roadEval.nextClimb
+      : this.computeNextSegment('climb', riddenKm, totalKm, this.config.speedKmh);
+
+    roadSegmentDiag.record(
+      'road_segment_diagnostic',
+      {
+        sourcePath: selection.sourcePath,
+        reason: selection.sourcePath === 'legacy_1d_fallback' ? `LEGACY_1D_FALLBACK:${selection.reason}` : selection.reason,
+        cacheAgeMs: selection.cacheAgeMs,
+        cacheIdentityValid: selection.cacheIdentityValid,
+        hasCustomSegments: selection.hasCustomSegments,
+        riderId: this.watching.id,
+        routeId: this.routeMeta.routeId ?? null,
+        routeName: this.routeMeta.routeName,
+        worldId: this.routeMeta.worldId ?? null,
+        lapNumber: Math.max(1, this.routeMeta.currentLap),
+        riddenKm,
+        isFresh: roadEval ? roadEval.isFresh : false,
+        nextSprint: nextSprint ? { name: nextSprint.name, inSegment: nextSprint.inSegment, toStart: nextSprint.distanceToStartM, rem: nextSprint.distanceRemainingM } : null,
+        nextClimb: nextClimb ? { name: nextClimb.name, inSegment: nextClimb.inSegment, toStart: nextClimb.distanceToStartM, rem: nextClimb.distanceRemainingM } : null,
+      },
+      `telemetry:${this.watching.id}`,
+      `${selection.sourcePath}:${selection.reason}:${this.routeMeta.routeName}:${Math.max(1, this.routeMeta.currentLap)}:${nextSprint?.name ?? ''}:${nextSprint?.inSegment ?? false}:${nextClimb?.name ?? ''}:${nextClimb?.inSegment ?? false}`
+    );
+
     return {
       worldName: this.routeMeta.worldName,
       routeName: this.routeMeta.routeName,
@@ -3116,13 +3496,55 @@ export class ChaseEngine {
       progressPct,
       elevationProfile: this.routeMeta.elevationProfile,
       segments: this.routeMeta.segments,
-      nextSprint: this.computeNextSegment(
-        'sprint',
-        riddenKm,
-        totalKm,
-        this.config.speedKmh
-      ),
-      nextClimb: this.computeNextSegment('climb', riddenKm, totalKm, this.config.speedKmh),
+      nextSprint,
+      nextClimb,
+      activeEfforts: this.segmentTiming.getActiveEfforts().map((effort) => {
+        const cacheKey = this.buildPbCacheKey(
+          effort.riderId,
+          effort.worldId,
+          effort.type,
+          effort.slug,
+          effort.name,
+          effort.graphSegmentId
+        );
+        const hasEntry = this.pbCurveCache.has(cacheKey);
+        if (!hasEntry) {
+          this.warmPbCacheIfNeeded(
+            effort.riderId,
+            effort.worldId,
+            effort.type,
+            effort.slug,
+            effort.name,
+            effort.graphSegmentId
+          );
+        }
+        const cached = this.pbCurveCache.get(cacheKey);
+        const ghost = cached
+          ? evaluateGhostComparison({
+              elapsedMs: effort.elapsedMs,
+              lengthM: effort.lengthM,
+              distanceRemainingM: effort.distanceRemainingM,
+              pbTotalMs: cached.pbElapsedMs,
+              pbSplits: cached.splits,
+            })
+          : null;
+        const ghostStatus: 'loading' | 'no_pb' | 'ready' = cached
+          ? 'ready'
+          : hasEntry
+            ? 'no_pb'
+            : 'loading';
+        return { ...effort, ghost, ghostStatus };
+      }),
+      lastCompletedSegment: (() => {
+        const recent = this.lastCompletedOutcome;
+        if (recent) {
+          const finishedMs = Date.parse(recent.finishedAtIso);
+          if (Number.isFinite(finishedMs) && Date.now() - finishedMs <= 15_000) {
+            return recent;
+          }
+        }
+        return this.segmentTiming.getLastCompletedResult();
+      })(),
     };
   }
 

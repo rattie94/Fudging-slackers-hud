@@ -5,6 +5,7 @@ import { HudInstructionsButton } from './HudTooltip';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
 import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
 import { getReadableTextShadow, hexToRgba, isObsBroadcastMode, usePanelTheme } from '../utils/panelTheme';
+import { apiFetch } from '../utils/apiClient';
 
 interface BikeAdvisorWindowProps {
   telemetry: ChaseTelemetry;
@@ -131,7 +132,7 @@ export const BikeAdvisorWindow: React.FC<BikeAdvisorWindowProps> = ({
     setEventsLoading(true);
     setEventsError(null);
     try {
-      const res = await fetch(`${apiBase}/api/zwift/events`);
+      const res = await apiFetch(`${apiBase}/api/zwift/events`);
       const data = (await res.json()) as { success?: boolean; events?: ZwiftEventInfo[]; error?: string };
       if (!res.ok || !data.success) throw new Error(data.error || 'Connect Zwift in Connections first to load events');
       setEvents(data.events ?? []);
@@ -155,7 +156,7 @@ export const BikeAdvisorWindow: React.FC<BikeAdvisorWindowProps> = ({
     const candidateRouteName = (ev as unknown as { route?: string; routeName?: string }).routeName || (ev as unknown as { route?: string }).route || '';
     try {
       if (sg?.routeId || candidateRouteName) {
-        const res = await fetch(`${apiBase}/api/routes`);
+        const res = await apiFetch(`${apiBase}/api/routes`);
         const data = (await res.json()) as {
           routes?: Array<{ id?: number; name: string; worldName?: string; distanceKm: number; elevationM: number }>;
         };

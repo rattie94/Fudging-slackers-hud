@@ -3,6 +3,7 @@ import { CalendarDays, ExternalLink, RefreshCw, Timer, X, Zap } from 'lucide-rea
 import type { ChaseTelemetry, ZwiftEventInfo } from '../types';
 import { hexToRgba, isObsBroadcastMode, useGlobalHudPrefs, usePanelTheme } from '../utils/panelTheme';
 import { speakTacticalCallout } from '../utils/voiceAlerts';
+import { apiFetch } from '../utils/apiClient';
 import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
 
@@ -98,7 +99,7 @@ export const WorkoutIntervalPowerWindow: React.FC<WorkoutIntervalPowerWindowProp
     setEventsLoading(true);
     setEventsError(null);
     try {
-      const response = await fetch(`${normalizedApiBase}/api/zwift/events`);
+      const response = await apiFetch(`${normalizedApiBase}/api/zwift/events`);
       const data = (await response.json()) as {
         success?: boolean;
         events?: ZwiftEventInfo[];

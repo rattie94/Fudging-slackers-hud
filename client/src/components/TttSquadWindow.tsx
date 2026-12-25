@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { apiFetch } from '../utils/apiClient';
 import {
   AlertTriangle,
   ArrowDown,
@@ -91,7 +92,7 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
 
   const postTtt = async (body: Record<string, unknown>) => {
     try {
-      await fetch(`${base}/api/ttt/config`, {
+      await apiFetch(`${base}/api/ttt/config`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -103,7 +104,7 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
 
   const postSquad = async (body: Record<string, unknown>) => {
     try {
-      await fetch(`${base}/api/squad/room`, {
+      await apiFetch(`${base}/api/squad/room`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),

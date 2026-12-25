@@ -14,6 +14,7 @@ import { PanelAppearanceBar } from './PanelAppearanceBar';
 import { ZWIFT_POWERUPS, ZwiftPowerUpBadge } from './ZwiftPowerUps';
 import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
 import { formatMinSecSigned } from '../utils/format';
+import { sliceNearbyWindow } from '../utils/nearbyOrder';
 import {
   getReadableTextShadow,
   hexToRgba,
@@ -203,77 +204,13 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
     }
   }, [displaySettings]);
 
-  const prevOrderRef = useRef<number[]>([]);
-  const lastWatchedIdRef = useRef<number | null>(null);
-
   const rawRiders = telemetry.nearby ?? [];
   const refSpeedMps = Math.max(5, (telemetry.watching.state.speed || 32) / 3.6);
 
-  const stabilizedWindow = useMemo(() => {
-    if (rawRiders.length === 0) {
-      prevOrderRef.current = [];
-      return [];
-    }
-
-    const currentWatched = rawRiders.find((r) => Boolean(r.isWatching))?.athleteId ?? null;
-    if (currentWatched !== lastWatchedIdRef.current) {
-      lastWatchedIdRef.current = currentWatched;
-      prevOrderRef.current = [];
-    }
-
-    const signedMap = new Map<number, number>(
-      rawRiders.map((r) => [r.athleteId, getSignedGapM(r, refSpeedMps)])
-    );
-    const rawSorted = [...rawRiders].sort(
-      (a, b) => (signedMap.get(b.athleteId) ?? 0) - (signedMap.get(a.athleteId) ?? 0)
-    );
-    const riderById = new Map<number, NearbyRider>(
-      rawSorted.map((r) => [r.athleteId, r])
-    );
-
-    const ordered: NearbyRider[] = prevOrderRef.current
-      .map((id) => riderById.get(id))
-      .filter((r): r is NearbyRider => Boolean(r));
-
-    const seenIds = new Set(ordered.map((r) => r.athleteId));
-    for (const r of rawSorted) {
-      const rGap = signedMap.get(r.athleteId) ?? 0;
-      if (!seenIds.has(r.athleteId)) {
-        const insertIdx = ordered.findIndex((item) => (signedMap.get(item.athleteId) ?? 0) < rGap);
-        if (insertIdx === -1) ordered.push(r);
-        else ordered.splice(insertIdx, 0, r);
-      }
-    }
-
-    let swapped = true;
-    let guard = 0;
-    while (swapped && guard < ordered.length * 2) {
-      swapped = false;
-      guard++;
-      for (let i = 0; i < ordered.length - 1; i++) {
-        const ahead = ordered[i];
-        const behind = ordered[i + 1];
-        const aheadM = signedMap.get(ahead.athleteId) ?? 0;
-        const behindM = signedMap.get(behind.athleteId) ?? 0;
-        if (behindM > aheadM + GAP_DEADBAND_M) {
-          ordered[i] = behind;
-          ordered[i + 1] = ahead;
-          swapped = true;
-        }
-      }
-    }
-
-    prevOrderRef.current = ordered.map((r) => r.athleteId);
-
-    const activeIdx = ordered.findIndex((r) => Boolean(r.isWatching));
-    if (activeIdx === -1) {
-      return ordered.slice(0, SLOTS_AHEAD + SLOTS_BEHIND + 1);
-    }
-
-    const start = Math.max(0, activeIdx - SLOTS_AHEAD);
-    const end = Math.min(ordered.length, activeIdx + SLOTS_BEHIND + 1);
-    return ordered.slice(start, end);
-  }, [rawRiders, telemetry.watching.state.speed]);
+  const stabilizedWindow = useMemo(
+    () => sliceNearbyWindow(rawRiders, telemetry.watching.id, SLOTS_AHEAD, SLOTS_BEHIND),
+    [rawRiders, telemetry.watching.id]
+  );
 
   const rowRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   const prevTopsRef = useRef<Map<number, number>>(new Map());

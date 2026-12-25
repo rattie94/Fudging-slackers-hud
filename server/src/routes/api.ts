@@ -9,6 +9,8 @@ import type { ZwiftLogWatcher } from '../providers/zwiftLog.js';
 import type { FudgingSlackersBridgeProvider } from '../providers/fsBridge.js';
 import type { NetSyncProvider } from '../providers/netSync.js';
 import type { LocalStore } from '../storage/store.js';
+import type { SegmentStore } from '../storage/segmentStore.js';
+import { getRequestAuthRole, redactTelemetryForObs, type ApiSecurityManager } from '../security/apiSecurity.js';
 import { listAllZwiftRoutes } from '../providers/routeCatalog.js';
 import type { ChaseConfig, NetSyncRole } from '../types.js';
 
@@ -33,7 +35,10 @@ export function createApiRouter(
   netSync: NetSyncProvider,
   store: LocalStore,
   onBroadcast: () => void,
-  getWsClientCount: () => number
+  getWsClientCount: () => number,
+  security?: ApiSecurityManager,
+  onDisconnectRole?: (role: 'obs' | 'pair') => void,
+  segmentStore?: SegmentStore
 ) {
   const router = Router();
 
@@ -70,7 +75,8 @@ export function createApiRouter(
   });
 
   router.get('/chase', (_req, res) => {
-    res.json(engine.getTelemetry());
+    const tel = engine.getTelemetry();
+    res.json(getRequestAuthRole(res) === 'obs' ? redactTelemetryForObs(tel) : tel);
   });
 
   router.patch('/chase/config', (req, res) => {
@@ -115,7 +121,8 @@ export function createApiRouter(
   });
 
   router.get('/rpc/v1/getChase', (_req, res) => {
-    res.json({ success: true, value: engine.getTelemetry() });
+    const tel = engine.getTelemetry();
+    res.json({ success: true, value: getRequestAuthRole(res) === 'obs' ? redactTelemetryForObs(tel) : tel });
   });
 
   // Source switching: Simulator
@@ -133,7 +140,8 @@ export function createApiRouter(
       paused: false,
     });
     onBroadcast();
-    res.json(engine.getTelemetry());
+    const tel = engine.getTelemetry();
+    res.json(getRequestAuthRole(res) === 'obs' ? redactTelemetryForObs(tel) : tel);
   });
 
   router.get('/settings', (req, res) => {
@@ -928,6 +936,104 @@ export function createApiRouter(
     onBroadcast();
     res.json({ success: true, segments: saved, telemetry: engine.getTelemetry() });
   });
+
+  if (security) {
+    router.post('/ws/ticket', (_req, res) => {
+      const role = getRequestAuthRole(res);
+      if (!role) {
+        res.status(401).json({ error: 'Authentication required' });
+        return;
+      }
+      const wsTicket = security.issueWsTicket(role);
+      res.json({ wsTicket, role, expiresInMs: 30_000 });
+    });
+
+    router.get('/security/tokens', (req, res) => {
+      if (getRequestAuthRole(res) !== 'host') {
+        res.status(403).json({ error: 'Host access required' });
+        return;
+      }
+      const pairToken = security.getPairToken();
+      const obsToken = security.getObsToken();
+      const host = req.headers.host || `localhost:${security.getBoundPort()}`;
+      res.json({
+        pairToken,
+        obsToken,
+        obsUrl: `http://${host}/?obs=1&obsToken=${encodeURIComponent(obsToken)}`,
+      });
+    });
+
+    router.post('/security/obs-token/rotate', (_req, res) => {
+      if (getRequestAuthRole(res) !== 'host') {
+        res.status(403).json({ error: 'Host access required' });
+        return;
+      }
+      const obsToken = security.rotateObsToken();
+      onDisconnectRole?.('obs');
+      res.json({ success: true, obsToken });
+    });
+
+    router.post('/security/pair-token/rotate', (_req, res) => {
+      if (getRequestAuthRole(res) !== 'host') {
+        res.status(403).json({ error: 'Host access required' });
+        return;
+      }
+      const pairToken = security.rotatePairToken();
+      onDisconnectRole?.('pair');
+      res.json({ success: true, pairToken });
+    });
+  }
+
+  if (segmentStore) {
+    router.get('/segments/pbs', (req, res) => {
+      const riderId = req.query.riderId !== undefined ? Number(req.query.riderId) : undefined;
+      const worldId = req.query.worldId !== undefined ? Number(req.query.worldId) : undefined;
+      const pbs = segmentStore.getAllPbs({
+        ...(riderId !== undefined && Number.isFinite(riderId) ? { riderId } : {}),
+        ...(worldId !== undefined && Number.isFinite(worldId) ? { worldId } : {}),
+      });
+      res.json({ pbs });
+    });
+
+    router.get('/segments/history', (req, res) => {
+      const riderId = req.query.riderId !== undefined ? Number(req.query.riderId) : undefined;
+      const worldId = req.query.worldId !== undefined ? Number(req.query.worldId) : undefined;
+      const limit = req.query.limit !== undefined ? Number(req.query.limit) : undefined;
+      const segmentKey = typeof req.query.segmentKey === 'string' ? req.query.segmentKey : undefined;
+      const attempts = segmentStore.getSegmentHistory({
+        ...(riderId !== undefined && Number.isFinite(riderId) ? { riderId } : {}),
+        ...(worldId !== undefined && Number.isFinite(worldId) ? { worldId } : {}),
+        ...(limit !== undefined && Number.isFinite(limit) ? { limit } : {}),
+        ...(segmentKey ? { segmentKey } : {}),
+      });
+      res.json({ attempts });
+    });
+
+    router.get('/segments/latest', (req, res) => {
+      const riderId = req.query.riderId !== undefined ? Number(req.query.riderId) : undefined;
+      const segmentKey = typeof req.query.segmentKey === 'string' ? req.query.segmentKey : undefined;
+      const attempt = segmentStore.getLatestAttempt({
+        ...(riderId !== undefined && Number.isFinite(riderId) ? { riderId } : {}),
+        ...(segmentKey ? { segmentKey } : {}),
+      });
+      res.json({ attempt });
+    });
+
+    router.get('/segments/compare', (req, res) => {
+      const attemptA = Number(req.query.attemptA);
+      const attemptB = Number(req.query.attemptB);
+      if (!Number.isFinite(attemptA) || !Number.isFinite(attemptB)) {
+        res.status(400).json({ error: 'Valid numeric attemptA and attemptB query params are required' });
+        return;
+      }
+      const comparison = segmentStore.compareAttempts(attemptA, attemptB);
+      if (!comparison) {
+        res.status(404).json({ error: 'One or both segment attempts were not found' });
+        return;
+      }
+      res.json(comparison);
+    });
+  }
 
   return router;
 }

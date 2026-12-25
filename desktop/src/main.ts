@@ -4,6 +4,24 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, clipboard, globalShortcut, ipcMain, screen, shell } from 'electron';
+import {
+  ALL_PANEL_IDS,
+  HUD_PANEL_IDS,
+  PANEL_DEFAULTS,
+  getPanelDefinition,
+  isValidPluginPanelId,
+  type AnyPanelId,
+  type PanelDefaults,
+  type PanelId,
+} from './panelRegistry.js';
+import {
+  loadOrInitProfileStore,
+  writeProfileStoreFile,
+  type HudProfile,
+  type ProfileStore,
+  type SavedBounds,
+} from './profileStore.js';
+import { clampBoundsToWorkArea, snapBoundsToEdges } from './windowBounds.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
@@ -16,103 +34,9 @@ if (process.platform === 'linux') {
   }
 }
 
-interface SavedBounds {
-  x?: number;
-  y?: number;
-  width: number;
-  height: number;
-}
 
-type PanelId =
-  | 'settings'
-  | 'chasecards'
-  | 'chasehud'
-  | 'livedata'
-  | 'powerzones'
-  | 'packradar'
-  | 'routecard'
-  | 'vs'
-  | 'route'
-  | 'nearby'
-  | 'groups'
-  | 'map'
-  | 'chat'
-  | 'ttt'
-  | 'voice' | 'gears' | 'bikeadvisor' | 'workout' | 'zrl' | 'ladder' | 'tt';
 
-const ALL_PANEL_IDS: PanelId[] = [
-  'settings',
-  'livedata',
-  'powerzones',
-  'packradar',
-  'nearby',
-  'routecard',
-  'route',
-  'groups',
-  'map',
-  'chat',
-  'ttt',
-  'voice',
-  'gears',
-  'bikeadvisor',
-  'workout',
-  'zrl',
-  'ladder',
-  'tt',
-  'chasecards',
-  'chasehud',
-  'vs',
-];
 
-const HUD_PANEL_IDS: PanelId[] = ALL_PANEL_IDS.filter((p) => p !== 'settings');
-
-interface HudProfile {
-  id: string;
-  name: string;
-  openPanels: PanelId[];
-  bounds: Record<string, SavedBounds>;
-  updatedAt: number;
-}
-
-interface ProfileStore {
-  activeProfileId: string;
-  lockPositions: boolean;
-  profiles: HudProfile[];
-}
-
-const PANEL_DEFAULTS: Record<
-  PanelId,
-  { title: string; width: number; height: number; minW: number; minH: number; transparent?: boolean }
-> = {
-  settings: {
-    title: 'Fudging Slacker Hud - Settings',
-    width: 560,
-    height: 740,
-    minW: 480,
-    minH: 560,
-    transparent: false,
-  },
-  chasecards: { title: 'Fudging Slacker Hud - Chase Gap & Timer', width: 780, height: 214, minW: 480, minH: 150 },
-  chasehud: { title: 'Fudging Slacker Hud - Chase Control', width: 820, height: 420, minW: 540, minH: 220 },
-  livedata: { title: 'Fudging Slacker Hud - Live Data', width: 760, height: 118, minW: 260, minH: 78 },
-  powerzones: { title: 'Fudging Slacker Hud - Power Zones', width: 460, height: 195, minW: 290, minH: 115 },
-  packradar: { title: 'Fudging Slacker Hud - Peloton Strip', width: 940, height: 128, minW: 420, minH: 94 },
-  routecard: { title: 'Fudging Slacker Hud - Overview', width: 250, height: 460, minW: 210, minH: 260 },
-  vs: { title: 'Fudging Slacker Hud - VS Matchup', width: 560, height: 112, minW: 360, minH: 90 },
-  route: { title: 'Fudging Slacker Hud - Elevation Profile', width: 1200, height: 185, minW: 460, minH: 100 },
-  nearby: { title: 'Fudging Slacker Hud - Zwifters Nearby', width: 420, height: 560, minW: 320, minH: 300 },
-  groups: { title: 'Fudging Slacker Hud - Groups', width: 330, height: 290, minW: 250, minH: 180 },
-  map: { title: 'Fudging Slacker Hud - Live Pack Map', width: 280, height: 260, minW: 200, minH: 190 },
-  chat: { title: 'Fudging Slacker Hud - Live Chat', width: 330, height: 240, minW: 230, minH: 150 },
-  ttt: { title: 'Fudging Slacker Hud - TTT & Squad', width: 340, height: 320, minW: 280, minH: 220 },
-  voice: { title: 'Fudging Slacker Beacon Chat', width: 560, height: 500, minW: 360, minH: 300 },
-  bikeadvisor: { title: 'Bike & Wheel Advisor', width: 680, height: 455, minW: 420, minH: 320 },
-  workout: { title: 'Workout Interval & Power Announcer', width: 420, height: 540, minW: 320, minH: 360 },
-  zrl: { title: 'Fudging Slacker Hud - ZRL Live Points', width: 640, height: 380, minW: 380, minH: 240 },
-  ladder: { title: 'Fudging Slacker Hud - Club Ladder', width: 640, height: 380, minW: 380, minH: 240 },
-  tt: { title: 'Fudging Slacker Hud - Time Trial', width: 580, height: 220, minW: 360, minH: 150 },
-  gears: { title: 'Fudging Slacker Hud - Gear Overview', width: 410, height: 155, minW: 120, minH: 44 },
-};
 
 function getAppPaths() {
   if (app.isPackaged) {
@@ -159,7 +83,10 @@ function saveAllBounds(all: Record<string, SavedBounds>) {
   }
 }
 
+const autoResizingWindows = new WeakSet<BrowserWindow>();
+
 function saveWindowBounds(id: string, win: BrowserWindow) {
+  if (autoResizingWindows.has(win)) return;
   try {
     const all = loadAllBounds();
     all[id] = win.getBounds();
@@ -170,85 +97,19 @@ function saveWindowBounds(id: string, win: BrowserWindow) {
   }
 }
 
-function getDefaultProfileStore(): ProfileStore {
-  const now = Date.now();
-  return {
-    activeProfileId: 'default',
-    lockPositions: false,
-    profiles: [
-      {
-        id: 'default',
-        name: 'Default FS',
-        openPanels: ['livedata', 'nearby', 'route'],
-        bounds: {},
-        updatedAt: now,
-      },
-      {
-        id: 'crit-sprint',
-        name: 'Crit / Sprint Race',
-        openPanels: ['livedata', 'packradar', 'nearby', 'route', 'groups'],
-        bounds: {},
-        updatedAt: now,
-      },
-      {
-        id: 'chase-race',
-        name: 'Chase Race',
-        openPanels: ['chasecards', 'chasehud', 'livedata', 'nearby', 'route'],
-        bounds: {},
-        updatedAt: now,
-      },
-      {
-        id: 'ttt-captain',
-        name: 'TTT Captain',
-        openPanels: ['ttt', 'livedata', 'packradar', 'route', 'nearby'],
-        bounds: {},
-        updatedAt: now,
-      },
-      {
-        id: 'climber',
-        name: 'Climber',
-        openPanels: ['livedata', 'route', 'routecard', 'groups'],
-        bounds: {},
-        updatedAt: now,
-      },
-      {
-        id: 'minimal-streamer',
-        name: 'Minimalist Streamer',
-        openPanels: ['livedata', 'route'],
-        bounds: {},
-        updatedAt: now,
-      },
-    ],
-  };
-}
-
 let profileStoreCache: ProfileStore | null = null;
 
 function loadProfileStore(): ProfileStore {
   if (profileStoreCache) return profileStoreCache;
-  try {
-    const file = getProfilesFile();
-    if (fs.existsSync(file)) {
-      const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as ProfileStore;
-      if (parsed && Array.isArray(parsed.profiles) && parsed.profiles.length > 0) {
-        profileStoreCache = parsed;
-        return parsed;
-      }
-    }
-  } catch {
-    // ignore
-  }
-  profileStoreCache = getDefaultProfileStore();
-  saveProfileStore(profileStoreCache);
-  return profileStoreCache;
+  const { store } = loadOrInitProfileStore(getProfilesFile());
+  profileStoreCache = store;
+  return store;
 }
 
 function saveProfileStore(store: ProfileStore) {
   profileStoreCache = store;
   try {
-    const dir = path.dirname(getProfilesFile());
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(getProfilesFile(), JSON.stringify(store, null, 2), 'utf8');
+    writeProfileStoreFile(getProfilesFile(), store);
   } catch {
     // ignore
   }
@@ -258,7 +119,9 @@ function syncActiveProfileSnapshot() {
   const store = loadProfileStore();
   const active = store.profiles.find((p) => p.id === store.activeProfileId);
   if (!active) return;
-  const openHud = Array.from(panelWindows.keys()).filter((k) => k !== 'settings');
+  const openHud = Array.from(panelWindows.keys()).filter(
+    (k): k is PanelId => k !== 'settings' && ALL_PANEL_IDS.includes(k as PanelId)
+  );
   active.openPanels = openHud;
   const allBounds = loadAllBounds();
   const nextBounds: Record<string, SavedBounds> = { ...active.bounds };
@@ -271,9 +134,33 @@ function syncActiveProfileSnapshot() {
 }
 
 let mainWindow: BrowserWindow | null = null;
-const panelWindows = new Map<PanelId, BrowserWindow>();
+const panelWindows = new Map<AnyPanelId, BrowserWindow>();
+
+function isSupportedPanelId(panelId: string): panelId is AnyPanelId {
+  return ALL_PANEL_IDS.includes(panelId as PanelId) || isValidPluginPanelId(panelId);
+}
+
+function getPanelDefaultsForId(panelId: AnyPanelId): PanelDefaults {
+  if (ALL_PANEL_IDS.includes(panelId as PanelId)) {
+    return PANEL_DEFAULTS[panelId as PanelId];
+  }
+  const registered = getPanelDefinition(panelId);
+  if (registered) return registered.defaults;
+  return {
+    title: 'Fudging Slacker Hud - Plugin',
+    width: 360,
+    height: 280,
+    minW: 240,
+    minH: 180,
+    transparent: true,
+  };
+}
 let activePort = 1080;
-let serverHandle: { port: number; close: () => Promise<void> } | null = null;
+let serverHandle: {
+  port: number;
+  security?: { hostToken: string; issueWsTicket: (role?: 'host') => string };
+  close: () => Promise<void>;
+} | null = null;
 let clickThroughLocked = false;
 let positionsLocked = false;
 let globalAudioMuted = true;
@@ -409,6 +296,7 @@ async function startEmbeddedApi(): Promise<number> {
   const mod = (await import(pathToFileURL(serverEntry).href)) as {
     startApiServer: (opts: { port?: number; staticClientDir?: string }) => Promise<{
       port: number;
+      security?: { hostToken: string; issueWsTicket: (role?: 'host') => string };
       close: () => Promise<void>;
     }>;
   };
@@ -512,14 +400,23 @@ async function createOverlayWindow(port: number) {
   activePort = port;
   const saved = loadAllBounds().main;
   const dockWidth = Math.max(820, Math.min(1150, saved?.width ?? 880));
+  const clampedMain =
+    saved?.x !== undefined && saved?.y !== undefined
+      ? clampBoundsToWorkArea(
+          { x: saved.x, y: saved.y, width: dockWidth, height: 76 },
+          screen.getDisplayMatching({ x: saved.x, y: saved.y, width: dockWidth, height: 76 }).workArea,
+          740,
+          68
+        )
+      : null;
   const { iconPath } = getAppPaths();
 
   mainWindow = new BrowserWindow({
     title: '',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
-    width: dockWidth,
+    width: clampedMain?.width ?? dockWidth,
     height: 76,
-    ...(saved?.x !== undefined && saved?.y !== undefined ? { x: saved.x, y: saved.y } : { center: true }),
+    ...(clampedMain ? { x: clampedMain.x, y: clampedMain.y } : { center: true }),
     minWidth: 740,
     minHeight: 68,
     show: false,
@@ -580,7 +477,7 @@ async function createOverlayWindow(port: number) {
 }
 
 async function openPanelWindow(
-  panelId: PanelId,
+  panelId: AnyPanelId,
   openSettings = false,
   overrideBounds?: SavedBounds
 ): Promise<boolean> {
@@ -603,29 +500,40 @@ async function openPanelWindow(
     return true;
   }
 
-  const def = PANEL_DEFAULTS[panelId];
+  const def = getPanelDefaultsForId(panelId);
   const saved = overrideBounds ?? loadAllBounds()[panelId];
   const { iconPath } = getAppPaths();
   const isTransparent = def.transparent !== false;
   const lockThis = panelId !== 'settings' && positionsLocked;
+  const targetWidth = openSettings
+    ? panelId === 'route'
+      ? 860
+      : panelId === 'chasehud'
+        ? Math.max(saved?.width ?? def.width, 820)
+        : 760
+    : (saved?.width ?? def.width);
+  const targetHeight = openSettings
+    ? panelId === 'chasehud'
+      ? Math.max(saved?.height ?? def.height, 700)
+      : 560
+    : (saved?.height ?? def.height);
+  const clampedSaved =
+    saved?.x !== undefined && saved?.y !== undefined
+      ? clampBoundsToWorkArea(
+          { x: saved.x, y: saved.y, width: targetWidth, height: targetHeight },
+          screen.getDisplayMatching({ x: saved.x, y: saved.y, width: targetWidth, height: targetHeight }).workArea,
+          def.minW,
+          def.minH
+        )
+      : null;
 
   const win = new BrowserWindow({
     title: isTransparent ? '' : def.title,
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
-    width: openSettings
-      ? panelId === 'route'
-        ? 860
-        : panelId === 'chasehud'
-          ? Math.max(saved?.width ?? def.width, 820)
-          : 760
-      : (saved?.width ?? def.width),
-    height: openSettings
-      ? panelId === 'chasehud'
-        ? Math.max(saved?.height ?? def.height, 700)
-        : 560
-      : (saved?.height ?? def.height),
-    ...(saved?.x !== undefined && saved?.y !== undefined
-      ? { x: saved.x, y: saved.y }
+    width: clampedSaved?.width ?? targetWidth,
+    height: clampedSaved?.height ?? targetHeight,
+    ...(clampedSaved
+      ? { x: clampedSaved.x, y: clampedSaved.y }
       : panelId === 'settings'
         ? { center: true }
         : {}),
@@ -727,7 +635,7 @@ async function openPanelWindow(
   return true;
 }
 
-async function openOrTogglePanelWindow(panelId: PanelId, openSettings = false): Promise<boolean> {
+async function openOrTogglePanelWindow(panelId: AnyPanelId, openSettings = false): Promise<boolean> {
   const existing = panelWindows.get(panelId);
   if (existing && !existing.isDestroyed()) {
     if (openSettings && (panelId === 'livedata' || panelId === 'route' || panelId === 'chasehud')) {
@@ -739,11 +647,19 @@ async function openOrTogglePanelWindow(panelId: PanelId, openSettings = false): 
   return openPanelWindow(panelId, openSettings);
 }
 
+ipcMain.handle('overlay:getAlwaysOnTop', (evt) => {
+  const win = BrowserWindow.fromWebContents(evt.sender);
+  if (!win || win.isDestroyed()) return true;
+  return win.isAlwaysOnTop();
+});
+
 ipcMain.handle('overlay:setAlwaysOnTop', (evt, enabled: boolean) => {
   const win = BrowserWindow.fromWebContents(evt.sender);
-  if (!win) return false;
+  if (!win || win.isDestroyed()) return false;
   win.setAlwaysOnTop(enabled, enabled ? 'screen-saver' : 'normal');
-  return enabled;
+  const actual = win.isAlwaysOnTop();
+  win.webContents.send('overlay:alwaysOnTopChanged', actual);
+  return actual;
 });
 
 ipcMain.handle('overlay:setOpacity', (_evt, _opacity: number) => {
@@ -769,21 +685,22 @@ ipcMain.handle('overlay:setHidePanels', (_evt, hidden: boolean) => {
 });
 
 ipcMain.handle('overlay:togglePanel', async (_evt, panel: string, openSettings?: boolean) => {
-  if (ALL_PANEL_IDS.includes(panel as PanelId)) {
-    return openOrTogglePanelWindow(panel as PanelId, Boolean(openSettings));
+  if (isSupportedPanelId(panel)) {
+    return openOrTogglePanelWindow(panel, Boolean(openSettings));
   }
   return false;
 });
 
 ipcMain.handle('overlay:openPanel', async (_evt, panel: string, openSettings?: boolean) => {
-  if (ALL_PANEL_IDS.includes(panel as PanelId)) {
-    return openPanelWindow(panel as PanelId, Boolean(openSettings));
+  if (isSupportedPanelId(panel)) {
+    return openPanelWindow(panel, Boolean(openSettings));
   }
   return false;
 });
 
 ipcMain.handle('overlay:closePanel', (_evt, panel: string) => {
-  const win = panelWindows.get(panel as PanelId);
+  if (!isSupportedPanelId(panel)) return false;
+  const win = panelWindows.get(panel);
   if (win && !win.isDestroyed()) {
     win.close();
     return true;
@@ -806,13 +723,13 @@ ipcMain.handle('overlay:setLockPositions', (_evt, locked: boolean) => {
 ipcMain.handle('overlay:getLockPositions', () => positionsLocked);
 
 ipcMain.handle('overlay:resetPanelBounds', (_evt, panel: string) => {
-  if (!ALL_PANEL_IDS.includes(panel as PanelId)) return false;
+  if (!isSupportedPanelId(panel)) return false;
   const all = loadAllBounds();
   delete all[panel];
   saveAllBounds(all);
-  const win = panelWindows.get(panel as PanelId);
+  const win = panelWindows.get(panel);
   if (win && !win.isDestroyed()) {
-    const def = PANEL_DEFAULTS[panel as PanelId];
+    const def = getPanelDefaultsForId(panel);
     win.setSize(def.width, def.height, false);
     win.center();
   }
@@ -823,7 +740,7 @@ ipcMain.handle('overlay:resetAllBounds', () => {
   saveAllBounds({});
   for (const [id, win] of panelWindows.entries()) {
     if (win.isDestroyed()) continue;
-    const def = PANEL_DEFAULTS[id];
+    const def = getPanelDefaultsForId(id);
     win.setSize(def.width, def.height, false);
     win.center();
   }
@@ -837,7 +754,9 @@ ipcMain.handle('overlay:getProfiles', () => {
 ipcMain.handle('overlay:saveProfile', (_evt, name: string) => {
   const store = loadProfileStore();
   const cleanName = (name || '').trim() || `Profile ${store.profiles.length + 1}`;
-  const openHud = Array.from(panelWindows.keys()).filter((k) => k !== 'settings');
+  const openHud = Array.from(panelWindows.keys()).filter(
+    (k): k is PanelId => k !== 'settings' && ALL_PANEL_IDS.includes(k as PanelId)
+  );
   const allBounds = loadAllBounds();
   const bounds: Record<string, SavedBounds> = {};
   for (const id of openHud) {
@@ -853,6 +772,7 @@ ipcMain.handle('overlay:saveProfile', (_evt, name: string) => {
   store.profiles.unshift(newProf);
   store.activeProfileId = newProf.id;
   saveProfileStore(store);
+  broadcastAll('overlay:profilesUpdated');
   return store;
 });
 
@@ -866,13 +786,15 @@ ipcMain.handle('overlay:activateProfile', async (_evt, profileId: string) => {
   const wanted = new Set<PanelId>(target.openPanels.filter((p) => HUD_PANEL_IDS.includes(p)));
   for (const [id, win] of Array.from(panelWindows.entries())) {
     if (id === 'settings' || id === 'voice' || id === 'gears' || id === 'workout' || id === 'bikeadvisor') continue;
-    if (!wanted.has(id) && !win.isDestroyed()) {
+    if (!ALL_PANEL_IDS.includes(id as PanelId)) continue;
+    if (!wanted.has(id as PanelId) && !win.isDestroyed()) {
       win.close();
     }
   }
   for (const id of wanted) {
     await openPanelWindow(id, false, target.bounds[id]);
   }
+  broadcastAll('overlay:profilesUpdated');
   return loadProfileStore();
 });
 
@@ -889,6 +811,7 @@ ipcMain.handle('overlay:duplicateProfile', (_evt, profileId: string) => {
   };
   store.profiles.unshift(copy);
   saveProfileStore(store);
+  broadcastAll('overlay:profilesUpdated');
   return store;
 });
 
@@ -900,6 +823,7 @@ ipcMain.handle('overlay:deleteProfile', (_evt, profileId: string) => {
     store.activeProfileId = store.profiles[0].id;
   }
   saveProfileStore(store);
+  broadcastAll('overlay:profilesUpdated');
   return store;
 });
 
@@ -918,6 +842,7 @@ ipcMain.handle('overlay:importProfile', (_evt, rawJson: string) => {
   };
   store.profiles.unshift(imported);
   saveProfileStore(store);
+  broadcastAll('overlay:profilesUpdated');
   return store;
 });
 
@@ -1034,7 +959,10 @@ ipcMain.handle('overlay:resizeSelf', (evt, width: number | null, height: number)
 
   if (nextW !== current.width || nextH !== current.height || nextY !== current.y) {
     // Always pass animate=false on Windows to prevent Win32 DWM white titlebar flash
+    // Do not overwrite user-resized bounds in window-bounds.json during temporary drawer auto-resize
+    autoResizingWindows.add(win);
     win.setBounds({ x: current.x, y: nextY, width: nextW, height: nextH }, false);
+    setTimeout(() => autoResizingWindows.delete(win), 50);
   }
 });
 
@@ -1046,15 +974,31 @@ ipcMain.handle('overlay:getSelfBounds', (evt) => {
 
 ipcMain.handle(
   'overlay:setSelfBounds',
-  (evt, bounds: { x: number; y: number; width: number; height: number }) => {
+  (evt, bounds: { x: number; y: number; width: number; height: number }, options?: { snap?: boolean }) => {
     const win = BrowserWindow.fromWebContents(evt.sender);
     if (!win || win.isDestroyed() || positionsLocked) return;
-    const next = {
+    let next = {
       x: Math.round(bounds.x),
       y: Math.round(bounds.y),
-      width: Math.max(180, Math.min(2200, Math.round(bounds.width))),
-      height: Math.max(64, Math.min(1200, Math.round(bounds.height))),
+      width: Math.max(120, Math.min(2200, Math.round(bounds.width))),
+      height: Math.max(44, Math.min(1200, Math.round(bounds.height))),
     };
+    if (options?.snap) {
+      const display = screen.getDisplayMatching(next);
+      const siblings: Array<{ x: number; y: number; width: number; height: number }> = [];
+      const candidateWindows: BrowserWindow[] = [
+        ...(mainWindow ? [mainWindow] : []),
+        ...Array.from(panelWindows.values()),
+      ];
+      for (const other of candidateWindows) {
+        if (other === win || other.isDestroyed() || !other.isVisible()) continue;
+        const ob = other.getBounds();
+        if (screen.getDisplayMatching(ob).id === display.id) {
+          siblings.push(ob);
+        }
+      }
+      next = snapBoundsToEdges(next, display.workArea, siblings, 10);
+    }
     win.setBounds(next, false);
     for (const [id, w] of panelWindows.entries()) {
       if (w === win) {
@@ -1065,6 +1009,41 @@ ipcMain.handle(
     if (win === mainWindow) {
       saveWindowBounds('main', win);
     }
+  }
+);
+
+ipcMain.handle('overlay:getWsTicket', () => {
+  return serverHandle?.security?.issueWsTicket('host') ?? null;
+});
+
+ipcMain.handle(
+  'overlay:apiRequest',
+  async (_evt, method: string, apiPath: string, body?: unknown) => {
+    const cleanPath = String(apiPath || '');
+    if (!cleanPath.startsWith('/api/')) {
+      return { ok: false, status: 400, data: { error: 'Only /api/ paths are permitted' } };
+    }
+    const cleanMethod = String(method || 'GET').toUpperCase();
+    const headers: Record<string, string> = {};
+    if (serverHandle?.security?.hostToken) {
+      headers['X-FS-Host-Token'] = serverHandle.security.hostToken;
+    }
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
+    const res = await fetch(`http://127.0.0.1:${activePort}${cleanPath}`, {
+      method: cleanMethod,
+      headers,
+      ...(body !== undefined ? { body: typeof body === 'string' ? body : JSON.stringify(body) } : {}),
+    });
+    const text = await res.text();
+    let data: unknown = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = text;
+    }
+    return { ok: res.ok, status: res.status, data };
   }
 );
 

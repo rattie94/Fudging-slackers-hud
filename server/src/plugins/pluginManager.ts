@@ -1,0 +1,1268 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  validatePluginManifestV2,
+  type PluginManifestV2,
+  type PluginSettingDefinition,
+} from './pluginManifest.js';
+import {
+  validateDeclarativePanelDefinition,
+  type DeclarativePanelDefinition,
+} from './declarativePanel.js';
+import {
+  FORBIDDEN_SANDBOX_EXTENSIONS,
+  MAX_SANDBOX_ASSET_BYTES,
+  MAX_SANDBOX_IFRAMES_PER_PLUGIN,
+  MAX_SANDBOX_TOTAL_BYTES,
+  buildSandboxCspPolicy,
+  validateSandboxedHtmlContent,
+} from './sandboxedPanel.js';
+import {
+  buildPluginPanelId,
+  getPanelDefinition,
+  isValidPluginPanelId,
+  registerPluginPanel,
+  unregisterPluginPanels,
+} from './panelRegistry.js';
+import {
+  PluginStore,
+  validatePluginId,
+  type PluginLifecycleStatus,
+  type StoredPluginRecord,
+} from './pluginStore.js';
+import { extractSafeZipToDir, sha256Hex } from './safeZip.js';
+
+export const HOST_PLUGIN_API_VERSION = '2.0.0';
+export const MAX_PLUGIN_LOG_ENTRIES = 200;
+
+export interface PluginLogEntry {
+  tsIso: string;
+  level: 'info' | 'warn' | 'error';
+  message: string;
+}
+
+export interface ManagedPluginStatus {
+  id: string;
+  name: string;
+  version: string;
+  apiVersion: string;
+  tier: string;
+  enabled: boolean;
+  status: PluginLifecycleStatus;
+  errorMessage: string | null;
+  hasRollback: boolean;
+  requestedPermissions: string[];
+  grantedPermissions: string[];
+  panels: PluginManifestV2['panels'];
+  installedAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface InstallOptions {
+  allowUpdate?: boolean;
+  /** Internal test hook to simulate activation failure after staging validation. */
+  onBeforeActivate?: (pluginId: string) => Promise<void> | void;
+}
+
+export interface PluginManagerOptions {
+  renameSync?: (oldPath: string, newPath: string) => void;
+}
+
+function parseSemverTuple(ver: string): [number, number, number] | null {
+  const m = ver.trim().match(/^(\d+)\.(\d+)\.(\d+)/);
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+
+function compareSemver(a: [number, number, number], b: [number, number, number]): number {
+  if (a[0] !== b[0]) return a[0] - b[0];
+  if (a[1] !== b[1]) return a[1] - b[1];
+  return a[2] - b[2];
+}
+
+export function isSemverCompatible(rangeExpr: string, actualVersion: string): boolean {
+  const actual = parseSemverTuple(actualVersion);
+  if (!actual) return false;
+  const trimmed = rangeExpr.trim();
+  if (trimmed.startsWith('^')) {
+    const req = parseSemverTuple(trimmed.slice(1));
+    if (!req) return false;
+    if (req[0] === 0) {
+      return actual[0] === 0 && actual[1] === req[1] && actual[2] >= req[2];
+    }
+    return actual[0] === req[0] && compareSemver(actual, req) >= 0;
+  }
+  if (trimmed.startsWith('~')) {
+    const req = parseSemverTuple(trimmed.slice(1));
+    if (!req) return false;
+    return actual[0] === req[0] && actual[1] === req[1] && actual[2] >= req[2];
+  }
+  if (trimmed.startsWith('>=')) {
+    const req = parseSemverTuple(trimmed.slice(2));
+    return req ? compareSemver(actual, req) >= 0 : false;
+  }
+  if (trimmed.startsWith('=')) {
+    const req = parseSemverTuple(trimmed.slice(1));
+    return req ? compareSemver(actual, req) === 0 : false;
+  }
+  const req = parseSemverTuple(trimmed);
+  return req ? compareSemver(actual, req) === 0 : false;
+}
+
+export class PluginManager {
+  public readonly pluginsDir: string;
+  private readonly stagingDir: string;
+  private readonly inFlight = new Set<string>();
+  private readonly logs = new Map<string, PluginLogEntry[]>();
+  private readonly renameFn: (oldPath: string, newPath: string) => void;
+
+  constructor(
+    public readonly store: PluginStore,
+    dataDir?: string,
+    options?: PluginManagerOptions
+  ) {
+    const baseDir = dataDir || path.dirname(store.dbPath);
+    this.pluginsDir = path.join(baseDir, 'plugins');
+    this.stagingDir = path.join(this.pluginsDir, '.staging');
+    this.renameFn = options?.renameSync ?? fs.renameSync;
+    fs.mkdirSync(this.pluginsDir, { recursive: true });
+    fs.mkdirSync(this.stagingDir, { recursive: true });
+  }
+
+  private renameWithRetrySync(oldPath: string, newPath: string, maxAttempts = 5): void {
+    let lastErr: unknown;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        this.renameFn(oldPath, newPath);
+        return;
+      } catch (err) {
+        lastErr = err;
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if ((code !== 'EPERM' && code !== 'EBUSY') || attempt === maxAttempts) {
+          throw err;
+        }
+        // Short bounded spin/wait for transient Windows AV/indexer locks
+        const until = Date.now() + attempt * 15;
+        while (Date.now() < until) {
+          // bounded busy wait <= 75ms total
+        }
+      }
+    }
+    throw lastErr;
+  }
+
+  private appendLog(pluginId: string, level: PluginLogEntry['level'], message: string): void {
+    const list = this.logs.get(pluginId) ?? [];
+    list.push({
+      tsIso: new Date().toISOString(),
+      level,
+      message,
+    });
+    if (list.length > MAX_PLUGIN_LOG_ENTRIES) {
+      list.splice(0, list.length - MAX_PLUGIN_LOG_ENTRIES);
+    }
+    this.logs.set(pluginId, list);
+  }
+
+  public getLogs(pluginId: string): PluginLogEntry[] {
+    validatePluginId(pluginId);
+    return [...(this.logs.get(pluginId) ?? [])];
+  }
+
+  private getPluginRoot(pluginId: string): string {
+    validatePluginId(pluginId);
+    return path.join(this.pluginsDir, pluginId);
+  }
+
+  public getCurrentDir(pluginId: string): string {
+    return path.join(this.getPluginRoot(pluginId), 'current');
+  }
+
+  private getPreviousDir(pluginId: string): string {
+    return path.join(this.getPluginRoot(pluginId), 'previous');
+  }
+
+  private async withPluginLock<T>(pluginId: string, opName: string, fn: () => Promise<T>): Promise<T> {
+    if (this.inFlight.has(pluginId)) {
+      throw new Error(`Concurrent lifecycle operation rejected for ${pluginId} (${opName})`);
+    }
+    this.inFlight.add(pluginId);
+    try {
+      return await fn();
+    } finally {
+      this.inFlight.delete(pluginId);
+    }
+  }
+
+  private cleanupStaging(): void {
+    if (!fs.existsSync(this.stagingDir)) return;
+    for (const entry of fs.readdirSync(this.stagingDir)) {
+      fs.rmSync(path.join(this.stagingDir, entry), { recursive: true, force: true });
+    }
+  }
+
+  private readManifestFromDir(dir: string): {
+    ok: boolean;
+    manifest?: PluginManifestV2;
+    rawJson?: string;
+    error?: string;
+  } {
+    const manifestPath = path.join(dir, 'fshud-plugin.json');
+    if (!fs.existsSync(manifestPath)) {
+      return { ok: false, error: 'Missing fshud-plugin.json' };
+    }
+    let rawJson: string;
+    let parsed: unknown;
+    try {
+      rawJson = fs.readFileSync(manifestPath, 'utf8');
+      parsed = JSON.parse(rawJson);
+    } catch (err) {
+      return {
+        ok: false,
+        error: `Malformed fshud-plugin.json: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+
+    const validation = validatePluginManifestV2(parsed);
+    if (!validation.valid || !validation.manifest) {
+      return { ok: false, error: validation.errors.join('; ') };
+    }
+    return { ok: true, manifest: validation.manifest, rawJson };
+  }
+
+  private checkDependencies(
+    manifest: PluginManifestV2,
+    visiting: Set<string> = new Set([manifest.id])
+  ): { ok: boolean; error?: string } {
+    const deps = manifest.dependencies ?? {};
+    for (const [depId, depRange] of Object.entries(deps)) {
+      if (visiting.has(depId)) {
+        return { ok: false, error: `Circular dependency detected: ${[...visiting, depId].join(' -> ')}` };
+      }
+      const depRec = this.store.getPlugin(depId);
+      if (!depRec || !depRec.enabled || depRec.status !== 'enabled') {
+        return { ok: false, error: `Missing or disabled dependency: ${depId} (${depRange})` };
+      }
+      if (!isSemverCompatible(depRange, depRec.version)) {
+        return {
+          ok: false,
+          error: `Incompatible dependency version for ${depId}: installed ${depRec.version}, requires ${depRange}`,
+        };
+      }
+      const depManifest = this.parseStoredManifest(depRec);
+      if (depManifest) {
+        const nextVisiting = new Set(visiting);
+        nextVisiting.add(depId);
+        const transitive = this.checkDependencies(depManifest, nextVisiting);
+        if (!transitive.ok) {
+          return transitive;
+        }
+      }
+    }
+    return { ok: true };
+  }
+
+  private reconcileDependents(): void {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const rec of this.store.listPlugins()) {
+        if (!rec.enabled || rec.status !== 'enabled') continue;
+        const manifest = this.parseStoredManifest(rec);
+        if (!manifest) continue;
+        const depCheck = this.checkDependencies(manifest);
+        if (!depCheck.ok) {
+          this.store.updatePluginState(rec.id, {
+            enabled: false,
+            status: 'blocked',
+            errorMessage: depCheck.error || 'Dependency no longer satisfied',
+          });
+          this.appendLog(rec.id, 'warn', depCheck.error || 'Dependency no longer satisfied');
+          changed = true;
+        }
+      }
+    }
+  }
+
+  /**
+   * Cleans interrupted staging directories, recovers interrupted swaps if `previous/`
+   * exists without `current/`, and validates all installed plugins without crashing startup.
+   */
+  public discover(): ManagedPluginStatus[] {
+    this.cleanupStaging();
+    if (!fs.existsSync(this.pluginsDir)) {
+      return [];
+    }
+
+    const dirEntries = fs.readdirSync(this.pluginsDir, { withFileTypes: true });
+    for (const entry of dirEntries) {
+      if (!entry.isDirectory() || entry.name === '.staging') continue;
+
+      const dirName = entry.name;
+      try {
+        validatePluginId(dirName);
+      } catch {
+        // Ignore invalid directory names safely without crashing startup
+        continue;
+      }
+
+      const currentDir = this.getCurrentDir(dirName);
+      const previousDir = this.getPreviousDir(dirName);
+
+      // Recover interrupted update where previous/ was preserved and current/ is missing
+      if (!fs.existsSync(currentDir) && fs.existsSync(previousDir)) {
+        this.renameWithRetrySync(previousDir, currentDir);
+        this.appendLog(dirName, 'warn', 'Recovered interrupted installation from previous version');
+      }
+
+      if (!fs.existsSync(currentDir)) {
+        continue;
+      }
+
+      const loaded = this.readManifestFromDir(currentDir);
+      if (!loaded.ok || !loaded.manifest || !loaded.rawJson) {
+        const existing = this.store.getPlugin(dirName);
+        const errMsg = loaded.error || 'Invalid plugin manifest';
+        if (existing) {
+          this.store.updatePluginState(dirName, {
+            enabled: false,
+            status: 'error',
+            errorMessage: errMsg,
+          });
+        } else {
+          this.store.registerPlugin({
+            id: dirName,
+            name: dirName,
+            version: '0.0.0',
+            apiVersion: '0.0.0',
+            tier: 'declarative',
+            manifestJson: '{}',
+            enabled: false,
+            status: 'error',
+            errorMessage: errMsg,
+          });
+        }
+        this.appendLog(dirName, 'error', errMsg);
+        continue;
+      }
+
+      const manifest = loaded.manifest;
+      if (manifest.id !== dirName) {
+        const errMsg = `Plugin directory "${dirName}" does not match manifest id "${manifest.id}"`;
+        this.store.registerPlugin({
+          id: dirName,
+          name: manifest.name,
+          version: manifest.version,
+          apiVersion: manifest.apiVersion,
+          tier: manifest.tier,
+          manifestJson: loaded.rawJson,
+          enabled: false,
+          status: 'error',
+          errorMessage: errMsg,
+        });
+        this.appendLog(dirName, 'error', errMsg);
+        continue;
+      }
+
+      if (!isSemverCompatible(manifest.apiVersion, HOST_PLUGIN_API_VERSION)) {
+        const errMsg = `Incompatible apiVersion "${manifest.apiVersion}" (host is ${HOST_PLUGIN_API_VERSION})`;
+        this.store.registerPlugin({
+          id: manifest.id,
+          name: manifest.name,
+          version: manifest.version,
+          apiVersion: manifest.apiVersion,
+          tier: manifest.tier,
+          manifestJson: loaded.rawJson,
+          enabled: false,
+          status: 'blocked',
+          errorMessage: errMsg,
+        });
+        this.appendLog(manifest.id, 'warn', errMsg);
+        continue;
+      }
+
+      const prevRecord = this.store.getPlugin(manifest.id);
+      const wantEnabled = prevRecord ? prevRecord.enabled : false;
+      this.store.registerPlugin({
+        id: manifest.id,
+        name: manifest.name,
+        version: manifest.version,
+        apiVersion: manifest.apiVersion,
+        tier: manifest.tier,
+        manifestJson: loaded.rawJson,
+        enabled: wantEnabled,
+        status: wantEnabled ? 'enabled' : 'disabled',
+        errorMessage: null,
+      });
+    }
+
+    // Second pass: verify dependency, permission, and declarative panel readiness for enabled plugins
+    for (const rec of this.store.listPlugins()) {
+      if (!rec.enabled || rec.status === 'error' || rec.status === 'blocked') {
+        unregisterPluginPanels(rec.id);
+        continue;
+      }
+      const manifest = this.parseStoredManifest(rec);
+      if (!manifest) {
+        unregisterPluginPanels(rec.id);
+        continue;
+      }
+
+      const depCheck = this.checkDependencies(manifest);
+      if (!depCheck.ok) {
+        this.store.updatePluginState(rec.id, {
+          enabled: false,
+          status: 'blocked',
+          errorMessage: depCheck.error || 'Unmet dependencies',
+        });
+        unregisterPluginPanels(rec.id);
+        this.appendLog(rec.id, 'warn', depCheck.error || 'Unmet dependencies');
+        continue;
+      }
+
+      const missingPerms = manifest.permissions.filter((p) => !this.store.hasPermission(rec.id, p));
+      if (missingPerms.length > 0) {
+        const errMsg = `Missing granted permissions: ${missingPerms.join(', ')}`;
+        this.store.updatePluginState(rec.id, {
+          enabled: false,
+          status: 'blocked',
+          errorMessage: errMsg,
+        });
+        unregisterPluginPanels(rec.id);
+        this.appendLog(rec.id, 'warn', errMsg);
+        continue;
+      }
+
+      if (manifest.tier === 'declarative') {
+        const decl = this.loadAndRegisterDeclarativePanels(manifest);
+        if (!decl.ok) {
+          this.store.updatePluginState(rec.id, {
+            enabled: false,
+            status: 'error',
+            errorMessage: decl.error || 'Invalid declarative panel definition',
+          });
+          unregisterPluginPanels(rec.id);
+          this.appendLog(rec.id, 'error', decl.error || 'Invalid declarative panel definition');
+        }
+      } else if (manifest.tier === 'sandboxed-ui') {
+        const sb = this.loadAndRegisterSandboxedPanels(manifest);
+        if (!sb.ok) {
+          this.store.updatePluginState(rec.id, {
+            enabled: false,
+            status: 'error',
+            errorMessage: sb.error || 'Invalid sandboxed UI panel',
+          });
+          unregisterPluginPanels(rec.id);
+          this.appendLog(rec.id, 'error', sb.error || 'Invalid sandboxed UI panel');
+        }
+      } else if (manifest.tier === 'worker') {
+        const w = this.validateWorkerWasmPackage(manifest);
+        if (!w.ok) {
+          this.store.updatePluginState(rec.id, {
+            enabled: false,
+            status: 'error',
+            errorMessage: w.error || 'Invalid WASM compute package',
+          });
+          unregisterPluginPanels(rec.id);
+          this.appendLog(rec.id, 'error', w.error || 'Invalid WASM compute package');
+        }
+      }
+    }
+
+    return this.listStatuses();
+  }
+
+  public async installFromZipBuffer(
+    zipBuffer: Buffer,
+    options: InstallOptions = {}
+  ): Promise<ManagedPluginStatus> {
+    const stageSubdir = path.join(
+      this.stagingDir,
+      `pkg-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
+    );
+    let pluginIdForLock: string | null = null;
+
+    try {
+      extractSafeZipToDir(zipBuffer, stageSubdir);
+      const loaded = this.readManifestFromDir(stageSubdir);
+      if (!loaded.ok || !loaded.manifest || !loaded.rawJson) {
+        throw new Error(loaded.error || 'Invalid plugin manifest');
+      }
+      const manifest = loaded.manifest;
+      validatePluginId(manifest.id);
+      pluginIdForLock = manifest.id;
+
+      if (!isSemverCompatible(manifest.apiVersion, HOST_PLUGIN_API_VERSION)) {
+        throw new Error(
+          `Unsupported apiVersion "${manifest.apiVersion}" (host is ${HOST_PLUGIN_API_VERSION})`
+        );
+      }
+
+      if (manifest.integrity?.sha256) {
+        const actualHash = sha256Hex(zipBuffer);
+        if (actualHash.toLowerCase() !== manifest.integrity.sha256.toLowerCase()) {
+          throw new Error(
+            `Package integrity mismatch: expected ${manifest.integrity.sha256}, got ${actualHash}`
+          );
+        }
+      }
+
+      return await this.withPluginLock(manifest.id, options.allowUpdate ? 'update' : 'install', async () => {
+        const existing = this.store.getPlugin(manifest.id);
+        const pluginRoot = this.getPluginRoot(manifest.id);
+        const currentDir = this.getCurrentDir(manifest.id);
+        const previousDir = this.getPreviousDir(manifest.id);
+
+        if (existing && !options.allowUpdate) {
+          throw new Error(`Plugin "${manifest.id}" is already installed`);
+        }
+
+        fs.mkdirSync(pluginRoot, { recursive: true });
+        const hadCurrent = fs.existsSync(currentDir);
+        let movedCurrentToBackup = false;
+        const tempPrevDir = path.join(pluginRoot, `previous-tmp-${Date.now()}`);
+        let hadOldPrev = false;
+
+        try {
+          if (hadCurrent) {
+            if (fs.existsSync(previousDir)) {
+              this.renameWithRetrySync(previousDir, tempPrevDir);
+              hadOldPrev = true;
+            }
+            this.renameWithRetrySync(currentDir, previousDir);
+            movedCurrentToBackup = true;
+          }
+
+          this.renameWithRetrySync(stageSubdir, currentDir);
+
+          if (options.onBeforeActivate) {
+            await options.onBeforeActivate(manifest.id);
+          }
+
+          // Prune any previously granted permissions no longer requested by the new manifest
+          if (existing) {
+            for (const grantedPerm of this.store.listGrantedPermissions(manifest.id)) {
+              if (!manifest.permissions.includes(grantedPerm as PluginManifestV2['permissions'][number])) {
+                this.store.revokePermission(manifest.id, grantedPerm);
+              }
+            }
+          }
+
+          const missingPerms = manifest.permissions.filter(
+            (p) => !this.store.hasPermission(manifest.id, p)
+          );
+          const canStayEnabled = Boolean(existing?.enabled) && missingPerms.length === 0;
+          const nextStatus: PluginLifecycleStatus = canStayEnabled
+            ? 'enabled'
+            : existing?.enabled && missingPerms.length > 0
+              ? 'blocked'
+              : existing
+                ? 'disabled'
+                : 'installed';
+          const permErr =
+            existing?.enabled && missingPerms.length > 0
+              ? `Update requires new permission grants: ${missingPerms.join(', ')}`
+              : null;
+
+          this.store.registerPlugin({
+            id: manifest.id,
+            name: manifest.name,
+            version: manifest.version,
+            apiVersion: manifest.apiVersion,
+            tier: manifest.tier,
+            manifestJson: loaded.rawJson!,
+            enabled: canStayEnabled,
+            status: nextStatus,
+            errorMessage: permErr,
+          });
+
+          if (hadOldPrev && fs.existsSync(tempPrevDir)) {
+            fs.rmSync(tempPrevDir, { recursive: true, force: true });
+          }
+
+          if (options.allowUpdate) {
+            this.reconcileDependents();
+          }
+
+          this.appendLog(
+            manifest.id,
+            permErr ? 'warn' : 'info',
+            permErr
+              ? `Updated to ${manifest.version} (blocked pending permissions: ${missingPerms.join(', ')})`
+              : `${options.allowUpdate ? 'Updated' : 'Installed'} version ${manifest.version}`
+          );
+          return this.getStatus(manifest.id)!;
+        } catch (err) {
+          // Rollback filesystem & keep PluginStore untouched
+          try {
+            if (fs.existsSync(currentDir)) {
+              fs.rmSync(currentDir, { recursive: true, force: true });
+            }
+            if (movedCurrentToBackup && fs.existsSync(previousDir)) {
+              this.renameWithRetrySync(previousDir, currentDir);
+            }
+            if (hadOldPrev && fs.existsSync(tempPrevDir) && !fs.existsSync(previousDir)) {
+              this.renameWithRetrySync(tempPrevDir, previousDir);
+            }
+          } catch (rollbackErr) {
+            this.appendLog(
+              manifest.id,
+              'error',
+              `Rollback recovery failed: ${rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr)}`
+            );
+          }
+          const msg = err instanceof Error ? err.message : String(err);
+          this.appendLog(manifest.id, 'error', `Install/update failed and rolled back: ${msg}`);
+          throw err;
+        }
+      });
+    } finally {
+      if (fs.existsSync(stageSubdir)) {
+        fs.rmSync(stageSubdir, { recursive: true, force: true });
+      }
+      if (pluginIdForLock) {
+        // Lock released by withPluginLock
+      }
+    }
+  }
+
+  public async updateFromZipBuffer(
+    zipBuffer: Buffer,
+    options: Omit<InstallOptions, 'allowUpdate'> = {}
+  ): Promise<ManagedPluginStatus> {
+    return this.installFromZipBuffer(zipBuffer, { ...options, allowUpdate: true });
+  }
+
+  public async enable(pluginId: string): Promise<ManagedPluginStatus> {
+    validatePluginId(pluginId);
+    return this.withPluginLock(pluginId, 'enable', async () => {
+      const rec = this.store.getPlugin(pluginId);
+      if (!rec) {
+        throw new Error(`Plugin not found: ${pluginId}`);
+      }
+      const loaded = this.readManifestFromDir(this.getCurrentDir(pluginId));
+      if (!loaded.ok || !loaded.manifest) {
+        const errMsg = loaded.error || 'Invalid plugin manifest';
+        this.store.updatePluginState(pluginId, { enabled: false, status: 'error', errorMessage: errMsg });
+        throw new Error(errMsg);
+      }
+      const manifest = loaded.manifest;
+      if (!isSemverCompatible(manifest.apiVersion, HOST_PLUGIN_API_VERSION)) {
+        const errMsg = `Incompatible apiVersion "${manifest.apiVersion}"`;
+        this.store.updatePluginState(pluginId, { enabled: false, status: 'blocked', errorMessage: errMsg });
+        throw new Error(errMsg);
+      }
+      const depCheck = this.checkDependencies(manifest);
+      if (!depCheck.ok) {
+        this.store.updatePluginState(pluginId, {
+          enabled: false,
+          status: 'blocked',
+          errorMessage: depCheck.error || 'Missing dependencies',
+        });
+        throw new Error(depCheck.error);
+      }
+      const missingPerms = manifest.permissions.filter((p) => !this.store.hasPermission(pluginId, p));
+      if (missingPerms.length > 0) {
+        const errMsg = `Cannot enable plugin without granted permissions: ${missingPerms.join(', ')}`;
+        this.store.updatePluginState(pluginId, { enabled: false, status: 'blocked', errorMessage: errMsg });
+        throw new Error(errMsg);
+      }
+
+      if (manifest.tier === 'declarative') {
+        const decl = this.loadAndRegisterDeclarativePanels(manifest);
+        if (!decl.ok) {
+          this.store.updatePluginState(pluginId, {
+            enabled: false,
+            status: 'error',
+            errorMessage: decl.error || 'Invalid declarative panel definition',
+          });
+          unregisterPluginPanels(pluginId);
+          throw new Error(decl.error || 'Invalid declarative panel definition');
+        }
+      } else if (manifest.tier === 'sandboxed-ui') {
+        const sb = this.loadAndRegisterSandboxedPanels(manifest);
+        if (!sb.ok) {
+          this.store.updatePluginState(pluginId, {
+            enabled: false,
+            status: 'error',
+            errorMessage: sb.error || 'Invalid sandboxed UI panel',
+          });
+          unregisterPluginPanels(pluginId);
+          throw new Error(sb.error || 'Invalid sandboxed UI panel');
+        }
+      } else if (manifest.tier === 'worker') {
+        const w = this.validateWorkerWasmPackage(manifest);
+        if (!w.ok) {
+          this.store.updatePluginState(pluginId, {
+            enabled: false,
+            status: 'error',
+            errorMessage: w.error || 'Invalid WASM compute package',
+          });
+          unregisterPluginPanels(pluginId);
+          throw new Error(w.error || 'Invalid WASM compute package');
+        }
+      }
+
+      this.store.updatePluginState(pluginId, { enabled: true, status: 'enabled', errorMessage: null });
+      this.appendLog(pluginId, 'info', 'Plugin enabled');
+      return this.getStatus(pluginId)!;
+    });
+  }
+
+  public async disable(pluginId: string): Promise<ManagedPluginStatus> {
+    validatePluginId(pluginId);
+    return this.withPluginLock(pluginId, 'disable', async () => {
+      const rec = this.store.getPlugin(pluginId);
+      if (!rec) {
+        throw new Error(`Plugin not found: ${pluginId}`);
+      }
+      this.store.updatePluginState(pluginId, { enabled: false, status: 'disabled', errorMessage: null });
+      unregisterPluginPanels(pluginId);
+      this.reconcileDependents();
+      this.appendLog(pluginId, 'info', 'Plugin disabled');
+      return this.getStatus(pluginId)!;
+    });
+  }
+
+  public async rollback(pluginId: string): Promise<ManagedPluginStatus> {
+    validatePluginId(pluginId);
+    return this.withPluginLock(pluginId, 'rollback', async () => {
+      const currentDir = this.getCurrentDir(pluginId);
+      const previousDir = this.getPreviousDir(pluginId);
+      if (!fs.existsSync(previousDir)) {
+        throw new Error(`No previous version available to roll back for ${pluginId}`);
+      }
+
+      const loadedPrev = this.readManifestFromDir(previousDir);
+      if (!loadedPrev.ok || !loadedPrev.manifest || !loadedPrev.rawJson) {
+        throw new Error(`Previous version manifest invalid: ${loadedPrev.error || 'unknown'}`);
+      }
+
+      const failedCurrentDir = path.join(this.getPluginRoot(pluginId), `failed-tmp-${Date.now()}`);
+      if (fs.existsSync(currentDir)) {
+        this.renameWithRetrySync(currentDir, failedCurrentDir);
+      }
+      try {
+        this.renameWithRetrySync(previousDir, currentDir);
+        const existing = this.store.getPlugin(pluginId);
+        const missingPerms = loadedPrev.manifest.permissions.filter(
+          (p) => !this.store.hasPermission(pluginId, p)
+        );
+        const keepEnabled = Boolean(existing?.enabled) && missingPerms.length === 0;
+        this.store.registerPlugin({
+          id: loadedPrev.manifest.id,
+          name: loadedPrev.manifest.name,
+          version: loadedPrev.manifest.version,
+          apiVersion: loadedPrev.manifest.apiVersion,
+          tier: loadedPrev.manifest.tier,
+          manifestJson: loadedPrev.rawJson,
+          enabled: keepEnabled,
+          status: keepEnabled ? 'enabled' : 'disabled',
+          errorMessage: null,
+        });
+        if (fs.existsSync(failedCurrentDir)) {
+          fs.rmSync(failedCurrentDir, { recursive: true, force: true });
+        }
+        this.reconcileDependents();
+        this.appendLog(pluginId, 'warn', `Rolled back to version ${loadedPrev.manifest.version}`);
+        return this.getStatus(pluginId)!;
+      } catch (err) {
+        if (fs.existsSync(currentDir) && !fs.existsSync(previousDir)) {
+          this.renameWithRetrySync(currentDir, previousDir);
+        }
+        if (fs.existsSync(failedCurrentDir) && !fs.existsSync(currentDir)) {
+          this.renameWithRetrySync(failedCurrentDir, currentDir);
+        }
+        throw err;
+      }
+    });
+  }
+
+  public async uninstall(pluginId: string): Promise<boolean> {
+    validatePluginId(pluginId);
+    return this.withPluginLock(pluginId, 'uninstall', async () => {
+      const root = this.getPluginRoot(pluginId);
+      if (fs.existsSync(root)) {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+      const removed = this.store.removePlugin(pluginId);
+      unregisterPluginPanels(pluginId);
+      this.reconcileDependents();
+      this.logs.delete(pluginId);
+      return removed;
+    });
+  }
+
+  private loadDeclarativePanelFile(
+    pluginId: string,
+    entryRelPath: string
+  ): { ok: boolean; definition?: DeclarativePanelDefinition; error?: string } {
+    const currentDir = path.resolve(this.getCurrentDir(pluginId));
+    const fullPath = path.resolve(currentDir, entryRelPath);
+    if (!fullPath.startsWith(currentDir + path.sep) || !fs.existsSync(fullPath)) {
+      return { ok: false, error: `Missing or invalid declarative panel entry: ${entryRelPath}` };
+    }
+    try {
+      const raw = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+      const res = validateDeclarativePanelDefinition(raw);
+      if (!res.valid || !res.definition) {
+        return { ok: false, error: `Invalid declarative panel ${entryRelPath}: ${res.errors.join('; ')}` };
+      }
+      return { ok: true, definition: res.definition };
+    } catch (err) {
+      return {
+        ok: false,
+        error: `Malformed declarative panel ${entryRelPath}: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+  }
+
+  private loadAndRegisterDeclarativePanels(manifest: PluginManifestV2): { ok: boolean; error?: string } {
+    unregisterPluginPanels(manifest.id);
+    for (const p of manifest.panels) {
+      const loaded = this.loadDeclarativePanelFile(manifest.id, p.entry);
+      if (!loaded.ok) {
+        unregisterPluginPanels(manifest.id);
+        return { ok: false, error: loaded.error };
+      }
+      const reg = registerPluginPanel({
+        id: buildPluginPanelId(manifest.id, p.id),
+        pluginId: manifest.id,
+        label: p.title,
+        dockLabel: p.dockLabel,
+        category: p.category ?? 'Mod',
+        includeInCatalog: true,
+        includeInDockMenu: true,
+        defaults: p.defaults,
+      });
+      if (!reg.ok) {
+        unregisterPluginPanels(manifest.id);
+        return { ok: false, error: reg.error };
+      }
+    }
+    return { ok: true };
+  }
+
+  private validateWorkerWasmPackage(manifest: PluginManifestV2): { ok: boolean; error?: string } {
+    if (!manifest.compute?.entry) {
+      return { ok: false, error: 'Missing compute.entry for worker tier plugin' };
+    }
+    const currentDir = path.resolve(this.getCurrentDir(manifest.id));
+    const fullPath = path.resolve(currentDir, manifest.compute.entry);
+    if (!fullPath.startsWith(currentDir + path.sep) || !fs.existsSync(fullPath)) {
+      return { ok: false, error: `Missing WASM binary: ${manifest.compute.entry}` };
+    }
+    const st = fs.lstatSync(fullPath);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      return { ok: false, error: `Invalid WASM binary file: ${manifest.compute.entry}` };
+    }
+    if (st.size <= 0 || st.size > 512 * 1024) {
+      return { ok: false, error: `WASM binary exceeds 512 KB limit: ${manifest.compute.entry}` };
+    }
+    const bytes = new Uint8Array(fs.readFileSync(fullPath));
+    if (!WebAssembly.validate(bytes)) {
+      return { ok: false, error: `Invalid WASM binary (failed WebAssembly.validate): ${manifest.compute.entry}` };
+    }
+    return { ok: true };
+  }
+
+  private validateSandboxedPackageFiles(pluginId: string): { ok: boolean; error?: string } {
+    const currentDir = path.resolve(this.getCurrentDir(pluginId));
+    if (!fs.existsSync(currentDir)) {
+      return { ok: false, error: 'Missing plugin package directory' };
+    }
+    const stack = [currentDir];
+    while (stack.length > 0) {
+      const dir = stack.pop()!;
+      for (const entry of fs.readdirSync(dir)) {
+        const full = path.join(dir, entry);
+        const st = fs.lstatSync(full);
+        if (st.isSymbolicLink()) {
+          return { ok: false, error: `Symlinks are prohibited in Tier 2 packages: ${entry}` };
+        }
+        if (st.isDirectory()) {
+          stack.push(full);
+        } else if (st.isFile()) {
+          const ext = path.extname(entry).toLowerCase();
+          if (FORBIDDEN_SANDBOX_EXTENSIONS.has(ext)) {
+            return { ok: false, error: `Forbidden executable/binary file type in Tier 2 package: ${entry}` };
+          }
+        }
+      }
+    }
+    return { ok: true };
+  }
+
+  private loadSandboxedPanelFile(
+    pluginId: string,
+    entryRelPath: string
+  ): { ok: boolean; html?: string; error?: string } {
+    const ext = path.extname(entryRelPath).toLowerCase();
+    if (ext !== '.html' && ext !== '.htm') {
+      return { ok: false, error: `Tier 2 panel entry must be an .html file: ${entryRelPath}` };
+    }
+    const currentDir = path.resolve(this.getCurrentDir(pluginId));
+    const fullPath = path.resolve(currentDir, entryRelPath);
+    if (!fullPath.startsWith(currentDir + path.sep) || !fs.existsSync(fullPath)) {
+      return { ok: false, error: `Missing or invalid Tier 2 panel entry: ${entryRelPath}` };
+    }
+    const st = fs.lstatSync(fullPath);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      return { ok: false, error: `Invalid Tier 2 panel entry file: ${entryRelPath}` };
+    }
+    const rawHtml = fs.readFileSync(fullPath, 'utf8');
+    const check = validateSandboxedHtmlContent(rawHtml);
+    if (!check.valid) {
+      return { ok: false, error: `Invalid Tier 2 HTML ${entryRelPath}: ${check.errors.join('; ')}` };
+    }
+    return { ok: true, html: rawHtml };
+  }
+
+  private loadAndRegisterSandboxedPanels(manifest: PluginManifestV2): { ok: boolean; error?: string } {
+    unregisterPluginPanels(manifest.id);
+    if (manifest.panels.length > MAX_SANDBOX_IFRAMES_PER_PLUGIN) {
+      return {
+        ok: false,
+        error: `Tier 2 plugin exceeds maximum ${MAX_SANDBOX_IFRAMES_PER_PLUGIN} panels`,
+      };
+    }
+    const pkgCheck = this.validateSandboxedPackageFiles(manifest.id);
+    if (!pkgCheck.ok) {
+      return pkgCheck;
+    }
+    for (const p of manifest.panels) {
+      const loaded = this.loadSandboxedPanelFile(manifest.id, p.entry);
+      if (!loaded.ok) {
+        unregisterPluginPanels(manifest.id);
+        return { ok: false, error: loaded.error };
+      }
+      const reg = registerPluginPanel({
+        id: buildPluginPanelId(manifest.id, p.id),
+        pluginId: manifest.id,
+        label: p.title,
+        dockLabel: p.dockLabel,
+        category: p.category ?? 'Mod',
+        includeInCatalog: true,
+        includeInDockMenu: true,
+        defaults: p.defaults,
+      });
+      if (!reg.ok) {
+        unregisterPluginPanels(manifest.id);
+        return { ok: false, error: reg.error };
+      }
+    }
+    return { ok: true };
+  }
+
+  public assembleSandboxedEntryHtml(
+    panelId: string,
+    nonce: string
+  ): { html: string; csp: string; panel: NonNullable<ReturnType<PluginManager['getActiveRegisteredPanel']>> } | null {
+    const panel = this.getActiveRegisteredPanel(panelId);
+    if (!panel || panel.tier !== 'sandboxed-ui' || typeof panel.html !== 'string') {
+      return null;
+    }
+
+    const currentDir = path.resolve(this.getCurrentDir(panel.pluginId));
+    const entryDir = path.dirname(path.resolve(currentDir, panel.entryPath));
+
+    const readLocalAsset = (relAsset: string, allowedExts: string[]): string | null => {
+      if (!relAsset || /^(https?:|\/\/|data:|blob:|javascript:)/i.test(relAsset.trim())) {
+        return null;
+      }
+      const cleanRel = relAsset.split('?')[0].split('#')[0];
+      const fullAsset = path.resolve(entryDir, cleanRel);
+      if (!fullAsset.startsWith(currentDir + path.sep) || !fs.existsSync(fullAsset)) {
+        return null;
+      }
+      const st = fs.lstatSync(fullAsset);
+      if (st.isSymbolicLink() || !st.isFile() || st.size > MAX_SANDBOX_ASSET_BYTES) {
+        return null;
+      }
+      const ext = path.extname(fullAsset).toLowerCase();
+      if (!allowedExts.includes(ext)) {
+        return null;
+      }
+      return fs.readFileSync(fullAsset, 'utf8');
+    };
+
+    // Strip any plugin-supplied CSP meta or <base> tags so host policy cannot be overridden
+    let html = panel.html
+      .replace(/<meta[^>]*http-equiv\s*=\s*["']?Content-Security-Policy["']?[^>]*>/gi, '')
+      .replace(/<\s*base\b[^>]*>/gi, '');
+
+    // Inline validated local <script src="..."> with fresh nonce
+    html = html.replace(
+      /<script\b([^>]*?)\bsrc\s*=\s*["']([^"']+)["']([^>]*)>\s*<\/script>/gi,
+      (_match, _pre, srcVal) => {
+        const js = readLocalAsset(srcVal, ['.js', '.mjs']);
+        if (js === null) return '';
+        const safeJs = js.replace(/<\/script/gi, '<\\/script');
+        return `<script nonce="${nonce}">${safeJs}</script>`;
+      }
+    );
+
+    // Inline validated local <link rel="stylesheet" href="..."> with fresh nonce
+    html = html.replace(
+      /<link\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>/gi,
+      (fullTag, hrefVal) => {
+        if (!/rel\s*=\s*["']?stylesheet["']?/i.test(fullTag)) return fullTag;
+        const css = readLocalAsset(hrefVal, ['.css']);
+        if (css === null) return '';
+        const safeCss = css.replace(/<\/style/gi, '<\\/style');
+        return `<style nonce="${nonce}">${safeCss}</style>`;
+      }
+    );
+
+    const csp = buildSandboxCspPolicy(nonce);
+    const cspMeta = `<meta http-equiv="Content-Security-Policy" content="${csp}">`;
+    if (/<head\b[^>]*>/i.test(html)) {
+      html = html.replace(/<head\b[^>]*>/i, (m) => `${m}\n${cspMeta}`);
+    } else {
+      html = `${cspMeta}\n${html}`;
+    }
+
+    if (Buffer.byteLength(html, 'utf8') > MAX_SANDBOX_TOTAL_BYTES) {
+      return null;
+    }
+
+    return { html, csp, panel };
+  }
+
+  public validateSettingValues(
+    defs: PluginSettingDefinition[],
+    rawValues: Record<string, unknown> | null | undefined
+  ): Record<string, boolean | number | string> {
+    const out: Record<string, boolean | number | string> = {};
+    const input = rawValues && typeof rawValues === 'object' ? rawValues : {};
+    for (const def of defs) {
+      const candidate = input[def.key];
+      if (def.type === 'boolean') {
+        out[def.key] = typeof candidate === 'boolean' ? candidate : Boolean(def.default);
+      } else if (def.type === 'number') {
+        if (
+          typeof candidate === 'number' &&
+          Number.isFinite(candidate) &&
+          (def.min === undefined || candidate >= def.min) &&
+          (def.max === undefined || candidate <= def.max)
+        ) {
+          out[def.key] = candidate;
+        } else {
+          out[def.key] = Number(def.default);
+        }
+      } else if (def.type === 'string') {
+        out[def.key] = typeof candidate === 'string' && candidate.length <= 240 ? candidate : String(def.default);
+      } else if (def.type === 'select') {
+        const allowed = new Set((def.options ?? []).map((o) => o.value));
+        out[def.key] =
+          typeof candidate === 'string' && allowed.has(candidate) ? candidate : String(def.default);
+      }
+    }
+    return out;
+  }
+
+  public resolvePluginSettings(pluginId: string): Record<string, boolean | number | string> {
+    const rec = this.store.getPlugin(pluginId);
+    const manifest = rec ? this.parseStoredManifest(rec) : null;
+    if (!manifest) return {};
+    let stored: Record<string, unknown> | null = null;
+    if (this.store.hasPermission(pluginId, 'storage:plugin')) {
+      try {
+        stored = this.store.getKv<Record<string, unknown>>(pluginId, 'settings');
+      } catch {
+        stored = null;
+      }
+    }
+    return this.validateSettingValues(manifest.settings, stored);
+  }
+
+  public listActiveRuntimePanels(): Array<{
+    id: string;
+    pluginId: string;
+    panelSlug: string;
+    tier: 'declarative' | 'sandboxed-ui';
+    title: string;
+    dockLabel: string;
+    defaults: PluginManifestV2['panels'][number]['defaults'];
+    definition?: DeclarativePanelDefinition;
+    settingsSchema: PluginSettingDefinition[];
+    settings: Record<string, boolean | number | string>;
+    grantedPermissions: string[];
+  }> {
+    const result: Array<{
+      id: string;
+      pluginId: string;
+      panelSlug: string;
+      tier: 'declarative' | 'sandboxed-ui';
+      title: string;
+      dockLabel: string;
+      defaults: PluginManifestV2['panels'][number]['defaults'];
+      definition?: DeclarativePanelDefinition;
+      settingsSchema: PluginSettingDefinition[];
+      settings: Record<string, boolean | number | string>;
+      grantedPermissions: string[];
+    }> = [];
+    for (const rec of this.store.listPlugins()) {
+      if (!rec.enabled || rec.status !== 'enabled') continue;
+      if (rec.tier !== 'declarative' && rec.tier !== 'sandboxed-ui') continue;
+      const manifest = this.parseStoredManifest(rec);
+      if (!manifest) continue;
+      for (const p of manifest.panels) {
+        if (rec.tier === 'declarative') {
+          const loaded = this.loadDeclarativePanelFile(manifest.id, p.entry);
+          if (!loaded.ok || !loaded.definition) continue;
+          result.push({
+            id: buildPluginPanelId(manifest.id, p.id),
+            pluginId: manifest.id,
+            panelSlug: p.id,
+            tier: 'declarative',
+            title: p.title,
+            dockLabel: p.dockLabel,
+            defaults: p.defaults,
+            definition: loaded.definition,
+            settingsSchema: manifest.settings,
+            settings: this.resolvePluginSettings(manifest.id),
+            grantedPermissions: this.store.listGrantedPermissions(manifest.id),
+          });
+        } else {
+          const loaded = this.loadSandboxedPanelFile(manifest.id, p.entry);
+          if (!loaded.ok) continue;
+          result.push({
+            id: buildPluginPanelId(manifest.id, p.id),
+            pluginId: manifest.id,
+            panelSlug: p.id,
+            tier: 'sandboxed-ui',
+            title: p.title,
+            dockLabel: p.dockLabel,
+            defaults: p.defaults,
+            settingsSchema: manifest.settings,
+            settings: this.resolvePluginSettings(manifest.id),
+            grantedPermissions: this.store.listGrantedPermissions(manifest.id),
+          });
+        }
+      }
+    }
+    return result;
+  }
+
+  public listActiveDeclarativePanels() {
+    return this.listActiveRuntimePanels().filter((p) => p.tier === 'declarative');
+  }
+
+  public getActiveDeclarativePanel(pluginId: string, panelSlug: string) {
+    return (
+      this.listActiveDeclarativePanels().find(
+        (p) => p.pluginId === pluginId && p.panelSlug === panelSlug
+      ) ?? null
+    );
+  }
+
+  /**
+   * Trusted server-side panel identity resolution for both Tier 1 and Tier 2 panels:
+   * Resolves a registered plugin panel ID against panelRegistry AND active PluginManager state,
+   * establishing pluginId strictly from the trusted registered descriptor (never from client claims).
+   */
+  public getActiveRegisteredPanel(panelId: string) {
+    if (!isValidPluginPanelId(panelId)) return null;
+    const reg = getPanelDefinition(panelId);
+    if (!reg || !('pluginId' in reg) || typeof reg.pluginId !== 'string') {
+      return null;
+    }
+    const rec = this.store.getPlugin(reg.pluginId);
+    if (!rec || !rec.enabled || rec.status !== 'enabled') {
+      return null;
+    }
+    if (rec.tier !== 'declarative' && rec.tier !== 'sandboxed-ui') {
+      return null;
+    }
+    const manifest = this.parseStoredManifest(rec);
+    if (!manifest) return null;
+    const panelEntry = manifest.panels.find(
+      (p) => buildPluginPanelId(manifest.id, p.id) === panelId
+    );
+    if (!panelEntry) return null;
+
+    if (rec.tier === 'declarative') {
+      const loaded = this.loadDeclarativePanelFile(manifest.id, panelEntry.entry);
+      if (!loaded.ok || !loaded.definition) return null;
+      return {
+        id: panelId,
+        pluginId: manifest.id,
+        panelSlug: panelEntry.id,
+        tier: 'declarative' as const,
+        entryPath: panelEntry.entry,
+        title: panelEntry.title,
+        dockLabel: panelEntry.dockLabel,
+        defaults: panelEntry.defaults,
+        definition: loaded.definition,
+        html: undefined as string | undefined,
+        settingsSchema: manifest.settings,
+        settings: this.resolvePluginSettings(manifest.id),
+        grantedPermissions: this.store.listGrantedPermissions(manifest.id),
+      };
+    }
+
+    const loaded = this.loadSandboxedPanelFile(manifest.id, panelEntry.entry);
+    if (!loaded.ok || typeof loaded.html !== 'string') return null;
+    return {
+      id: panelId,
+      pluginId: manifest.id,
+      panelSlug: panelEntry.id,
+      tier: 'sandboxed-ui' as const,
+      entryPath: panelEntry.entry,
+      title: panelEntry.title,
+      dockLabel: panelEntry.dockLabel,
+      defaults: panelEntry.defaults,
+      definition: undefined as DeclarativePanelDefinition | undefined,
+      html: loaded.html,
+      settingsSchema: manifest.settings,
+      settings: this.resolvePluginSettings(manifest.id),
+      grantedPermissions: this.store.listGrantedPermissions(manifest.id),
+    };
+  }
+
+  public getActiveRegisteredDeclarativePanel(panelId: string) {
+    const panel = this.getActiveRegisteredPanel(panelId);
+    if (!panel || panel.tier !== 'declarative') return null;
+    return panel;
+  }
+
+  public getStatus(pluginId: string): ManagedPluginStatus | null {
+    const rec = this.store.getPlugin(pluginId);
+    return rec ? this.toManagedStatus(rec) : null;
+  }
+
+  public listStatuses(): ManagedPluginStatus[] {
+    return this.store.listPlugins().map((rec) => this.toManagedStatus(rec));
+  }
+
+  private parseStoredManifest(rec: StoredPluginRecord): PluginManifestV2 | null {
+    try {
+      const parsed = JSON.parse(rec.manifestJson);
+      const res = validatePluginManifestV2(parsed);
+      return res.valid && res.manifest ? res.manifest : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private toManagedStatus(rec: StoredPluginRecord): ManagedPluginStatus {
+    const manifest = this.parseStoredManifest(rec);
+    return {
+      id: rec.id,
+      name: rec.name,
+      version: rec.version,
+      apiVersion: rec.apiVersion,
+      tier: rec.tier,
+      enabled: rec.enabled,
+      status: rec.status,
+      errorMessage: rec.errorMessage,
+      hasRollback: fs.existsSync(this.getPreviousDir(rec.id)),
+      requestedPermissions: manifest ? [...manifest.permissions] : [],
+      grantedPermissions: this.store.listGrantedPermissions(rec.id),
+      panels: manifest ? manifest.panels : [],
+      installedAtIso: rec.installedAtIso,
+      updatedAtIso: rec.updatedAtIso,
+    };
+  }
+}

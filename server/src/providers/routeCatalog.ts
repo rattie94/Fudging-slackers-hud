@@ -1211,17 +1211,15 @@ export function buildRouteWithLeadIn(
   }));
 
   const combinedSegments: RouteSegmentInfo[] = [];
-  const sourceLeadInScale =
-    sourceLeadInKm > 0.05 ? cleanLeadIn / sourceLeadInKm : 1;
+  const leadInShiftKm =
+    sourceLeadInKm > 0.05 ? cleanLeadIn - sourceLeadInKm : 0;
   for (const lSeg of leadInSegments) {
-    const fromKm = Number(
-      Math.max(0, Math.min(cleanLeadIn, lSeg.fromKm * sourceLeadInScale)).toFixed(3)
-    );
+    const rawFromKm = lSeg.fromKm + leadInShiftKm;
+    const rawToKm = lSeg.toKm + leadInShiftKm;
+    if (rawToKm <= 0 || rawFromKm >= cleanLeadIn) continue;
+    const fromKm = Number(Math.max(0, rawFromKm).toFixed(3));
     const toKm = Number(
-      Math.max(
-        fromKm + 0.02,
-        Math.min(cleanLeadIn, lSeg.toKm * sourceLeadInScale)
-      ).toFixed(3)
+      Math.max(fromKm + 0.02, Math.min(cleanLeadIn, rawToKm)).toFixed(3)
     );
     if (toKm > fromKm) {
       combinedSegments.push({

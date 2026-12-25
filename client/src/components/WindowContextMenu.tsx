@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshCw, Settings, X } from 'lucide-react';
+import { Pin, PinOff, RefreshCw, Settings, X } from 'lucide-react';
 
 export function useWindowDrag(enabled = true, dragRegionOnly = false) {
   useEffect(() => {
@@ -7,7 +7,7 @@ export function useWindowDrag(enabled = true, dragRegionOnly = false) {
     const api = (window as unknown as {
       electronOverlay?: {
         getSelfBounds?: () => Promise<{ x: number; y: number; width: number; height: number } | null>;
-        setSelfBounds?: (bounds: { x: number; y: number; width: number; height: number }) => Promise<void>;
+        setSelfBounds?: (bounds: { x: number; y: number; width: number; height: number }, options?: { snap?: boolean }) => Promise<void>;
         getLockPositions?: () => Promise<boolean>;
       };
     }).electronOverlay;
@@ -49,12 +49,15 @@ export function useWindowDrag(enabled = true, dragRegionOnly = false) {
       const totalDx = e.screenX - startMouseX;
       const totalDy = e.screenY - startMouseY;
       if (Math.abs(totalDx) + Math.abs(totalDy) < 4) return;
-      void api.setSelfBounds!({
-        x: Math.round(startBounds.x + totalDx),
-        y: Math.round(startBounds.y + totalDy),
-        width: startBounds.width,
-        height: startBounds.height,
-      });
+      void api.setSelfBounds!(
+        {
+          x: Math.round(startBounds.x + totalDx),
+          y: Math.round(startBounds.y + totalDy),
+          width: startBounds.width,
+          height: startBounds.height,
+        },
+        { snap: !e.altKey && !e.shiftKey }
+      );
     };
 
     const onMouseUp = () => {
@@ -163,23 +166,46 @@ export const HudWindowToolbar: React.FC<HudWindowToolbarProps> = ({
   standaloneWindow = false,
   floating = false,
   borderColor = '#ff1f8e',
-  accentColor = '#f5b700',
+  accentColor = '#f97316',
 }) => {
   const isElectron = Boolean(window.electronOverlay?.isElectron);
+  const [alwaysOnTop, setAlwaysOnTop] = useState(true);
+
+  useEffect(() => {
+    if (!standaloneWindow || !isElectron) return;
+    let active = true;
+    void window.electronOverlay?.getAlwaysOnTop?.().then((val) => {
+      if (active && typeof val === 'boolean') setAlwaysOnTop(val);
+    });
+    const offPin = window.electronOverlay?.onAlwaysOnTopChanged?.((val) => {
+      setAlwaysOnTop(val);
+    });
+    return () => {
+      active = false;
+      offPin?.();
+    };
+  }, [standaloneWindow, isElectron]);
+
+  const handleTogglePin = async () => {
+    if (!window.electronOverlay?.setAlwaysOnTop) return;
+    const next = await window.electronOverlay.setAlwaysOnTop(!alwaysOnTop);
+    setAlwaysOnTop(Boolean(next));
+  };
+
   if (!visible) return null;
 
   return (
     <div
       data-hud-toolbar="1"
       style={{
-        backgroundColor: 'rgba(13, 15, 22, 0.94)',
-        borderColor: `${borderColor}38`,
+        backgroundColor: 'rgba(14, 16, 21, 0.95)',
+        borderColor: `${borderColor}40`,
       }}
       className={`${
         floating
           ? 'absolute top-0 left-0 right-0 z-40'
           : 'relative z-30 shrink-0'
-      } flex items-center justify-between gap-2 border-b border-white/10 px-3 py-1.5 backdrop-blur-md`}
+      } flex items-center justify-between gap-2 border-b px-3 py-1.5 backdrop-blur-md transition-colors`}
     >
       <div
         className={`flex items-center gap-1.5 min-w-0 flex-1 pr-2 ${
@@ -189,7 +215,7 @@ export const HudWindowToolbar: React.FC<HudWindowToolbarProps> = ({
         <img
           src="/fs-logo.png"
           alt="FS"
-          className="h-3 w-3 object-contain shrink-0 opacity-80"
+          className="h-3.5 w-3.5 object-contain shrink-0 opacity-90"
           draggable={false}
         />
         <span
@@ -206,14 +232,29 @@ export const HudWindowToolbar: React.FC<HudWindowToolbarProps> = ({
       </div>
 
       <div className="flex items-center gap-1 no-drag shrink-0">
+        {standaloneWindow && isElectron && (
+          <button
+            type="button"
+            onClick={() => void handleTogglePin()}
+            title={alwaysOnTop ? 'Always on Top: ON (Click to Unpin)' : 'Always on Top: OFF (Click to Pin)'}
+            className={`cursor-pointer rounded-md border p-1 transition ${
+              alwaysOnTop
+                ? 'border-orange-500/50 bg-orange-500/15 text-orange-300 hover:bg-orange-500/25'
+                : 'border-white/10 bg-white/[0.04] text-zinc-400 hover:border-white/20 hover:text-zinc-200'
+            }`}
+          >
+            {alwaysOnTop ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onToggleSettings}
           title="Window Settings & Appearance"
           className={`cursor-pointer inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide transition ${
             settingsOpen
-              ? 'border-amber-400/45 bg-amber-500/10 text-amber-100'
-              : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:border-white/20 hover:bg-white/[0.08] hover:text-white'
+              ? 'border-pink-500/55 bg-pink-500/15 text-pink-200'
+              : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:border-pink-500/35 hover:bg-white/[0.08] hover:text-white'
           }`}
         >
           <Settings className="h-3 w-3" />

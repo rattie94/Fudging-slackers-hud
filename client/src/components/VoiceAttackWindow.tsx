@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Mic, MicOff, Plus, Send, Settings, Trash2, Volume2, X } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { hexToRgba, usePanelTheme } from '../utils/panelTheme';
+import { apiFetch } from '../utils/apiClient';
 import { HudInstructionsButton, HudTooltip } from './HudTooltip';
 import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
@@ -89,7 +90,7 @@ export const VoiceAttackWindow: React.FC<{
       try { await navigator.clipboard.writeText(cmd.sentence); } catch {}
     }
     const base = (apiBase || window.location.origin).replace(/\/$/, '');
-    void fetch(`${base}/api/squad/room`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ callout: cmd.sentence }) }).catch(() => {});
+    void apiFetch(`${base}/api/squad/room`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ callout: cmd.sentence }) }).catch(() => {});
   }, [activeProfile, apiBase, chatKey, speakConfirm]);
 
   const handleHeardText = useCallback((rawTranscript: string) => {
@@ -101,7 +102,7 @@ export const VoiceAttackWindow: React.FC<{
     setLastStatus(`Heard: "${rawTranscript}"`);
     if (spoken.includes('rotate') || spoken.includes('pull done')) {
       const base = (apiBase || window.location.origin).replace(/\/$/, '');
-      void fetch(`${base}/api/ttt/config`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'rotate' }) });
+      void apiFetch(`${base}/api/ttt/config`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'rotate' }) });
       return;
     }
     if (spoken.includes('pause timer')) { void onSendAction?.('pause'); return; }

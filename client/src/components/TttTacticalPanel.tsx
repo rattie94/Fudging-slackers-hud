@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChaseTelemetry, TttPacelineRider } from '../types';
 import { readGlobalHudPrefs, useGlobalHudPrefs } from '../utils/panelTheme';
+import { apiFetch } from '../utils/apiClient';
 
 const e = React.createElement;
 
@@ -56,12 +57,12 @@ export const TttTacticalPanel: React.FC<{ telemetry: ChaseTelemetry; apiBase: st
   }, [voiceOn]);
 
   const postTtt = useCallback(async (body: Record<string, unknown>) => {
-    try { await fetch(`${base}/api/ttt/config`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); } catch {}
+    try { await apiFetch(`${base}/api/ttt/config`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); } catch {}
   }, [base]);
 
   const broadcastSync = useCallback(async (nextOrder = order, nextSit = sitIn, nextPull = pullSec, nextTgt = targetWkg, nextScw = scoringWheel) => {
     if (!netSync?.connected) return;
-    try { await fetch(`${base}/api/squad/room`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ callout: `TTT_SYNC:${JSON.stringify({ order: nextOrder, sit: nextSit, pull: nextPull, tgt: nextTgt, scw: nextScw })}` }) }); } catch {}
+    try { await apiFetch(`${base}/api/squad/room`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ callout: `TTT_SYNC:${JSON.stringify({ order: nextOrder, sit: nextSit, pull: nextPull, tgt: nextTgt, scw: nextScw })}` }) }); } catch {}
   }, [base, netSync?.connected, order, sitIn, pullSec, targetWkg, scoringWheel]);
 
   useEffect(() => {

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { apiFetch, getSavedPairToken, setSavedPairToken } from '../utils/apiClient';
 import {
   X,
   Wifi,
@@ -86,6 +87,8 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   const [eventFilter, setEventFilter] = useState('');
   const [logStatus, setLogStatus] = useState<ZwiftLogStatus | null>(null);
   const [customLogPath, setCustomLogPath] = useState('');
+  const [pairTokenInput, setPairTokenInput] = useState(() => getSavedPairToken());
+  const [pairTokenStatus, setPairTokenStatus] = useState<string | null>(null);
   const [relayStatus, setRelayStatus] = useState<ZwiftRelayStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -97,7 +100,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    void fetch(`${apiBase}/api/zwift/log`)
+    void apiFetch(`${apiBase}/api/zwift/log`)
       .then((r) => r.json())
       .then((d: ZwiftLogStatus) => {
         setLogStatus(d);
@@ -105,7 +108,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
       })
       .catch(() => {});
 
-    void fetch(`${apiBase}/api/settings`)
+    void apiFetch(`${apiBase}/api/settings`)
       .then((r) => r.json())
       .then((s: {
         zwiftAuth?: {
@@ -129,7 +132,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
       .catch(() => {});
 
     const fetchRelay = () => {
-      void fetch(`${apiBase}/api/zwift/relay`)
+      void apiFetch(`${apiBase}/api/zwift/relay`)
         .then((r) => r.json())
         .then((d: { relay?: ZwiftRelayStatus }) => {
           if (d.relay) setRelayStatus(d.relay);
@@ -145,7 +148,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   if (!open) return null;
 
   const loadEvents = async (prefixMsg?: string) => {
-    const evRes = await fetch(`${apiBase}/api/zwift/events`);
+    const evRes = await apiFetch(`${apiBase}/api/zwift/events`);
     const evJson = (await evRes.json()) as {
       success?: boolean;
       events?: ZwiftEventInfo[];
@@ -167,7 +170,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
     setLoading(true);
     setStatusMsg(null);
     try {
-      const res = await fetch(`${apiBase}/api/zwift/connect`, {
+      const res = await apiFetch(`${apiBase}/api/zwift/connect`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -206,7 +209,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   const handleSelectEvent = async (eventId: number) => {
     setLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/zwift/select-event`, {
+      const res = await apiFetch(`${apiBase}/api/zwift/select-event`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ eventId, chaserPen, targetPen }),
@@ -225,7 +228,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   const handleSimulatorMode = async () => {
     setLoading(true);
     try {
-      await fetch(`${apiBase}/api/source/simulator`, { method: 'POST' });
+      await apiFetch(`${apiBase}/api/source/simulator`, { method: 'POST' });
       setStatusMsg({ ok: true, text: 'Switched to built-in live race simulator.' });
       await onRefresh();
     } finally {
@@ -528,7 +531,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                           setLoading(true);
                           setStatusMsg(null);
                           try {
-                            const r = await fetch(`${apiBase}/api/zwift/connect-saved`, {
+                            const r = await apiFetch(`${apiBase}/api/zwift/connect-saved`, {
                               method: 'POST',
                             });
                             const d = (await r.json()) as { success?: boolean; error?: string };
@@ -551,7 +554,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                       <button
                         type="button"
                         onClick={async () => {
-                          await fetch(`${apiBase}/api/zwift/forget`, { method: 'POST' });
+                          await apiFetch(`${apiBase}/api/zwift/forget`, { method: 'POST' });
                           setHasSavedLogin(false);
                           setPassword('');
                           setMonitorPassword('');
@@ -729,7 +732,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                   <button
                     type="button"
                     onClick={async () => {
-                      const res = await fetch(`${apiBase}/api/zwift/log/start`, {
+                      const res = await apiFetch(`${apiBase}/api/zwift/log/start`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ path: customLogPath }),
@@ -766,6 +769,49 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                 <div><span className="text-sky-400">GET</span> &nbsp;http://localhost:1080/api/zwift/log</div>
                 <div><span className="text-amber-400">PATCH</span> http://localhost:1080/api/chase/config</div>
                 <div><span className="text-amber-400">POST</span> http://localhost:1080/api/zwift/ingest &nbsp;<span className="text-zinc-500">(push BLE / UDP telemetry)</span></div>
+              </div>
+              <div className="rounded border border-zinc-800 bg-[#141418] p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-300">
+                    Remote / Mobile LAN Pair Token
+                  </span>
+                  {pairTokenStatus && (
+                    <span className="text-[11px] text-emerald-400">{pairTokenStatus}</span>
+                  )}
+                </div>
+                <p className="text-[11px] text-zinc-400">
+                  Required when connecting from a remote browser or Android device over LAN.
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    type="password"
+                    value={pairTokenInput}
+                    onChange={(e) => setPairTokenInput(e.target.value)}
+                    placeholder="Paste LAN Pair Token from desktop Settings"
+                    className="flex-1 rounded border border-zinc-800 bg-[#0b0b0e] px-2.5 py-1.5 text-[11px] font-mono-tabular text-zinc-200 focus:border-pink-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSavedPairToken(pairTokenInput);
+                      setPairTokenStatus(pairTokenInput.trim() ? 'Saved' : 'Cleared');
+                    }}
+                    className="rounded bg-pink-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-pink-500"
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPairTokenInput('');
+                      setSavedPairToken('');
+                      setPairTokenStatus('Cleared');
+                    }}
+                    className="rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-[11px] font-medium text-zinc-200 hover:bg-zinc-700"
+                  >
+                    Clear
+                  </button>
+                </div>
               </div>
               <div className="text-[11px] text-zinc-500">
                 Active Source: <span className="text-zinc-200 font-medium">{telemetry.source}</span> — {telemetry.sourceLabel}

@@ -3,6 +3,7 @@ import { Pin, PinOff, RotateCcw } from 'lucide-react';
 import { THEME_PRESETS, type PanelTheme } from '../utils/panelTheme';
 
 export const FS_COLOR_SWATCHES = [
+  '#0e1015', // FS Charcoal
   '#120616', // FS Midnight
   '#240a30', // FS Deep Plum
   '#ff1f8e', // FS Hot Magenta

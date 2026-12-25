@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('electronOverlay', {
   isElectron: true,
   setAlwaysOnTop: (enabled: boolean) => ipcRenderer.invoke('overlay:setAlwaysOnTop', enabled),
+  getAlwaysOnTop: () => ipcRenderer.invoke('overlay:getAlwaysOnTop'),
   setOpacity: (opacity: number) => ipcRenderer.invoke('overlay:setOpacity', opacity),
   setCompact: (compact: boolean) => ipcRenderer.invoke('overlay:setCompact', compact),
   setClickThrough: (locked: boolean) => ipcRenderer.invoke('overlay:setClickThrough', locked),
@@ -30,8 +31,8 @@ contextBridge.exposeInMainWorld('electronOverlay', {
   resizeSelf: (width: number | null, height: number) =>
     ipcRenderer.invoke('overlay:resizeSelf', width, height),
   getSelfBounds: () => ipcRenderer.invoke('overlay:getSelfBounds'),
-  setSelfBounds: (bounds: { x: number; y: number; width: number; height: number }) =>
-    ipcRenderer.invoke('overlay:setSelfBounds', bounds),
+  setSelfBounds: (bounds: { x: number; y: number; width: number; height: number }, options?: { snap?: boolean }) =>
+    ipcRenderer.invoke('overlay:setSelfBounds', bounds, options),
   moveSelfBy: (dx: number, dy: number) => ipcRenderer.send('overlay:moveSelfBy', dx, dy),
   minimizeApp: () => ipcRenderer.send('overlay:minimize'),
   onClickThroughChanged: (cb: (locked: boolean) => void) => {
@@ -49,6 +50,16 @@ contextBridge.exposeInMainWorld('electronOverlay', {
     ipcRenderer.on('overlay:themeUpdated', handler);
     return () => ipcRenderer.removeListener('overlay:themeUpdated', handler);
   },
+  onAlwaysOnTopChanged: (cb: (enabled: boolean) => void) => {
+    const handler = (_evt: unknown, enabled: boolean) => cb(enabled);
+    ipcRenderer.on('overlay:alwaysOnTopChanged', handler);
+    return () => ipcRenderer.removeListener('overlay:alwaysOnTopChanged', handler);
+  },
+  onProfilesUpdated: (cb: () => void) => {
+    const handler = () => cb();
+    ipcRenderer.on('overlay:profilesUpdated', handler);
+    return () => ipcRenderer.removeListener('overlay:profilesUpdated', handler);
+  },
   onAudioMutedChanged: (cb: (muted: boolean) => void) => {
     const handler = (_evt: unknown, muted: boolean) => cb(muted);
     ipcRenderer.on('overlay:audioMutedChanged', handler);
@@ -64,6 +75,9 @@ contextBridge.exposeInMainWorld('electronOverlay', {
     ipcRenderer.on('overlay:panelClosed', handler);
     return () => ipcRenderer.removeListener('overlay:panelClosed', handler);
   },
+  getWsTicket: () => ipcRenderer.invoke('overlay:getWsTicket'),
+  apiRequest: (method: string, apiPath: string, body?: unknown) =>
+    ipcRenderer.invoke('overlay:apiRequest', method, apiPath, body),
   sendZwiftChat: (text: string, openChatKey = 'm') => ipcRenderer.invoke('overlay:sendZwiftChat', text, openChatKey),
   closeApp: () => ipcRenderer.send('overlay:close'),
 });

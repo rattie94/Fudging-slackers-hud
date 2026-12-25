@@ -192,6 +192,10 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
 
   const rawPower = telemetry.watching.state.power;
   const rawSpeed = telemetry.watching.state.speed;
+  const watchedId = telemetry.watching.id;
+  useEffect(() => {
+    powerHistoryRef.current = [];
+  }, [watchedId]);
   useEffect(() => {
     if (rawPower === 0 && rawSpeed === 0) {
       powerHistoryRef.current = [];
@@ -199,7 +203,7 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
     }
     const buf = [...powerHistoryRef.current, rawPower].slice(-5);
     powerHistoryRef.current = buf;
-  }, [rawPower, rawSpeed, telemetry.timestamp]);
+  }, [rawPower, rawSpeed, telemetry.timestamp, watchedId]);
 
   const smoothedPower = useMemo(() => {
     if (rawPower === 0 && rawSpeed === 0) return 0;
@@ -208,15 +212,18 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
     }
     const sum = powerHistoryRef.current.reduce((a, b) => a + b, 0);
     return Math.round(sum / powerHistoryRef.current.length);
-  }, [rawPower, rawSpeed, settings.powerSmooth5s, telemetry.timestamp]);
+  }, [rawPower, rawSpeed, settings.powerSmooth5s, telemetry.timestamp, watchedId]);
 
-  const weightKg = telemetry.watching.weightKg || telemetry.config.riderWeightKg || 75;
-  const wkg = Number((smoothedPower / weightKg).toFixed(2));
+  const weightKg =
+    telemetry.watching.weightKg && telemetry.watching.weightKg > 0
+      ? telemetry.watching.weightKg
+      : null;
+  const wkg = weightKg ? Number((smoothedPower / weightKg).toFixed(2)) : null;
   const avgPowerW = Math.max(0, Math.round(telemetry.tactical?.avgPowerW ?? 0));
-  const avgWkg = weightKg > 0 && avgPowerW > 0 ? Number((avgPowerW / weightKg).toFixed(2)) : 0;
+  const avgWkg = weightKg && avgPowerW > 0 ? Number((avgPowerW / weightKg).toFixed(2)) : null;
   const draftPct = Math.min(45, Math.max(0, Math.round(telemetry.watching.state.draft)));
   const draftWatts = Math.round((smoothedPower * draftPct) / Math.max(1, 100 - draftPct));
-  const draftWkg = Number((draftWatts / weightKg).toFixed(2));
+  const draftWkg = weightKg ? Number((draftWatts / weightKg).toFixed(2)) : null;
 
   const update = <K extends keyof LiveDataSettings>(key: K, val: LiveDataSettings[K]) => {
     setSettings((s) => ({ ...s, [key]: val }));
@@ -264,7 +271,7 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
     settings.showPowerWkg && {
       key: 'wkg',
       label: 'W/KG',
-      value: wkg.toFixed(2),
+      value: wkg !== null ? wkg.toFixed(2) : '—',
       unit: 'W/KG',
       color: 'text-pink-400',
       border: 'border-pink-500/45',
@@ -273,7 +280,7 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
     settings.showAvgWkg && {
       key: 'avgWkg',
       label: 'AVG W/KG',
-      value: avgWkg.toFixed(2),
+      value: avgWkg !== null ? avgWkg.toFixed(2) : '—',
       unit: 'W/KG',
       color: 'text-cyan-300',
       border: 'border-cyan-400/45',
@@ -356,7 +363,7 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
     settings.showDraftWkg && {
       key: 'draftWkg',
       label: 'DRAFT W/KG',
-      value: draftWkg.toFixed(2),
+      value: draftWkg !== null ? draftWkg.toFixed(2) : '—',
       unit: 'W/KG',
       color: 'text-emerald-300',
       border: 'border-emerald-400/35',

@@ -146,6 +146,83 @@ export interface NextSegmentCountdown {
   countdownSec: number | null;
 }
 
+export type SegmentTimingPrecision = 'interpolated' | 'sample';
+
+export interface GhostComparison {
+  pbElapsedMs: number;
+  pbElapsedAtProgressMs: number;
+  deltaMs: number;
+  status: 'AHEAD' | 'BEHIND' | 'ON_PACE';
+  estimatedFinishMs: number;
+  precision: 'curve' | 'linear_fallback';
+  progressPct: number;
+}
+
+export interface ActiveSegmentEffort {
+  segmentKey: string;
+  slug: string;
+  name: string;
+  type: 'sprint' | 'climb' | 'segment';
+  state: 'APPROACHING' | 'IN_SEGMENT';
+  riderId: number;
+  routeId: number;
+  routeName: string;
+  worldId: number;
+  lapNumber: number;
+  lengthM: number;
+  distanceToStartM: number;
+  distanceRemainingM: number | null;
+  elapsedMs: number;
+  estFinishMs: number | null;
+  startedAtIso: string | null;
+  avgPowerW: number;
+  maxPowerW: number;
+  avgWkg: number;
+  avgSpeedKmh: number;
+  maxSpeedKmh: number;
+  avgHr: number | null;
+  maxHr: number | null;
+  avgCadence: number | null;
+  sampleCount: number;
+  startPrecision: SegmentTimingPrecision | null;
+  ghost?: GhostComparison | null;
+  ghostStatus?: 'loading' | 'no_pb' | 'ready';
+}
+
+export interface CompletedSegmentResult {
+  attemptId: string;
+  segmentKey: string;
+  slug: string;
+  name: string;
+  type: 'sprint' | 'climb' | 'segment';
+  status: 'COMPLETED' | 'ABORTED';
+  abortReason?: string;
+  riderId: number;
+  riderName: string;
+  routeId: number;
+  routeName: string;
+  worldId: number;
+  lapNumber: number;
+  lengthM: number;
+  startedAtIso: string;
+  finishedAtIso: string;
+  elapsedMs: number;
+  avgPowerW: number;
+  maxPowerW: number;
+  avgWkg: number;
+  avgSpeedKmh: number;
+  maxSpeedKmh: number;
+  avgHr: number | null;
+  maxHr: number | null;
+  avgCadence: number | null;
+  sampleCount: number;
+  startPrecision: SegmentTimingPrecision;
+  finishPrecision: SegmentTimingPrecision;
+  isPb?: boolean;
+  prevPbMs?: number | null;
+  deltaVsPrevPbMs?: number | null;
+}
+
 export interface RouteElevationPoint {
   km: number;
   alt: number;
@@ -171,6 +248,8 @@ export interface RouteTelemetry {
   segments: RouteSegmentInfo[];
   nextSprint: NextSegmentCountdown | null;
   nextClimb: NextSegmentCountdown | null;
+  activeEfforts?: ActiveSegmentEffort[];
+  lastCompletedSegment?: CompletedSegmentResult | null;
 }
 
 export interface TacticalAlert {

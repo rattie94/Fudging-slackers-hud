@@ -2,7 +2,23 @@
 
 :root {
   color-scheme: dark;
-  --hud-focus: #f5b700;
+  --hud-focus: #ff1f8e;
+
+  /* Fudging Slackers Charcoal + Pink & Orange Design Tokens */
+  --fs-bg-base: #0e1015;
+  --fs-bg-elevated: #161922;
+  --fs-bg-control: #1e222d;
+  --fs-border-subtle: rgba(255, 255, 255, 0.09);
+  --fs-border-brand: rgba(255, 31, 142, 0.45);
+  --fs-pink: #ff1f8e;
+  --fs-pink-soft: #ec4899;
+  --fs-orange: #f97316;
+  --fs-orange-soft: rgba(249, 115, 22, 0.16);
+  --fs-text-primary: #f4f4f5;
+  --fs-text-secondary: #a1a1aa;
+  --fs-text-muted: #71717a;
+  --fs-status-ok: #22c55e;
+  --fs-status-danger: #ef4444;
 }
 
 @layer base {

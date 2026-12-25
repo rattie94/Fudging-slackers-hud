@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChaseConfig, ChaseTelemetry } from '../types';
+import { apiFetch, buildAuthenticatedWsUrl } from '../utils/apiClient';
+import {
+  clearNearbyGraceState,
+  createNearbyGraceState,
+  pruneExpiredNearbyGrace,
+  reconcileNearbyWithGrace,
+  type NearbyGraceState,
+} from '../utils/nearbyGrace';
 
 const SERVER_URL_STORAGE_KEY = 'fshud-server-url-v1';
 
@@ -44,6 +52,41 @@ export function useChaseSocket() {
   const [error, setError] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectRef = useRef<number | null>(null);
+  const diagEnabledRef = useRef(false);
+  const diagLastSentRef = useRef(0);
+  const diagPrevCountRef = useRef<number | null>(null);
+  const graceStateRef = useRef<NearbyGraceState>(createNearbyGraceState());
+  const [hasRetainedGrace, setHasRetainedGrace] = useState(false);
+
+  const applyNearbyGrace = useCallback((data: ChaseTelemetry, connected = true): ChaseTelemetry => {
+    const result = reconcileNearbyWithGrace(
+      graceStateRef.current,
+      data.nearby ?? [],
+      data.watching?.id ?? null,
+      Date.now(),
+      connected
+    );
+    setHasRetainedGrace(result.hasRetained);
+    return {
+      ...data,
+      nearby: result.riders,
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hasRetainedGrace) return;
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setTelemetry((cur) => {
+        if (!cur) return cur;
+        const pruned = pruneExpiredNearbyGrace(graceStateRef.current, cur.nearby ?? [], now);
+        if (!pruned.hasRetained) setHasRetainedGrace(false);
+        if (!pruned.changed) return cur;
+        return { ...cur, nearby: pruned.riders };
+      });
+    }, 400);
+    return () => window.clearInterval(timer);
+  }, [hasRetainedGrace]);
 
   const setCustomServerUrl = useCallback((rawUrl: string) => {
     const normalized = normalizeServerBase(rawUrl);
@@ -56,6 +99,8 @@ export function useChaseSocket() {
     } catch {
       // ignore
     }
+    clearNearbyGraceState(graceStateRef.current);
+    setHasRetainedGrace(false);
     setTelemetry(null);
     setError(null);
     setServerBase(normalized);
@@ -63,10 +108,10 @@ export function useChaseSocket() {
 
   const fetchSnapshot = useCallback(async () => {
     try {
-      const res = await fetch(`${serverBase}/api/chase`);
+      const res = await apiFetch(`${serverBase}/api/chase`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as ChaseTelemetry;
-      setTelemetry(data);
+      setTelemetry(applyNearbyGrace(data, true));
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'API unreachable');
@@ -79,8 +124,10 @@ export function useChaseSocket() {
 
     const connect = () => {
       if (!active) return;
-      const ws = new WebSocket(buildWsUrl(serverBase));
-      wsRef.current = ws;
+      void buildAuthenticatedWsUrl(serverBase).then((wsUrl) => {
+        if (!active) return;
+        const ws = new WebSocket(wsUrl);
+        wsRef.current = ws;
 
       ws.onopen = () => {
         if (!active) return;
@@ -101,10 +148,37 @@ export function useChaseSocket() {
           const msg = JSON.parse(evt.data as string) as {
             type?: string;
             event?: string;
-            data?: ChaseTelemetry;
+            data?: ChaseTelemetry & { diagNearby?: boolean };
           };
+          if (msg.type === 'response' && msg.data?.diagNearby === true) {
+            diagEnabledRef.current = true;
+          }
           if (msg.type === 'event' && msg.event === 'chase' && msg.data) {
-            setTelemetry(msg.data);
+            setTelemetry(applyNearbyGrace(msg.data, true));
+            if (diagEnabledRef.current && ws.readyState === WebSocket.OPEN) {
+              const nowMs = Date.now();
+              const nextCount = msg.data.nearby?.length ?? 0;
+              const prevCount = diagPrevCountRef.current;
+              diagPrevCountRef.current = nextCount;
+              const isDrop =
+                (prevCount !== null && prevCount - nextCount >= 3) ||
+                (prevCount !== null && prevCount > 0 && nextCount === 0);
+              if (isDrop || nowMs - diagLastSentRef.current >= 2000) {
+                diagLastSentRef.current = nowMs;
+                ws.send(
+                  JSON.stringify({
+                    type: 'diag_client',
+                    data: {
+                      clientTs: nowMs,
+                      nearbyCount: nextCount,
+                      watchingId: msg.data.watching?.id ?? null,
+                      riderIds: (msg.data.nearby ?? []).slice(0, 25).map((r) => r.athleteId),
+                      isDrop,
+                    },
+                  })
+                );
+              }
+            }
           }
         } catch {
           // ignore invalid frame
@@ -114,12 +188,28 @@ export function useChaseSocket() {
       ws.onclose = () => {
         if (!active) return;
         setWsConnected(false);
+        setHasRetainedGrace(false);
+        setTelemetry((cur) => {
+          if (!cur) {
+            clearNearbyGraceState(graceStateRef.current);
+            return cur;
+          }
+          const pruned = pruneExpiredNearbyGrace(
+            graceStateRef.current,
+            cur.nearby ?? [],
+            Date.now(),
+            -1
+          );
+          clearNearbyGraceState(graceStateRef.current);
+          return pruned.changed ? { ...cur, nearby: pruned.riders } : cur;
+        });
         reconnectRef.current = window.setTimeout(connect, 2000);
       };
 
       ws.onerror = () => {
         ws.close();
       };
+      });
     };
 
     connect();
@@ -129,18 +219,18 @@ export function useChaseSocket() {
       if (reconnectRef.current) window.clearTimeout(reconnectRef.current);
       wsRef.current?.close();
     };
-  }, [fetchSnapshot, serverBase]);
+  }, [applyNearbyGrace, fetchSnapshot, serverBase]);
 
   const updateConfig = useCallback(
     async (patch: Partial<ChaseConfig>) => {
-      const res = await fetch(`${serverBase}/api/chase/config`, {
+      const res = await apiFetch(`${serverBase}/api/chase/config`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
       });
       if (res.ok) {
         const data = (await res.json()) as ChaseTelemetry;
-        setTelemetry(data);
+        setTelemetry(applyNearbyGrace(data, true));
       }
     },
     [serverBase]
@@ -148,14 +238,14 @@ export function useChaseSocket() {
 
   const sendAction = useCallback(
     async (action: 'nudge' | 'pause' | 'resume' | 'togglePause' | 'reset', deltaSec?: number) => {
-      const res = await fetch(`${serverBase}/api/chase/action`, {
+      const res = await apiFetch(`${serverBase}/api/chase/action`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, deltaSec }),
       });
       if (res.ok) {
         const data = (await res.json()) as ChaseTelemetry;
-        setTelemetry(data);
+        setTelemetry(applyNearbyGrace(data, true));
       }
     },
     [serverBase]
@@ -170,14 +260,14 @@ export function useChaseSocket() {
       deficitDeltaSec?: number;
       deficitSec?: number;
     }) => {
-      const res = await fetch(`${serverBase}/api/chase/matchup`, {
+      const res = await apiFetch(`${serverBase}/api/chase/matchup`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
       });
       if (res.ok) {
         const data = (await res.json()) as ChaseTelemetry;
-        setTelemetry(data);
+        setTelemetry(applyNearbyGrace(data, true));
       }
     },
     [serverBase]
@@ -185,7 +275,7 @@ export function useChaseSocket() {
 
   const addRosterRider = useCallback(
     async (zwiftId: number | string, pen = 'C', name?: string) => {
-      const res = await fetch(`${serverBase}/api/roster/add`, {
+      const res = await apiFetch(`${serverBase}/api/roster/add`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ zwiftId, pen, name }),
@@ -198,7 +288,7 @@ export function useChaseSocket() {
       if (!res.ok) {
         return { ok: false, error: json.error || 'Failed to add rider' };
       }
-      if (json.telemetry) setTelemetry(json.telemetry);
+      if (json.telemetry) setTelemetry(applyNearbyGrace(json.telemetry, true));
       return { ok: true };
     },
     [serverBase]
@@ -206,14 +296,14 @@ export function useChaseSocket() {
 
   const updateRosterPen = useCallback(
     async (id: number, pen: string) => {
-      const res = await fetch(`${serverBase}/api/roster/${id}`, {
+      const res = await apiFetch(`${serverBase}/api/roster/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pen }),
       });
       if (res.ok) {
         const json = (await res.json()) as { telemetry?: ChaseTelemetry };
-        if (json.telemetry) setTelemetry(json.telemetry);
+        if (json.telemetry) setTelemetry(applyNearbyGrace(json.telemetry, true));
       }
     },
     [serverBase]
@@ -221,12 +311,12 @@ export function useChaseSocket() {
 
   const removeRosterRider = useCallback(
     async (id: number) => {
-      const res = await fetch(`${serverBase}/api/roster/${id}`, {
+      const res = await apiFetch(`${serverBase}/api/roster/${id}`, {
         method: 'DELETE',
       });
       if (res.ok) {
         const json = (await res.json()) as { telemetry?: ChaseTelemetry };
-        if (json.telemetry) setTelemetry(json.telemetry);
+        if (json.telemetry) setTelemetry(applyNearbyGrace(json.telemetry, true));
       }
     },
     [serverBase]
@@ -234,14 +324,14 @@ export function useChaseSocket() {
 
   const setWatchTarget = useCallback(
     async (target: 'auto' | 'self' | number) => {
-      const res = await fetch(`${serverBase}/api/zwift/watch`, {
+      const res = await apiFetch(`${serverBase}/api/zwift/watch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ target }),
       });
       if (res.ok) {
         const json = (await res.json()) as { telemetry?: ChaseTelemetry };
-        if (json.telemetry) setTelemetry(json.telemetry);
+        if (json.telemetry) setTelemetry(applyNearbyGrace(json.telemetry, true));
       }
     },
     [serverBase]
@@ -249,11 +339,11 @@ export function useChaseSocket() {
 
   const forceRefresh = useCallback(async () => {
     try {
-      const res = await fetch(`${serverBase}/api/zwift/refresh`, { method: 'POST' });
+      const res = await apiFetch(`${serverBase}/api/zwift/refresh`, { method: 'POST' });
       if (res.ok) {
         const json = (await res.json()) as { telemetry?: ChaseTelemetry };
         if (json.telemetry) {
-          setTelemetry(json.telemetry);
+          setTelemetry(applyNearbyGrace(json.telemetry, true));
           setError(null);
           return;
         }

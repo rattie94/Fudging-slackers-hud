@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react';
+import { ALL_THEME_PANEL_KEYS } from '../../../shared/panelRegistry';
+
+export { ALL_THEME_PANEL_KEYS };
 
 export interface PanelTheme {
   bgColor: string;
@@ -33,23 +36,15 @@ export interface ThemePreset {
   textColor: string;
 }
 
-export const ALL_THEME_PANEL_KEYS = [
-  'maindock',
-  'chasecards',
-  'chasehud',
-  'livedata',
-  'packradar',
-  'routecard',
-  'vs',
-  'route',
-  'nearby',
-  'groups',
-  'map',
-  'chat',
-  'ttt',
-] as const;
-
 export const THEME_PRESETS: ThemePreset[] = [
+  {
+    id: 'fs-charcoal',
+    name: 'FS Charcoal (Club)',
+    bgColor: '#0e1015',
+    borderColor: '#ff1f8e',
+    accentColor: '#f97316',
+    textColor: '#f4f4f5',
+  },
   {
     id: 'fs-neon',
     name: 'FS Signature',

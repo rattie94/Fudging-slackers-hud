@@ -1,3 +1,5 @@
+import type { PluginManifestV2 } from '../../../shared/pluginManifest';
+
 export interface InstalledHudMod {
   manifestVersion: number;
   id: string;
@@ -174,4 +176,104 @@ export function toggleModInDockPanel(modId: string): void {
       : m
   );
   saveInstalledMods(mods);
+}
+
+export interface VirtualPluginDescriptor {
+  source: 'builtin-v1-compat';
+  isBuiltinCompat: true;
+  legacyModId: string;
+  legacyPanelId: string;
+  enabled: boolean;
+  inDockPanel: boolean;
+  installedAt: number;
+  manifest: PluginManifestV2;
+}
+
+const V1_BUILTIN_PANEL_MAP: Record<string, string> = {
+  'beacon-chat': 'voice',
+  'voiceattack-quickchat': 'voice',
+  'bike-wheel-advisor': 'bikeadvisor',
+  'kickr-gear-overview': 'gears',
+  'workout-interval-power': 'workout',
+};
+
+/**
+ * Adapts a legacy manifestVersion: 1 mod entry into a virtual Manifest v2 descriptor
+ * without mutating localStorage, migrating user data, or changing built-in React routing.
+ */
+export function adaptV1ModToV2(rawMod: InstalledHudMod | Record<string, unknown>): VirtualPluginDescriptor | null {
+  if (!rawMod || typeof rawMod !== 'object') return null;
+  const mod = rawMod as Partial<InstalledHudMod> & Record<string, unknown>;
+  if (typeof mod.id !== 'string' || !mod.id.trim()) return null;
+
+  const normalizedId = mod.id === 'voiceattack-quickchat' ? 'beacon-chat' : mod.id.trim();
+  const legacyPanelId =
+    typeof mod.panelId === 'string' && mod.panelId.trim()
+      ? mod.panelId.trim()
+      : V1_BUILTIN_PANEL_MAP[normalizedId] || '';
+  if (!legacyPanelId) return null;
+
+  const name =
+    normalizedId === 'beacon-chat'
+      ? 'Beacon Chat'
+      : typeof mod.name === 'string' && mod.name.trim()
+        ? mod.name.trim()
+        : normalizedId;
+  const description =
+    typeof mod.description === 'string' && mod.description.trim()
+      ? mod.description.trim()
+      : `${name} (built-in v1 compatibility module)`;
+  const version = typeof mod.version === 'string' && mod.version.trim() ? mod.version.trim() : '1.0.0';
+  const author = typeof mod.author === 'string' && mod.author.trim() ? mod.author.trim() : 'Fudging Slackers';
+
+  const manifest: PluginManifestV2 = {
+    manifestVersion: 2,
+    id: normalizedId,
+    name,
+    description,
+    version,
+    apiVersion: '^2.0.0',
+    author,
+    tier: 'declarative',
+    platforms: ['windows', 'macos', 'linux', 'android', 'web'],
+    permissions: [],
+    panels: [
+      {
+        id: legacyPanelId,
+        title: name,
+        dockLabel: name,
+        category: 'Mod',
+        entry: 'builtin-compat.json',
+        defaults: {
+          title: name,
+          width: 480,
+          height: 360,
+          minW: 280,
+          minH: 180,
+        },
+      },
+    ],
+    settings: [],
+  };
+
+  return {
+    source: 'builtin-v1-compat',
+    isBuiltinCompat: true,
+    legacyModId: normalizedId,
+    legacyPanelId,
+    enabled: Boolean(mod.enabled),
+    inDockPanel: mod.inDockPanel !== false,
+    installedAt: typeof mod.installedAt === 'number' ? mod.installedAt : 0,
+    manifest,
+  };
+}
+
+export function loadAdaptedV1Mods(): VirtualPluginDescriptor[] {
+  const rawMods = loadInstalledMods();
+  const adapted: VirtualPluginDescriptor[] = [];
+  for (const mod of rawMods) {
+    const desc = adaptV1ModToV2(mod);
+    if (desc) adapted.push(desc);
+  }
+  return adapted;
 }

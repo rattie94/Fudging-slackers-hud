@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { apiFetch } from '../utils/apiClient';
 
 const CYCLING_POWER_SERVICE = 0x1818;
 const CYCLING_POWER_MEASUREMENT = 0x2a63;
@@ -98,7 +99,7 @@ export function useBleTrainer(apiBase: string) {
   const pushIngest = useCallback(
     async (powerW?: number, speedKmh?: number) => {
       try {
-        await fetch(`${apiBase}/api/zwift/ingest`, {
+        await apiFetch(`${apiBase}/api/zwift/ingest`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

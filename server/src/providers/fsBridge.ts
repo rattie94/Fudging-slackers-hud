@@ -1,5 +1,6 @@
 import WebSocket from 'ws';
 import type { ChaseEngine } from '../chase/engine.js';
+import { nearbyDiag } from '../diag/nearbyDiag.js';
 import type { FsGroup, FsNearbyRider } from '../types.js';
 
 /**
@@ -153,6 +154,7 @@ export class FudgingSlackersBridgeProvider {
         .sort((a, b) => a.gapSec - b.gapSec);
 
       if (mapped.length > 0) {
+        nearbyDiag.record('fs_bridge_set_nearby', { count: mapped.length });
         this.engine.setNearby(mapped);
         this.onBroadcast();
       }

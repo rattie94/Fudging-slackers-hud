@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Flag, Mountain, Palette, Pin, PinOff, RefreshCw, X } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
@@ -10,6 +10,12 @@ import {
   useGlobalHudPrefs,
   usePanelTheme,
 } from '../utils/panelTheme';
+import {
+  buildActiveGhostDisplay,
+  buildCompletedSegmentViewModel,
+  selectActiveGhostEffort,
+  shouldTriggerPbCelebration,
+} from '../utils/ghostDisplay';
 
 interface RouteSidebarWindowProps {
   telemetry: ChaseTelemetry;
@@ -82,6 +88,37 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
   const displayedClimbingM = rt.climbingM > 0 ? rt.climbingM : Math.round(rt.currentAltM ?? 0);
   const displayedRouteElevationM = routeTotalGainM > 0 ? routeTotalGainM : rt.climbingM;
   const nextSeg = rt.nextSprint?.inSegment ? rt.nextSprint : rt.nextClimb?.inSegment ? rt.nextClimb : rt.nextSprint && rt.nextClimb ? (rt.nextSprint.distanceToStartM <= rt.nextClimb.distanceToStartM ? rt.nextSprint : rt.nextClimb) : (rt.nextSprint ?? rt.nextClimb);
+  const activeGhostEffort = useMemo(
+    () => selectActiveGhostEffort(rt.activeEfforts, w?.id, nextSeg?.name ?? null),
+    [rt.activeEfforts, w?.id, nextSeg?.name]
+  );
+  const activeGhostDisplay = useMemo(
+    () => buildActiveGhostDisplay(activeGhostEffort),
+    [activeGhostEffort]
+  );
+  const completedSegmentVm = useMemo(
+    () => buildCompletedSegmentViewModel(rt.lastCompletedSegment, w?.id),
+    [rt.lastCompletedSegment, w?.id]
+  );
+  const lastCelebratedAttemptIdRef = useRef<string | null>(null);
+  const [celebratingAttemptId, setCelebratingAttemptId] = useState<string | null>(null);
+
+  useEffect(() => {
+    lastCelebratedAttemptIdRef.current = null;
+    setCelebratingAttemptId(null);
+  }, [w?.id]);
+
+  useEffect(() => {
+    if (!completedSegmentVm) return;
+    if (shouldTriggerPbCelebration(lastCelebratedAttemptIdRef.current, completedSegmentVm)) {
+      lastCelebratedAttemptIdRef.current = completedSegmentVm.attemptId;
+      setCelebratingAttemptId(completedSegmentVm.attemptId);
+      const timer = window.setTimeout(() => {
+        setCelebratingAttemptId((curr) => (curr === completedSegmentVm.attemptId ? null : curr));
+      }, 4500);
+      return () => window.clearTimeout(timer);
+    }
+  }, [completedSegmentVm]);
   const noBg = theme.bgOpacity <= 1;
   const cardBg = noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity);
   const headerBarBg = noBg
@@ -312,6 +349,105 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
             <div className="text-center text-white/65 py-1">
               {rt.worldName} · Grade{' '}
               {rt.gradePct >= 0 ? `+${Math.round(rt.gradePct)}%` : `${Math.round(rt.gradePct)}%`}
+            </div>
+          )}
+          {activeGhostDisplay?.kind === 'ready' && (
+            <div className="mt-2 rounded border border-pink-500/40 bg-black/30 p-2 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-black uppercase tracking-wider text-pink-300 truncate">
+                  Live Ghost · {activeGhostDisplay.vm.segmentName}
+                </span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider shrink-0 ${
+                    activeGhostDisplay.vm.isLinearFallback
+                      ? 'bg-orange-500/20 text-orange-300 border border-orange-400/35'
+                      : 'bg-pink-500/20 text-pink-200 border border-pink-400/35'
+                  }`}
+                >
+                  {activeGhostDisplay.vm.isLinearFallback ? '~Linear Est' : 'Curve'}
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span
+                  className={`font-mono-tabular text-base font-black ${
+                    activeGhostDisplay.vm.status === 'AHEAD'
+                      ? 'text-emerald-400'
+                      : activeGhostDisplay.vm.status === 'BEHIND'
+                        ? 'text-orange-400'
+                        : 'text-pink-300'
+                  }`}
+                >
+                  {activeGhostDisplay.vm.deltaLabel}
+                </span>
+                <span className="text-[10px] font-black uppercase tracking-wider text-zinc-200">
+                  {activeGhostDisplay.vm.statusLabel} · {activeGhostDisplay.vm.progressPctLabel}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1 text-[10px] text-pink-100/80 font-mono-tabular">
+                <div>
+                  <div className="text-[9px] uppercase text-pink-100/55">Elapsed</div>
+                  <div className="font-bold text-white">{activeGhostDisplay.vm.elapsedLabel}</div>
+                </div>
+                <div>
+                  <div className="text-[9px] uppercase text-pink-100/55">PB @ Prog</div>
+                  <div className="font-bold text-white">{activeGhostDisplay.vm.pbAtProgressLabel}</div>
+                </div>
+                <div>
+                  <div className="text-[9px] uppercase text-pink-100/55">Est Finish</div>
+                  <div className="font-bold text-white">{activeGhostDisplay.vm.estFinishLabel}</div>
+                </div>
+              </div>
+            </div>
+          )}
+          {activeGhostDisplay?.kind === 'loading' && (
+            <div className="mt-2 rounded border border-white/15 bg-black/25 px-2.5 py-1.5 flex items-center justify-between text-[11px] text-zinc-300">
+              <span className="text-[10px] font-black uppercase tracking-wider text-pink-300">
+                Live Ghost · {activeGhostDisplay.segmentName}
+              </span>
+              <span>Loading PB…</span>
+            </div>
+          )}
+          {activeGhostDisplay?.kind === 'no_pb' && (
+            <div className="mt-2 rounded border border-white/15 bg-black/25 px-2.5 py-1.5 flex items-center justify-between text-[11px] text-zinc-400">
+              <span className="text-[10px] font-black uppercase tracking-wider text-pink-300/80">
+                Live Ghost · {activeGhostDisplay.segmentName}
+              </span>
+              <span>No PB available</span>
+            </div>
+          )}
+          {completedSegmentVm && (
+            <div
+              className={`mt-2 rounded border p-2 space-y-0.5 ${
+                completedSegmentVm.isNewPb
+                  ? 'border-pink-400/70 bg-gradient-to-r from-pink-500/20 to-orange-500/20'
+                  : 'border-white/15 bg-black/25'
+              } ${
+                completedSegmentVm.isNewPb &&
+                celebratingAttemptId === completedSegmentVm.attemptId
+                  ? 'animate-pulse ring-1 ring-orange-400/70'
+                  : ''
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-pink-100/80 truncate">
+                  {completedSegmentVm.segmentName}
+                </span>
+                {completedSegmentVm.isNewPb && (
+                  <span className="rounded bg-gradient-to-r from-pink-500 to-orange-500 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shrink-0">
+                    NEW PB!
+                  </span>
+                )}
+              </div>
+              <div className="flex items-baseline justify-between gap-2 font-mono-tabular">
+                <span className="text-sm font-black text-white">
+                  {completedSegmentVm.elapsedLabel}
+                </span>
+                {completedSegmentVm.prevPbLabel && completedSegmentVm.deltaLabel && (
+                  <span className="text-[10px] text-pink-100/75">
+                    Prev PB {completedSegmentVm.prevPbLabel} ({completedSegmentVm.deltaLabel})
+                  </span>
+                )}
+              </div>
             </div>
           )}
         </div>

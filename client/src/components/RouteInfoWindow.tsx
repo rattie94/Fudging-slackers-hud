@@ -4,6 +4,18 @@ import type { ChaseTelemetry, RouteElevationPoint, RouteSegmentInfo } from '../t
 import { ColorPaletteInput, PanelAppearanceBar } from './PanelAppearanceBar';
 import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
 import { hexToRgba, isObsBroadcastMode, useGlobalHudPrefs, usePanelTheme } from '../utils/panelTheme';
+import { apiFetch } from '../utils/apiClient';
+import {
+  buildActiveGhostDisplay,
+  buildCompletedSegmentViewModel,
+  selectActiveGhostEffort,
+  shouldTriggerPbCelebration,
+} from '../utils/ghostDisplay';
+import {
+  DEFAULT_SPRINT_WARNING_DISTANCE_M,
+  SPRINT_WARNING_OPTIONS_M,
+  shouldShowUpcomingSprint,
+} from '../utils/sprintVisibility';
 import { ZWIFT_POWERUPS, ZwiftPowerUpBadge, type ZwiftPowerUpId } from './ZwiftPowerUps';
 import {
   DEFAULT_PIN_SETTINGS,
@@ -33,6 +45,7 @@ export interface ElevationSettings {
   minSegmentLength: number;
   nextSegmentData: boolean;
   nextSegmentAutoHideM: number;
+  sprintWarningDistanceM: number;
   showRouteBannerWhenIdle: boolean;
   includeDistanceToEnd: boolean;
   showEventPowerups: boolean;
@@ -93,6 +106,7 @@ export const DEFAULT_ELEVATION_SETTINGS: ElevationSettings = {
   minSegmentLength: 50,
   nextSegmentData: true,
   nextSegmentAutoHideM: 1500,
+  sprintWarningDistanceM: DEFAULT_SPRINT_WARNING_DISTANCE_M,
   showRouteBannerWhenIdle: false,
   includeDistanceToEnd: true,
   showEventPowerups: true,
@@ -333,7 +347,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
     let cancelled = false;
     void (async () => {
       try {
-        const res = await fetch(`${resolvedApiBase}/api/routes`);
+        const res = await apiFetch(`${resolvedApiBase}/api/routes`);
         if (!res.ok) return;
         const data = (await res.json()) as {
           routes?: ZwiftRouteOption[];
@@ -356,7 +370,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const selectZwiftRoute = async (payload: { id?: number; name?: string; auto?: boolean }) => {
     setRouteBusy(true);
     try {
-      const res = await fetch(`${resolvedApiBase}/api/route/select`, {
+      const res = await apiFetch(`${resolvedApiBase}/api/route/select`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -376,7 +390,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const nudgeRoutePos = async (payload: { deltaKm?: number; resetPhase?: boolean }) => {
     setRouteBusy(true);
     try {
-      const res = await fetch(`${resolvedApiBase}/api/route/nudge`, {
+      const res = await apiFetch(`${resolvedApiBase}/api/route/nudge`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -393,7 +407,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const saveEditedSegments = async (nextSegments: RouteSegmentInfo[] | null, reset = false) => {
     setSprintBusy(true);
     try {
-      await fetch(`${resolvedApiBase}/api/route/segments`, {
+      await apiFetch(`${resolvedApiBase}/api/route/segments`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(reset ? { reset: true } : { segments: nextSegments }),
@@ -432,7 +446,9 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
         ];
 
   const riddenKm = Math.min(rawTotalKm, Math.max(0, route.riddenKm));
-  const sprint = route.nextSprint;
+  const sprint = shouldShowUpcomingSprint(route.nextSprint, settings.sprintWarningDistanceM)
+    ? route.nextSprint
+    : null;
   const climb = route.nextClimb;
   const activeTarget =
     sprint?.inSegment
@@ -918,6 +934,47 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
     }
   }
 
+  const activeGhostEffort = useMemo(
+    () =>
+      selectActiveGhostEffort(
+        telemetry.route.activeEfforts,
+        telemetry.watching?.id,
+        activeTarget?.name ?? null
+      ),
+    [telemetry.route.activeEfforts, telemetry.watching?.id, activeTarget?.name]
+  );
+  const activeGhostDisplay = useMemo(
+    () => buildActiveGhostDisplay(activeGhostEffort),
+    [activeGhostEffort]
+  );
+  const completedSegmentVm = useMemo(
+    () =>
+      buildCompletedSegmentViewModel(
+        telemetry.route.lastCompletedSegment,
+        telemetry.watching?.id
+      ),
+    [telemetry.route.lastCompletedSegment, telemetry.watching?.id]
+  );
+  const lastCelebratedAttemptIdRef = useRef<string | null>(null);
+  const [celebratingAttemptId, setCelebratingAttemptId] = useState<string | null>(null);
+
+  useEffect(() => {
+    lastCelebratedAttemptIdRef.current = null;
+    setCelebratingAttemptId(null);
+  }, [telemetry.watching?.id]);
+
+  useEffect(() => {
+    if (!completedSegmentVm) return;
+    if (shouldTriggerPbCelebration(lastCelebratedAttemptIdRef.current, completedSegmentVm)) {
+      lastCelebratedAttemptIdRef.current = completedSegmentVm.attemptId;
+      setCelebratingAttemptId(completedSegmentVm.attemptId);
+      const timer = window.setTimeout(() => {
+        setCelebratingAttemptId((curr) => (curr === completedSegmentVm.attemptId ? null : curr));
+      }, 4500);
+      return () => window.clearTimeout(timer);
+    }
+  }, [completedSegmentVm]);
+
   const labelFontPx = Math.max(8, Math.round(11 * (0.65 + settings.fontScale * 0.7)));
   const dataFontPx = Math.max(12, Math.round(14 + settings.fontScale * 6));
   const isObs = isObsBroadcastMode();
@@ -1202,8 +1259,9 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
         {/* Top Overlay Row: Left Next-Segment Box + Right Grade Box (NO drag-region here so hover titlebar buttons never get blocked!) */}
         <div className="pointer-events-none absolute top-0 left-0 right-0 z-20 flex items-start justify-between px-1.5 pt-1">
           {/* Top-Left Semi-Transparent Data Box + Power-Ups Available Strip */}
-          {settings.dataFields > 0 && leftFieldText ? (
-            <div className="flex items-center gap-1.5 max-w-[70%]">
+          {(settings.dataFields > 0 && leftFieldText) || activeGhostDisplay || completedSegmentVm ? (
+            <div className="flex flex-wrap items-center gap-1.5 max-w-[75%]">
+              {settings.dataFields > 0 && leftFieldText && (
               <div
                 style={{
                   backgroundColor: dataBoxBg,
@@ -1243,6 +1301,99 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                   </span>
                 ) : null}
               </div>
+              )}
+              {activeGhostDisplay?.kind === 'ready' && (
+                <div
+                  style={{ backgroundColor: dataBoxBg }}
+                  className="pointer-events-auto inline-flex items-center gap-2 rounded px-2 py-0.5 text-[11px] font-bold text-zinc-100 shrink-0 border border-pink-500/45"
+                  title={`${activeGhostDisplay.vm.segmentName} · PB @ ${activeGhostDisplay.vm.progressPctLabel}: ${activeGhostDisplay.vm.pbAtProgressLabel} · Est: ${activeGhostDisplay.vm.estFinishLabel}`}
+                >
+                  <span className="text-[9px] font-black uppercase tracking-wider text-pink-300">
+                    GHOST
+                  </span>
+                  <span
+                    className={`font-mono-tabular font-black ${
+                      activeGhostDisplay.vm.status === 'AHEAD'
+                        ? 'text-emerald-400'
+                        : activeGhostDisplay.vm.status === 'BEHIND'
+                          ? 'text-orange-400'
+                          : 'text-pink-300'
+                    }`}
+                  >
+                    {activeGhostDisplay.vm.deltaLabel}
+                  </span>
+                  <span className="text-[9px] font-black uppercase tracking-wider text-zinc-300">
+                    {activeGhostDisplay.vm.statusLabel}
+                  </span>
+                  <span className="text-[10px] font-mono-tabular text-zinc-300">
+                    {activeGhostDisplay.vm.elapsedLabel} / {activeGhostDisplay.vm.pbAtProgressLabel}
+                  </span>
+                  <span className="text-[10px] font-mono-tabular text-zinc-400 hidden sm:inline">
+                    Est {activeGhostDisplay.vm.estFinishLabel} · {activeGhostDisplay.vm.progressPctLabel}
+                  </span>
+                  <span
+                    className={`rounded px-1 py-0.5 text-[9px] font-bold uppercase tracking-wider ${
+                      activeGhostDisplay.vm.isLinearFallback
+                        ? 'bg-orange-500/20 text-orange-300 border border-orange-400/35'
+                        : 'bg-pink-500/20 text-pink-200 border border-pink-400/35'
+                    }`}
+                  >
+                    {activeGhostDisplay.vm.isLinearFallback ? '~Linear Est' : 'Curve'}
+                  </span>
+                </div>
+              )}
+              {activeGhostDisplay?.kind === 'loading' && (
+                <div
+                  style={{ backgroundColor: dataBoxBg }}
+                  className="pointer-events-auto inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-[11px] font-semibold text-zinc-300 shrink-0 border border-white/20"
+                >
+                  <span className="text-[9px] font-black uppercase tracking-wider text-pink-300">
+                    GHOST
+                  </span>
+                  <span>Loading PB…</span>
+                </div>
+              )}
+              {activeGhostDisplay?.kind === 'no_pb' && (
+                <div
+                  style={{ backgroundColor: dataBoxBg }}
+                  className="pointer-events-auto inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-[11px] font-semibold text-zinc-400 shrink-0 border border-white/15"
+                >
+                  <span className="text-[9px] font-black uppercase tracking-wider text-pink-300/80">
+                    GHOST
+                  </span>
+                  <span>No PB available</span>
+                </div>
+              )}
+              {completedSegmentVm && (
+                <div
+                  style={{ backgroundColor: dataBoxBg }}
+                  className={`pointer-events-auto inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-[11px] font-bold shrink-0 border ${
+                    completedSegmentVm.isNewPb
+                      ? 'border-pink-400/75 text-pink-100'
+                      : 'border-white/20 text-zinc-200'
+                  } ${
+                    completedSegmentVm.isNewPb &&
+                    celebratingAttemptId === completedSegmentVm.attemptId
+                      ? 'animate-pulse ring-1 ring-orange-400/70'
+                      : ''
+                  }`}
+                >
+                  {completedSegmentVm.isNewPb && (
+                    <span className="rounded bg-gradient-to-r from-pink-500 to-orange-500 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white">
+                      NEW PB!
+                    </span>
+                  )}
+                  <span className="truncate max-w-[120px]">{completedSegmentVm.segmentName}</span>
+                  <span className="font-mono-tabular font-black text-white">
+                    {completedSegmentVm.elapsedLabel}
+                  </span>
+                  {completedSegmentVm.prevPbLabel && completedSegmentVm.deltaLabel && (
+                    <span className="text-[10px] font-mono-tabular text-zinc-300">
+                      (vs {completedSegmentVm.prevPbLabel} {completedSegmentVm.deltaLabel})
+                    </span>
+                  )}
+                </div>
+              )}
               {settings.showEventPowerups && (
                 <div
                   style={{ backgroundColor: dataBoxBg }}
@@ -2503,6 +2654,22 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                 className="h-4 w-4 accent-pink-500"
               />
             </label>
+
+            <div className="grid grid-cols-[200px_1fr] items-center gap-2 pl-3 text-zinc-300">
+              <span>- Upcoming sprint warning:</span>
+              <select
+                value={settings.sprintWarningDistanceM}
+                onChange={(e) => update('sprintWarningDistanceM', Number(e.target.value))}
+                className="w-40 rounded bg-white px-2 py-0.5 text-xs font-semibold text-zinc-900"
+              >
+                {SPRINT_WARNING_OPTIONS_M.map((m) => (
+                  <option key={m} value={m}>
+                    {m >= 1000 ? `${(m / 1000).toFixed(m % 1000 === 0 ? 0 : 1)} km` : `${m} m`}
+                    {m === DEFAULT_SPRINT_WARNING_DISTANCE_M ? ' (Default)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
 
             <div className="grid grid-cols-[200px_1fr] items-center gap-2 pl-3 text-zinc-300">
               <span>- Show sprint banner within:</span>

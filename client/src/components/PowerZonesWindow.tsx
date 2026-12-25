@@ -167,6 +167,12 @@ export const PowerZonesWindow: React.FC<PowerZonesWindowProps> = ({
 
   const rawPower = Math.max(0, Math.round(telemetry.watching.state.power || 0));
   const rawSpeed = telemetry.watching.state.speed || 0;
+  const watchedId = telemetry.watching.id;
+
+  useEffect(() => {
+    powerBufRef.current = [];
+    lastTickMsRef.current = Date.now();
+  }, [watchedId]);
 
   useEffect(() => {
     if (rawPower === 0 && rawSpeed === 0) {
@@ -175,19 +181,22 @@ export const PowerZonesWindow: React.FC<PowerZonesWindowProps> = ({
       return;
     }
     powerBufRef.current = [...powerBufRef.current, rawPower].slice(-3);
-  }, [rawPower, rawSpeed, telemetry.timestamp]);
+  }, [rawPower, rawSpeed, telemetry.timestamp, watchedId]);
 
   const activePower = useMemo(() => {
     if (rawPower === 0 && rawSpeed === 0) return 0;
     if (!settings.smooth3s || powerBufRef.current.length === 0) return rawPower;
     const sum = powerBufRef.current.reduce((a, b) => a + b, 0);
     return Math.round(sum / powerBufRef.current.length);
-  }, [rawPower, rawSpeed, settings.smooth3s, telemetry.timestamp]);
+  }, [rawPower, rawSpeed, settings.smooth3s, telemetry.timestamp, watchedId]);
 
   const profileFtp = telemetry.watching.ftp && telemetry.watching.ftp >= 60 ? telemetry.watching.ftp : 260;
   const ftp = settings.ftpOverride >= 60 ? settings.ftpOverride : profileFtp;
-  const weightKg = telemetry.watching.weightKg || telemetry.config.riderWeightKg || 75;
-  const wkg = weightKg > 0 && activePower > 0 ? activePower / weightKg : 0;
+  const weightKg =
+    telemetry.watching.weightKg && telemetry.watching.weightKg > 0
+      ? telemetry.watching.weightKg
+      : null;
+  const wkg = weightKg && activePower > 0 ? activePower / weightKg : null;
   const pctFtp = ftp > 0 ? (activePower / ftp) * 100 : 0;
 
   const visibleZones = useMemo(
@@ -418,7 +427,7 @@ export const PowerZonesWindow: React.FC<PowerZonesWindowProps> = ({
                 style={{ textShadow }}
                 className="text-xs font-extrabold text-pink-300 whitespace-nowrap"
               >
-                {wkg.toFixed(2)} w/kg
+                {wkg !== null ? `${wkg.toFixed(2)} w/kg` : '— w/kg'}
               </span>
             )}
           </div>

@@ -2,36 +2,53 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import cors from 'cors';
 import { ChaseEngine } from './chase/engine.js';
 import { ZwiftApiProvider } from './providers/zwift.js';
 import { ZwiftLogWatcher } from './providers/zwiftLog.js';
 import { FudgingSlackersBridgeProvider } from './providers/fsBridge.js';
 import { NetSyncProvider } from './providers/netSync.js';
 import { LocalStore } from './storage/store.js';
+import { SegmentStore } from './storage/segmentStore.js';
+import { SegmentReadClient } from './storage/segmentReadWorker.js';
+import { PluginStore } from './plugins/pluginStore.js';
+import { PluginManager } from './plugins/pluginManager.js';
+import { HostCapabilityBroker } from './plugins/capabilityBroker.js';
+import { WasmComputeManager } from './plugins/wasmRuntime.js';
+import { createPluginsRouter } from './routes/plugins.js';
 import { FudgingSlackersWsHub } from './ws/hub.js';
 import { createApiRouter } from './routes/api.js';
 import { zwiftRoadGraph } from './providers/zwiftRoadGraph.js';
+import { ApiSecurityManager } from './security/apiSecurity.js';
 
 export interface StartedServer {
   port: number;
+  security: ApiSecurityManager;
   close: () => Promise<void>;
 }
 
 export async function startApiServer(options?: {
   port?: number;
   staticClientDir?: string;
+  dataDir?: string;
 }): Promise<StartedServer> {
   await zwiftRoadGraph.ensureLoaded();
   const PORT = options?.port ?? Number(process.env.PORT ?? 1080);
+  const security = new ApiSecurityManager({ port: PORT, dataDir: options?.dataDir });
 
   const app = express();
-  app.use(cors());
-  app.use(express.json());
+  app.use(security.corsAndOriginMiddleware);
+  app.use(express.json({ limit: '15mb' }));
 
   const httpServer = http.createServer(app);
-  const store = new LocalStore();
-  const engine = new ChaseEngine(undefined, store);
+  const store = new LocalStore(options?.dataDir);
+  const segmentStore = new SegmentStore(options?.dataDir);
+  const segmentReadClient = new SegmentReadClient(segmentStore.dbPath);
+  const pluginStore = new PluginStore(options?.dataDir);
+  const pluginManager = new PluginManager(pluginStore, options?.dataDir);
+  pluginManager.discover();
+  const engine = new ChaseEngine(undefined, store, segmentStore, segmentReadClient);
+  const capabilityBroker = new HostCapabilityBroker(pluginManager, pluginStore, engine);
+  const wasmRuntime = new WasmComputeManager(pluginManager, pluginStore, capabilityBroker);
   // Start in clean idle state (0 W / 0.0 km/h / — BPM) until Zwift streams live ride data
   // or the user explicitly launches the Demo Simulator in Settings.
   engine.setStatus({
@@ -42,7 +59,7 @@ export async function startApiServer(options?: {
   });
   engine.setIdleState();
   engine.resetTacticalSession();
-  const wsHub = new FudgingSlackersWsHub(httpServer, engine);
+  const wsHub = new FudgingSlackersWsHub(httpServer, engine, security);
 
   const broadcast = () => wsHub.broadcast();
   const zwiftProvider = new ZwiftApiProvider(engine, broadcast);
@@ -54,9 +71,26 @@ export async function startApiServer(options?: {
 
   app.use(
     '/api',
-    createApiRouter(engine, zwiftProvider, zwiftLogWatcher, fsBridge, netSync, store, broadcast, () =>
-      wsHub.getClientCount()
+    security.apiAuthMiddleware,
+    createApiRouter(
+      engine,
+      zwiftProvider,
+      zwiftLogWatcher,
+      fsBridge,
+      netSync,
+      store,
+      broadcast,
+      () => wsHub.getClientCount(),
+      security,
+      (role) => wsHub.disconnectRole(role),
+      segmentStore
     )
+  );
+
+  app.use(
+    '/api/plugins',
+    security.apiAuthMiddleware,
+    createPluginsRouter(pluginManager, pluginStore, capabilityBroker, wasmRuntime)
   );
 
   app.get('/health', (_req, res) => {
@@ -88,6 +122,7 @@ export async function startApiServer(options?: {
     httpServer.listen(PORT, () => {
       const addr = httpServer.address();
       const boundPort = typeof addr === 'object' && addr ? addr.port : PORT;
+      security.setBoundPort(boundPort);
       console.log(`Fudging Slacker Hud Local API listening on http://localhost:${boundPort}`);
       console.log(`Live WebSocket stream at ws://localhost:${boundPort}/api/ws/events`);
 
@@ -114,6 +149,7 @@ export async function startApiServer(options?: {
 
       resolve({
         port: boundPort,
+        security,
         close: () =>
           new Promise<void>((res) => {
             clearInterval(tickInterval);
@@ -122,8 +158,12 @@ export async function startApiServer(options?: {
             fsBridge.disconnect(false);
             netSync.disconnect();
             wsHub.close();
-            httpServer.close(() => res());
-            setTimeout(() => res(), 800);
+            void Promise.all([segmentReadClient.close(), wasmRuntime.terminateAll()]).finally(() => {
+              segmentStore.close();
+              pluginStore.close();
+              httpServer.close(() => res());
+            });
+            setTimeout(() => res(), 1000);
           }),
       });
     });
