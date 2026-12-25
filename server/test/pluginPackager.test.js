@@ -5,7 +5,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import express from 'express';
+import { ChaseEngine } from '../dist/chase/engine.js';
 import { startApiServer } from '../dist/index.js';
+import { HostCapabilityBroker } from '../dist/plugins/capabilityBroker.js';
+import { PluginManager } from '../dist/plugins/pluginManager.js';
+import { PluginStore } from '../dist/plugins/pluginStore.js';
+import { WasmComputeManager } from '../dist/plugins/wasmRuntime.js';
+import { createPluginsRouter } from '../dist/routes/plugins.js';
 import {
   MAX_PACKAGER_SINGLE_FILE_BYTES,
   buildDeterministicZip,
@@ -459,9 +466,203 @@ test('POST /api/plugins/validate rejects incompatible apiVersion and POST /api/p
     assert.equal(instV2Json.plugin.status, 'blocked');
     assert.equal(instV2Json.plugin.enabled, false);
     assert.deepEqual(instV2Json.plugin.grantedPermissions, ['telemetry:watching']);
+
+    // Unrequested permission cannot be granted via POST /api/plugins/:id/permissions
+    const unreqGrant = await fetch(`${baseUrl}/api/plugins/com.example.perm-preserve/permissions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ grant: ['network:fetch'] }),
+    });
+    assert.equal(unreqGrant.status, 400);
+    const unreqJson = await unreqGrant.json();
+    assert.match(unreqJson.error || '', /not requested/);
+
+    // Pair and OBS tokens cannot grant/revoke permissions (403)
+    const pairPerm = await fetch(`${baseUrl}/api/plugins/com.example.perm-preserve/permissions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${handle.security.pairToken}`,
+      },
+      body: JSON.stringify({ grant: ['storage:plugin'] }),
+    });
+    assert.equal(pairPerm.status, 403);
+
+    const obsPerm = await fetch(`${baseUrl}/api/plugins/com.example.perm-preserve/permissions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Obs-Token': handle.security.obsToken,
+      },
+      body: JSON.stringify({ revoke: ['telemetry:watching'] }),
+    });
+    assert.equal(obsPerm.status, 403);
+
+    // Granting the remaining requested permission does not auto-enable, and revoking removes it cleanly
+    const grantMissing = await fetch(`${baseUrl}/api/plugins/com.example.perm-preserve/permissions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ grant: ['storage:plugin'] }),
+    });
+    assert.equal(grantMissing.status, 200);
+    const grantMissingJson = await grantMissing.json();
+    assert.equal(grantMissingJson.plugin.enabled, false);
+    assert.deepEqual(grantMissingJson.plugin.grantedPermissions.sort(), [
+      'storage:plugin',
+      'telemetry:watching',
+    ]);
+
+    const rev = await fetch(`${baseUrl}/api/plugins/com.example.perm-preserve/permissions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ revoke: ['telemetry:watching'] }),
+    });
+    assert.equal(rev.status, 200);
+    const revJson = await rev.json();
+    assert.deepEqual(revJson.plugin.grantedPermissions, ['storage:plugin']);
   } finally {
     await handle.close();
     fs.rmSync(workDir, { recursive: true, force: true });
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('Phase 4B.3.1 audit: revocation invalidates sandbox sessions, stale contexts, and survives worker termination failure & concurrent disable', async () => {
+  const dataDir = makeTempDir('fs-audit-4b31-');
+  const sbTemplate = path.join(TEMPLATES_DIR, 'tier2-sandboxed-ui');
+  const packed = packPluginDirectory(sbTemplate);
+  assert.equal(packed.ok, true);
+
+  const pluginStore = new PluginStore(dataDir);
+  const pluginManager = new PluginManager(pluginStore, dataDir);
+  const engine = new ChaseEngine();
+  const capabilityBroker = new HostCapabilityBroker(pluginManager, pluginStore, engine);
+  const wasmRuntime = new WasmComputeManager(pluginManager, pluginStore, capabilityBroker);
+
+  const app = express();
+  app.use(express.json({ limit: '15mb' }));
+  app.use((_req, res, next) => {
+    res.locals.fsAuthRole = 'host';
+    res.locals.fsAuthIdentityHash = 'a'.repeat(64);
+    next();
+  });
+  app.use('/api/plugins', createPluginsRouter(pluginManager, pluginStore, capabilityBroker, wasmRuntime));
+
+  const httpServer = app.listen(0);
+  const baseUrl = `http://127.0.0.1:${httpServer.address().port}`;
+  try {
+    const installRes = await fetch(`${baseUrl}/api/plugins/install`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ zipBase64: packed.zipBuffer.toString('base64'), allowUpdate: false }),
+    });
+    assert.equal(installRes.status, 200);
+    const { plugin } = await installRes.json();
+
+    // Grant all requested permissions and enable
+    const grantRes = await fetch(`${baseUrl}/api/plugins/${plugin.id}/permissions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ grant: plugin.requestedPermissions }),
+    });
+    assert.equal(grantRes.status, 200);
+
+    const enableRes = await fetch(`${baseUrl}/api/plugins/${plugin.id}/enable`, {
+      method: 'POST',
+    });
+    assert.equal(enableRes.status, 200);
+
+    // Open sandbox session
+    const panelId = `plugin:${plugin.id}:${plugin.panels[0].id}`;
+    const entryRes = await fetch(
+      `${baseUrl}/api/plugins/runtime/sandbox/${encodeURIComponent(panelId)}/entry`
+    );
+    assert.equal(entryRes.status, 200);
+    const { sessionId } = await entryRes.json();
+    assert.ok(sessionId);
+
+    // Capture a capability context before revocation
+    const staleCtx = capabilityBroker.createContext(plugin.id, 'host');
+    const snapBefore = capabilityBroker.getTelemetrySnapshot(staleCtx);
+    assert.ok(snapBefore);
+
+    // Simulate worker termination failure during revocation
+    const origTerminate = wasmRuntime.terminatePluginWorker.bind(wasmRuntime);
+    wasmRuntime.terminatePluginWorker = async () => {
+      throw new Error('Simulated worker termination failure');
+    };
+
+    try {
+      const revokeRes = await fetch(`${baseUrl}/api/plugins/${plugin.id}/permissions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ revoke: [plugin.requestedPermissions[0]] }),
+      });
+      assert.equal(revokeRes.status, 200);
+      const revJson = await revokeRes.json();
+      assert.equal(revJson.plugin.grantedPermissions.includes(plugin.requestedPermissions[0]), false);
+    } finally {
+      wasmRuntime.terminatePluginWorker = origTerminate;
+    }
+
+    // Stale context must fail immediately after revocation
+    assert.throws(
+      () => capabilityBroker.getTelemetrySnapshot(staleCtx),
+      /Stale plugin execution context/
+    );
+
+    // Sandbox session must be invalidated immediately after revocation
+    const bridgeAfterRevoke = await fetch(
+      `${baseUrl}/api/plugins/runtime/sandbox/${encodeURIComponent(panelId)}/bridge`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId,
+          type: 'bridge:request',
+          requestId: 'req-1',
+          action: 'telemetry.get',
+        }),
+      }
+    );
+    assert.equal(bridgeAfterRevoke.status, 403);
+
+    // Concurrent grant/revoke and disable are serialized cleanly via withPluginLock
+    const [r1, r2, r3] = await Promise.all([
+      fetch(`${baseUrl}/api/plugins/${plugin.id}/permissions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ grant: [plugin.requestedPermissions[0]] }),
+      }),
+      fetch(`${baseUrl}/api/plugins/${plugin.id}/disable`, {
+        method: 'POST',
+      }),
+      fetch(`${baseUrl}/api/plugins/${plugin.id}/permissions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ revoke: [plugin.requestedPermissions[0]] }),
+      }),
+    ]);
+    assert.equal(r1.status, 200);
+    assert.equal(r2.status, 200);
+    assert.equal(r3.status, 200);
+
+    const finalStatus = pluginManager.getStatus(plugin.id);
+    assert.equal(finalStatus?.enabled, false);
+    assert.equal(finalStatus?.status, 'disabled');
+  } finally {
+    await wasmRuntime.terminateAll();
+    pluginStore.close();
+    await new Promise((r) => httpServer.close(r));
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });

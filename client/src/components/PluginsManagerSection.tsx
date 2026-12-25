@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  buildPluginPermissionRows,
   canAccessPluginManagerUi,
   canInstallValidatedPackage,
   computeUnapprovedPermissions,
@@ -21,7 +22,9 @@ import {
   formatApiCompatibilityLabel,
   formatPluginStatusBadge,
   formatPluginTierLabel,
+  getPermissionDescription,
   installOrUpdatePluginPackage,
+  updatePluginPermissions,
   validatePluginPackage,
   validatePluginZipSelection,
   type FetchLike,
@@ -113,6 +116,13 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
   const [actionFeedback, setActionFeedback] = useState<{ ok: boolean; message: string } | null>(
     null
   );
+  // Phase 4B.3 permission grant/revoke confirmation & lock
+  const [pendingPermissionAction, setPendingPermissionAction] = useState<{
+    pluginId: string;
+    permission: string;
+    action: 'grant' | 'revoke';
+  } | null>(null);
+  const [updatingPermission, setUpdatingPermission] = useState(false);
   const operationLockRef = useRef(false);
 
   const loadList = useCallback(async () => {
@@ -147,6 +157,7 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
     setSelectedId(plugin.id);
     setSelectedDetail(plugin);
     setDetailError(null);
+    setPendingPermissionAction(null);
     setDetailLoading(true);
     const res = await fetchPluginDetail(apiBase, plugin.id, fetchImpl);
     setDetailLoading(false);
@@ -154,6 +165,56 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
       setSelectedDetail(res.plugin);
     } else if (!res.ok && res.errorMessage) {
       setDetailError(res.errorMessage);
+    }
+  };
+
+  const handleConfirmPermissionChange = async () => {
+    if (
+      !isHostAllowed ||
+      !pendingPermissionAction ||
+      operationLockRef.current ||
+      updatingPermission ||
+      validatingZip ||
+      installingZip
+    ) {
+      return;
+    }
+    const { pluginId, permission, action } = pendingPermissionAction;
+    operationLockRef.current = true;
+    setUpdatingPermission(true);
+    setActionFeedback(null);
+    try {
+      const res = await updatePluginPermissions(
+        apiBase,
+        pluginId,
+        action === 'grant' ? { grant: [permission] } : { revoke: [permission] },
+        fetchImpl
+      );
+      if (!res.ok || !res.plugin) {
+        setActionFeedback({
+          ok: false,
+          message: res.errorMessage || `Failed to ${action} permission "${permission}".`,
+        });
+        return;
+      }
+      setPendingPermissionAction(null);
+      await loadList();
+      const detailRes = await fetchPluginDetail(apiBase, pluginId, fetchImpl);
+      if (detailRes.ok && detailRes.plugin) {
+        setSelectedDetail(detailRes.plugin);
+      } else {
+        setSelectedDetail(res.plugin);
+      }
+      setActionFeedback({
+        ok: true,
+        message:
+          action === 'grant'
+            ? `Granted "${permission}" for ${res.plugin.name}.`
+            : `Revoked "${permission}" for ${res.plugin.name}. Active contexts and sessions were invalidated.`,
+      });
+    } finally {
+      setUpdatingPermission(false);
+      operationLockRef.current = false;
     }
   };
 
@@ -740,57 +801,172 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
                 </div>
               </div>
 
-              {/* Permissions */}
-              <div className="space-y-2 rounded-lg border border-white/10 bg-black/35 p-2.5">
+              {/* Permissions Review & Individual Grant/Revoke */}
+              <div
+                data-testid="plugins-permissions-section"
+                className="space-y-2 rounded-lg border border-white/10 bg-black/35 p-2.5"
+              >
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                    Permissions
+                    Permissions Review
                   </span>
                   <span className="text-[10px] text-zinc-400">
                     {activeDetail.grantedPermissions.length} granted /{' '}
-                    {activeDetail.requestedPermissions.length} declared
+                    {activeDetail.requestedPermissions.length} requested
                   </span>
                 </div>
 
                 {activeDetail.requestedPermissions.length === 0 &&
                 activeDetail.grantedPermissions.length === 0 ? (
                   <div className="text-[11px] text-zinc-400">
-                    No permissions declared or granted.
+                    No permissions requested or granted.
                   </div>
                 ) : (
-                  <div className="space-y-1">
-                    {Array.from(
-                      new Set([
-                        ...activeDetail.requestedPermissions,
-                        ...activeDetail.grantedPermissions,
-                      ])
-                    ).map((perm) => {
-                      const granted = activeDetail.grantedPermissions.includes(perm);
-                      const declared = activeDetail.requestedPermissions.includes(perm);
-                      return (
-                        <div
-                          key={perm}
-                          className="flex items-center justify-between rounded border border-white/10 bg-black/30 px-2 py-1 text-[11px]"
-                        >
-                          <span className="font-mono-tabular text-zinc-200">{perm}</span>
-                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold">
-                            {granted ? (
-                              <span className="inline-flex items-center gap-1 text-emerald-300">
+                  <div className="space-y-1.5">
+                    {buildPluginPermissionRows(activeDetail).map((row) => (
+                      <div
+                        key={row.permission}
+                        data-testid={`plugin-perm-row-${row.permission}`}
+                        className="rounded border border-white/10 bg-black/30 px-2.5 py-2 space-y-1.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono-tabular font-bold text-zinc-100">
+                              {row.permission}
+                            </span>
+                            <span
+                              className={`rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                                row.requested
+                                  ? 'border-pink-400/40 bg-pink-500/15 text-pink-200'
+                                  : 'border-zinc-500/40 bg-zinc-700/30 text-zinc-300'
+                              }`}
+                            >
+                              {row.requested ? 'Requested' : 'Not Requested'}
+                            </span>
+                            {row.granted ? (
+                              <span className="inline-flex items-center gap-1 rounded border border-emerald-400/45 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-emerald-200">
                                 <ShieldCheck className="h-3 w-3" />
-                                Granted
+                                Granted • Retained
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 text-amber-300">
+                              <span className="inline-flex items-center gap-1 rounded border border-amber-400/45 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-200">
                                 <ShieldAlert className="h-3 w-3" />
-                                {declared ? 'Declared (Not Granted)' : 'Not Granted'}
+                                Not Granted • Awaiting Review
                               </span>
                             )}
-                          </span>
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            {row.canGrant && (
+                              <button
+                                type="button"
+                                data-testid={`perm-grant-btn-${row.permission}`}
+                                disabled={updatingPermission || validatingZip || installingZip}
+                                onClick={() =>
+                                  setPendingPermissionAction({
+                                    pluginId: activeDetail.id,
+                                    permission: row.permission,
+                                    action: 'grant',
+                                  })
+                                }
+                                className="cursor-pointer rounded border border-emerald-400/50 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/35 disabled:opacity-50 transition"
+                              >
+                                Grant
+                              </button>
+                            )}
+                            {row.canRevoke && (
+                              <button
+                                type="button"
+                                data-testid={`perm-revoke-btn-${row.permission}`}
+                                disabled={updatingPermission || validatingZip || installingZip}
+                                onClick={() =>
+                                  setPendingPermissionAction({
+                                    pluginId: activeDetail.id,
+                                    permission: row.permission,
+                                    action: 'revoke',
+                                  })
+                                }
+                                className="cursor-pointer rounded border border-rose-400/50 bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-200 hover:bg-rose-500/35 disabled:opacity-50 transition"
+                              >
+                                Revoke
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      );
-                    })}
+
+                        <p className="text-[11px] text-zinc-300 leading-snug">{row.description}</p>
+
+                        {row.permission === 'network:fetch' &&
+                          activeDetail.networkAllowlist &&
+                          activeDetail.networkAllowlist.length > 0 && (
+                            <div className="text-[10px] text-zinc-300 font-mono-tabular">
+                              Allowed hosts: {activeDetail.networkAllowlist.join(', ')}
+                            </div>
+                          )}
+                      </div>
+                    ))}
                   </div>
                 )}
+
+                {pendingPermissionAction &&
+                  pendingPermissionAction.pluginId === activeDetail.id && (
+                    <div
+                      data-testid="plugins-permission-confirm"
+                      className={`rounded-lg border p-2.5 space-y-2 text-[11px] ${
+                        pendingPermissionAction.action === 'revoke'
+                          ? 'border-rose-400/55 bg-rose-500/15 text-rose-100'
+                          : 'border-amber-400/55 bg-amber-500/15 text-amber-100'
+                      }`}
+                    >
+                      <div className="font-bold">
+                        {pendingPermissionAction.action === 'grant'
+                          ? `Confirm Grant: ${pendingPermissionAction.permission}`
+                          : `Confirm Revoke: ${pendingPermissionAction.permission}`}
+                      </div>
+                      <p className="text-zinc-200">
+                        {getPermissionDescription(pendingPermissionAction.permission)}
+                      </p>
+                      {pendingPermissionAction.action === 'revoke' ? (
+                        <p className="text-rose-200">
+                          Revoking this permission immediately blocks capability access, invalidates
+                          active execution contexts and sandbox sessions, and terminates any running
+                          WASM worker for this plugin.
+                        </p>
+                      ) : (
+                        <p className="text-amber-200">
+                          Only this single permission will be granted. Granting permissions does not
+                          automatically enable a disabled or blocked plugin.
+                        </p>
+                      )}
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={updatingPermission}
+                          onClick={() => setPendingPermissionAction(null)}
+                          className="cursor-pointer rounded border border-white/20 bg-white/5 px-2.5 py-1 text-[10px] font-semibold text-zinc-200 hover:bg-white/15 disabled:opacity-50"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="plugins-permission-confirm-btn"
+                          disabled={updatingPermission}
+                          onClick={() => void handleConfirmPermissionChange()}
+                          className={`cursor-pointer rounded px-2.5 py-1 text-[10px] font-black disabled:opacity-50 transition ${
+                            pendingPermissionAction.action === 'revoke'
+                              ? 'bg-rose-500 text-white hover:bg-rose-400'
+                              : 'bg-emerald-500 text-zinc-950 hover:bg-emerald-400'
+                          }`}
+                        >
+                          {updatingPermission
+                            ? 'Applying...'
+                            : pendingPermissionAction.action === 'revoke'
+                              ? 'Confirm Revoke'
+                              : 'Confirm Grant'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
               </div>
 
               {/* Network Allowlist / Dependencies / Panels / Compute */}

@@ -733,6 +733,43 @@ export class PluginManager {
     });
   }
 
+  public async applyPermissionChanges(
+    pluginId: string,
+    opts: {
+      grant?: string[];
+      revoke?: string[];
+      onRevoked?: (revokedPerms: string[]) => void;
+    }
+  ): Promise<ManagedPluginStatus> {
+    validatePluginId(pluginId);
+    const grantList = Array.isArray(opts.grant) ? Array.from(new Set(opts.grant)) : [];
+    const revokeList = Array.isArray(opts.revoke) ? Array.from(new Set(opts.revoke)) : [];
+
+    return this.withPluginLock(pluginId, 'permissions', async () => {
+      const status = this.getStatus(pluginId);
+      if (!status) {
+        const err = new Error(`Plugin not found: ${pluginId}`);
+        (err as Error & { statusCode?: number }).statusCode = 404;
+        throw err;
+      }
+      for (const perm of grantList) {
+        if (!status.requestedPermissions.includes(perm)) {
+          throw new Error(`Permission "${perm}" is not requested by plugin "${pluginId}"`);
+        }
+      }
+      for (const perm of grantList) {
+        this.store.grantPermission(pluginId, perm);
+      }
+      for (const perm of revokeList) {
+        this.store.revokePermission(pluginId, perm);
+      }
+      if (revokeList.length > 0 && opts.onRevoked) {
+        opts.onRevoked(revokeList);
+      }
+      return this.getStatus(pluginId)!;
+    });
+  }
+
   public async rollback(pluginId: string): Promise<ManagedPluginStatus> {
     validatePluginId(pluginId);
     return this.withPluginLock(pluginId, 'rollback', async () => {

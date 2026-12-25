@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  buildPluginPermissionRows,
   canAccessPluginManagerUi,
   canInstallValidatedPackage,
   computeUnapprovedPermissions,
@@ -11,9 +12,12 @@ import {
   formatApiCompatibilityLabel,
   formatPluginStatusBadge,
   formatPluginTierLabel,
+  getPermissionDescription,
   installOrUpdatePluginPackage,
   MAX_PLUGIN_ZIP_BYTES,
+  PERMISSION_DESCRIPTIONS,
   sanitizePluginSummary,
+  updatePluginPermissions,
   validatePluginPackage,
   validatePluginZipSelection,
   type InstalledPluginSummary,
@@ -190,7 +194,7 @@ test('PluginsManagerSection.tsx implements all read-only states without mutation
   assert.match(src, /plugins-detail-view/);
   assert.match(src, /handleSelectPlugin/);
   assert.match(src, /fetchPluginDetail/);
-  assert.match(src, /Declared \(Not Granted\)/);
+  assert.match(src, /Not Granted • Awaiting Review/);
 
   // Must not call permission-grant, settings-write, log, or rollback/uninstall endpoints
   assert.equal(src.includes('/uninstall'), false);
@@ -396,6 +400,107 @@ test('Electron preload & main IPC expose narrowly scoped selectPluginZip without
   assert.match(mainSrc, /fs\.fstatSync\(fd\)/);
   assert.match(mainSrc, /fs\.readSync\(fd,/);
   assert.match(mainSrc, /fileName:\s*path\.basename\(selectedPath\)/);
+});
+
+test('Phase 4B.3 permission descriptions, row state, and updatePluginPermissions cover all 9 broker permissions', async () => {
+  const allSupported = [
+    'telemetry:watching',
+    'telemetry:nearby',
+    'telemetry:route',
+    'telemetry:segments',
+    'storage:plugin',
+    'alerts:emit',
+    'network:fetch',
+    'ws:subscribe',
+    'hardware:desktop',
+  ];
+  assert.deepEqual(Object.keys(PERMISSION_DESCRIPTIONS).sort(), [...allSupported].sort());
+  for (const perm of allSupported) {
+    const desc = getPermissionDescription(perm);
+    assert.ok(desc.length > 15, `Expected meaningful description for ${perm}`);
+  }
+
+  const plugin = makePlugin({
+    requestedPermissions: ['telemetry:watching', 'network:fetch'],
+    grantedPermissions: ['telemetry:watching', 'storage:plugin'],
+  });
+  const rows = buildPluginPermissionRows(plugin);
+  const byPerm = Object.fromEntries(rows.map((r) => [r.permission, r]));
+
+  assert.equal(byPerm['telemetry:watching'].requested, true);
+  assert.equal(byPerm['telemetry:watching'].granted, true);
+  assert.equal(byPerm['telemetry:watching'].canGrant, false);
+  assert.equal(byPerm['telemetry:watching'].canRevoke, true);
+
+  assert.equal(byPerm['network:fetch'].requested, true);
+  assert.equal(byPerm['network:fetch'].granted, false);
+  assert.equal(byPerm['network:fetch'].canGrant, true);
+  assert.equal(byPerm['network:fetch'].canRevoke, false);
+
+  // Unrequested permission must never be grantable
+  assert.equal(byPerm['storage:plugin'].requested, false);
+  assert.equal(byPerm['storage:plugin'].granted, true);
+  assert.equal(byPerm['storage:plugin'].canGrant, false);
+  assert.equal(byPerm['storage:plugin'].canRevoke, true);
+
+  // updatePluginPermissions validation & API responses
+  const emptyChange = await updatePluginPermissions('http://localhost:1080', plugin.id, {});
+  assert.equal(emptyChange.ok, false);
+
+  const grantOk = await updatePluginPermissions(
+    'http://localhost:1080',
+    plugin.id,
+    { grant: ['network:fetch'] },
+    async (url, init) => {
+      assert.match(url, /\/api\/plugins\/com\.example\.demo-plugin\/permissions$/);
+      assert.deepEqual(JSON.parse(String(init?.body)), { grant: ['network:fetch'], revoke: [] });
+      return new Response(
+        JSON.stringify({
+          success: true,
+          plugin: makePlugin({ grantedPermissions: ['telemetry:watching', 'network:fetch'] }),
+        }),
+        { status: 200 }
+      );
+    }
+  );
+  assert.equal(grantOk.ok, true);
+  assert.ok(grantOk.plugin?.grantedPermissions.includes('network:fetch'));
+
+  const revokeOk = await updatePluginPermissions(
+    'http://localhost:1080',
+    plugin.id,
+    { revoke: ['telemetry:watching'] },
+    async () =>
+      new Response(
+        JSON.stringify({ success: true, plugin: makePlugin({ grantedPermissions: [] }) }),
+        { status: 200 }
+      )
+  );
+  assert.equal(revokeOk.ok, true);
+  assert.deepEqual(revokeOk.plugin?.grantedPermissions, []);
+
+  const forbidden = await updatePluginPermissions(
+    'http://localhost:1080',
+    plugin.id,
+    { grant: ['network:fetch'] },
+    async () => new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403 })
+  );
+  assert.equal(forbidden.ok, false);
+  assert.match(forbidden.errorMessage || '', /Host authentication required/);
+});
+
+test('Phase 4B.3 PluginsManagerSection enforces individual confirmation, no blanket grant-all, and lock guards', () => {
+  const sectionSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../src/components/PluginsManagerSection.tsx'),
+    'utf8'
+  );
+  assert.match(sectionSrc, /plugins-permissions-section/);
+  assert.match(sectionSrc, /plugins-permission-confirm/);
+  assert.match(sectionSrc, /plugins-permission-confirm-btn/);
+  assert.match(sectionSrc, /handleConfirmPermissionChange/);
+  assert.match(sectionSrc, /Allowed hosts:/);
+  assert.match(sectionSrc, /disabled=\{updatingPermission \|\| validatingZip \|\| installingZip\}/);
+  assert.equal(/grant\s*all/i.test(sectionSrc), false);
 });
 
 test('SettingsHubWindow preserves v1 MODS tab alongside host-only v2 PLUGINS tab', () => {

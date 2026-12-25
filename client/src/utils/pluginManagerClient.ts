@@ -582,3 +582,133 @@ export async function installOrUpdatePluginPackage(
     };
   }
 }
+
+export const PERMISSION_DESCRIPTIONS: Record<string, string> = {
+  'telemetry:watching':
+    'Read live telemetry for the currently watched rider (power, heart rate, cadence, speed, gradient).',
+  'telemetry:nearby':
+    'Read nearby Zwift riders and pack gaps around the watched rider.',
+  'telemetry:route':
+    'Read current route, world, lap, and route-progress telemetry.',
+  'telemetry:segments':
+    'Read active and completed Sprint/KOM segment efforts and ghost deltas.',
+  'storage:plugin':
+    "Store and read this plugin's own isolated key-value data and settings.",
+  'alerts:emit':
+    'Emit HUD alert notifications (subject to host rate limits).',
+  'network:fetch':
+    "Make HTTPS GET/HEAD requests to hostnames listed in the plugin's declared network allowlist.",
+  'ws:subscribe':
+    'Subscribe to approved live WebSocket telemetry events.',
+  'hardware:desktop':
+    'Access approved desktop hardware integrations (when running on desktop).',
+};
+
+export function getPermissionDescription(permission: string): string {
+  return (
+    PERMISSION_DESCRIPTIONS[permission] ||
+    'Declared plugin capability permission enforced by the Host Capability Broker.'
+  );
+}
+
+export interface PluginPermissionRow {
+  permission: string;
+  description: string;
+  requested: boolean;
+  granted: boolean;
+  statusTag: 'granted' | 'awaiting' | 'unrequested';
+  canGrant: boolean;
+  canRevoke: boolean;
+}
+
+export function buildPluginPermissionRows(
+  plugin: InstalledPluginSummary
+): PluginPermissionRow[] {
+  const requestedSet = new Set(plugin.requestedPermissions ?? []);
+  const grantedSet = new Set(plugin.grantedPermissions ?? []);
+  const allPerms = Array.from(new Set([...requestedSet, ...grantedSet]));
+
+  return allPerms.map((permission) => {
+    const requested = requestedSet.has(permission);
+    const granted = grantedSet.has(permission);
+    return {
+      permission,
+      description: getPermissionDescription(permission),
+      requested,
+      granted,
+      statusTag: !requested ? 'unrequested' : granted ? 'granted' : 'awaiting',
+      canGrant: requested && !granted,
+      canRevoke: granted,
+    };
+  });
+}
+
+export interface PluginPermissionUpdateResult {
+  ok: boolean;
+  plugin: InstalledPluginSummary | null;
+  errorMessage: string | null;
+}
+
+export async function updatePluginPermissions(
+  apiBase: string,
+  pluginId: string,
+  opts: { grant?: string[]; revoke?: string[] },
+  fetchImpl: FetchLike = apiFetch
+): Promise<PluginPermissionUpdateResult> {
+  const grant = Array.isArray(opts.grant) ? opts.grant : [];
+  const revoke = Array.isArray(opts.revoke) ? opts.revoke : [];
+  if (grant.length === 0 && revoke.length === 0) {
+    return {
+      ok: false,
+      plugin: null,
+      errorMessage: 'No permission changes specified.',
+    };
+  }
+  const base = apiBase.replace(/\/+$/, '');
+  try {
+    const res = await fetchImpl(
+      `${base}/api/plugins/${encodeURIComponent(pluginId)}/permissions`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ grant, revoke }),
+      }
+    );
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        plugin: null,
+        errorMessage: 'Host authentication required to manage plugin permissions.',
+      };
+    }
+    if (!res.ok) {
+      let msg = `Permission update failed (HTTP ${res.status}).`;
+      try {
+        const errBody = (await res.json()) as { error?: string };
+        if (errBody?.error) msg = errBody.error;
+      } catch {
+        // ignore
+      }
+      return { ok: false, plugin: null, errorMessage: msg };
+    }
+    const payload = (await res.json()) as { success?: boolean; plugin?: InstalledPluginSummary };
+    if (!payload?.plugin) {
+      return {
+        ok: false,
+        plugin: null,
+        errorMessage: 'Permission update response did not include plugin status.',
+      };
+    }
+    return {
+      ok: true,
+      plugin: sanitizePluginSummary(payload.plugin),
+      errorMessage: null,
+    };
+  } catch {
+    return {
+      ok: false,
+      plugin: null,
+      errorMessage: 'Cannot reach the Plugin Manager API.',
+    };
+  }
+}

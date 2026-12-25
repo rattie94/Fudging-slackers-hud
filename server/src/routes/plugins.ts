@@ -484,14 +484,9 @@ export function createPluginsRouter(
     }
   });
 
-  router.post('/:id/permissions', (req, res) => {
+  router.post('/:id/permissions', async (req, res) => {
     try {
       const id = req.params.id;
-      const status = pluginManager.getStatus(id);
-      if (!status) {
-        res.status(404).json({ error: `Plugin not found: ${id}` });
-        return;
-      }
       const { grant, revoke } = (req.body ?? {}) as {
         grant?: unknown;
         revoke?: unknown;
@@ -505,21 +500,39 @@ export function createPluginsRouter(
           return;
         }
       }
-      for (const perm of grantList as string[]) {
-        pluginStore.grantPermission(id, perm);
-      }
-      for (const perm of revokeList as string[]) {
-        pluginStore.revokePermission(id, perm);
-        broker.notifyPermissionRevoked(id, perm);
-      }
-      if (revokeList.length > 0) {
-        revokeSandboxSessionsForPlugin(id);
-        void wasmRuntime?.terminatePluginWorker(id);
+
+      const updated = await pluginManager.applyPermissionChanges(id, {
+        grant: grantList as string[],
+        revoke: revokeList as string[],
+        onRevoked: (revokedPerms) => {
+          broker.notifyPermissionRevoked(id);
+          for (const perm of revokedPerms) {
+            broker.notifyPermissionRevoked(id, perm);
+          }
+          revokeSandboxSessionsForPlugin(id);
+        },
+      });
+
+      if (revokeList.length > 0 && wasmRuntime) {
+        try {
+          await wasmRuntime.terminatePluginWorker(id);
+        } catch (termErr) {
+          console.warn(
+            `[Plugins] Failed to terminate WASM worker after permission revocation for ${id}:`,
+            termErr instanceof Error ? termErr.message : String(termErr)
+          );
+        }
       }
 
-      res.json({ success: true, plugin: pluginManager.getStatus(id) });
+      res.json({ success: true, plugin: updated });
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Permission update failed' });
+      const statusCode =
+        typeof (err as { statusCode?: unknown })?.statusCode === 'number'
+          ? (err as { statusCode: number }).statusCode
+          : 400;
+      res.status(statusCode).json({
+        error: err instanceof Error ? err.message : 'Permission update failed',
+      });
     }
   });
 
