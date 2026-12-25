@@ -13,6 +13,8 @@ import {
   X,
 } from 'lucide-react';
 import {
+  arePluginSettingsDirty,
+  buildInitialSettingsDraft,
   buildPluginPermissionRows,
   canAccessPluginManagerUi,
   canInstallValidatedPackage,
@@ -24,12 +26,15 @@ import {
   formatPluginTierLabel,
   getPermissionDescription,
   installOrUpdatePluginPackage,
+  savePluginSettings,
   updatePluginPermissions,
   validatePluginPackage,
+  validatePluginSettingsDraft,
   validatePluginZipSelection,
   type FetchLike,
   type InstalledPluginSummary,
   type PluginManagerLoadState,
+  type PluginSettingsValues,
   type PluginValidationResponse,
 } from '../utils/pluginManagerClient.ts';
 
@@ -123,6 +128,14 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
     action: 'grant' | 'revoke';
   } | null>(null);
   const [updatingPermission, setUpdatingPermission] = useState(false);
+  // Phase 4B.4.1 host-only settings editor state
+  const [settingsDraft, setSettingsDraft] = useState<PluginSettingsValues>(() => {
+    const initial =
+      initialSnapshot?.plugins?.find((p) => p.id === (initialSnapshot?.selectedId ?? initialSnapshot?.plugins?.[0]?.id)) ??
+      initialSnapshot?.plugins?.[0];
+    return initial ? buildInitialSettingsDraft(initial.settingsSchema, initial.settings) : {};
+  });
+  const [savingSettings, setSavingSettings] = useState(false);
   const operationLockRef = useRef(false);
 
   const loadList = useCallback(async () => {
@@ -341,6 +354,76 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
     selectedDetail && selectedId === selectedDetail.id
       ? selectedDetail
       : plugins.find((p) => p.id === selectedId) ?? null;
+
+  useEffect(() => {
+    if (!activeDetail) {
+      setSettingsDraft({});
+      return;
+    }
+    setSettingsDraft(buildInitialSettingsDraft(activeDetail.settingsSchema, activeDetail.settings));
+  }, [activeDetail?.id]);
+
+  const handleCancelSettingsEdit = () => {
+    if (!activeDetail || savingSettings) return;
+    setSettingsDraft(buildInitialSettingsDraft(activeDetail.settingsSchema, activeDetail.settings));
+  };
+
+  const handleSaveSettings = async () => {
+    if (
+      !isHostAllowed ||
+      !activeDetail ||
+      !activeDetail.enabled ||
+      !activeDetail.grantedPermissions.includes('storage:plugin') ||
+      operationLockRef.current ||
+      savingSettings ||
+      updatingPermission ||
+      validatingZip ||
+      installingZip
+    ) {
+      return;
+    }
+    const clientErrors = validatePluginSettingsDraft(activeDetail.settingsSchema, settingsDraft);
+    if (Object.keys(clientErrors).length > 0) {
+      setActionFeedback({
+        ok: false,
+        message: 'Fix settings validation errors before saving.',
+      });
+      return;
+    }
+    operationLockRef.current = true;
+    setSavingSettings(true);
+    setActionFeedback(null);
+    try {
+      const saveRes = await savePluginSettings(
+        apiBase,
+        activeDetail.id,
+        settingsDraft,
+        fetchImpl
+      );
+      if (!saveRes.ok) {
+        setActionFeedback({
+          ok: false,
+          message: saveRes.errorMessage || 'Failed to save plugin settings.',
+        });
+        return;
+      }
+      await loadList();
+      const detailRes = await fetchPluginDetail(apiBase, activeDetail.id, fetchImpl);
+      if (detailRes.ok && detailRes.plugin) {
+        setSelectedDetail(detailRes.plugin);
+        setSettingsDraft(
+          buildInitialSettingsDraft(detailRes.plugin.settingsSchema, detailRes.plugin.settings)
+        );
+      }
+      setActionFeedback({
+        ok: true,
+        message: `Saved settings for ${activeDetail.name}.`,
+      });
+    } finally {
+      setSavingSettings(false);
+      operationLockRef.current = false;
+    }
+  };
 
   const validatedManifest = validationResult?.manifest ?? null;
   const existingTargetPlugin = validatedManifest
@@ -1042,23 +1125,220 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
                   </div>
                 )}
 
-              {activeDetail.settingsSchema && activeDetail.settingsSchema.length > 0 && (
-                <div className="rounded-lg border border-white/10 bg-black/35 p-2.5 text-[11px]">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                    Declared Settings ({activeDetail.settingsSchema.length})
-                  </div>
-                  <div className="mt-1 space-y-0.5 text-zinc-300">
-                    {activeDetail.settingsSchema.map((s) => (
-                      <div key={s.key} className="flex items-center justify-between">
-                        <span>{s.label}</span>
-                        <span className="font-mono-tabular text-[10px] text-zinc-400">
-                          {s.key} ({s.type})
+              {activeDetail.settingsSchema && activeDetail.settingsSchema.length > 0 && (() => {
+                const canEditSettings =
+                  activeDetail.enabled &&
+                  activeDetail.grantedPermissions.includes('storage:plugin');
+                const settingsErrors = validatePluginSettingsDraft(
+                  activeDetail.settingsSchema,
+                  settingsDraft
+                );
+                const hasSettingsErrors = Object.keys(settingsErrors).length > 0;
+                const isSettingsDirty = arePluginSettingsDirty(
+                  activeDetail.settingsSchema,
+                  activeDetail.settings,
+                  settingsDraft
+                );
+                const busy =
+                  savingSettings || updatingPermission || validatingZip || installingZip;
+
+                return (
+                  <div
+                    data-testid="plugins-settings-section"
+                    className="rounded-lg border border-white/10 bg-black/35 p-2.5 space-y-2.5 text-[11px]"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                          Plugin Settings ({activeDetail.settingsSchema.length})
                         </span>
+                        {isSettingsDirty && (
+                          <span
+                            data-testid="plugins-settings-unsaved-badge"
+                            className="rounded border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-200"
+                          >
+                            Unsaved Changes
+                          </span>
+                        )}
                       </div>
-                    ))}
+                    </div>
+
+                    {!activeDetail.enabled ? (
+                      <div
+                        data-testid="plugins-settings-disabled-notice"
+                        className="rounded border border-zinc-500/40 bg-zinc-800/40 px-2.5 py-1.5 text-[11px] text-zinc-300"
+                      >
+                        Plugin must be enabled before editing settings.
+                      </div>
+                    ) : !activeDetail.grantedPermissions.includes('storage:plugin') ? (
+                      <div
+                        data-testid="plugins-settings-permission-notice"
+                        className="rounded border border-amber-400/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200"
+                      >
+                        Grant <span className="font-mono-tabular">storage:plugin</span> permission to save settings for this plugin.
+                      </div>
+                    ) : null}
+
+                    <div className="space-y-2">
+                      {activeDetail.settingsSchema.map((def) => {
+                        const fieldErr = settingsErrors[def.key];
+                        const val = settingsDraft[def.key];
+                        const savedVal =
+                          activeDetail.settings?.[def.key] !== undefined
+                            ? activeDetail.settings[def.key]
+                            : def.default;
+                        const fieldDirty = val !== savedVal;
+
+                        return (
+                          <div
+                            key={def.key}
+                            data-testid={`plugin-setting-field-${def.key}`}
+                            className={`rounded border p-2 space-y-1 ${
+                              fieldDirty
+                                ? 'border-amber-400/50 bg-[#220a2c]'
+                                : 'border-white/10 bg-black/30'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <label className="font-semibold text-zinc-100">
+                                {def.label}
+                                <span className="ml-1.5 font-mono-tabular text-[10px] text-zinc-400">
+                                  ({def.key})
+                                </span>
+                              </label>
+                              {def.type === 'boolean' && (
+                                <input
+                                  type="checkbox"
+                                  data-testid={`plugin-setting-input-${def.key}`}
+                                  checked={Boolean(val)}
+                                  disabled={!canEditSettings || busy}
+                                  onChange={(e) =>
+                                    setSettingsDraft((prev) => ({
+                                      ...prev,
+                                      [def.key]: e.target.checked,
+                                    }))
+                                  }
+                                  className="h-4 w-4 accent-pink-500 cursor-pointer disabled:opacity-50"
+                                />
+                              )}
+                            </div>
+
+                            {def.description && (
+                              <p className="text-[10px] text-zinc-400">{def.description}</p>
+                            )}
+
+                            {def.type === 'number' && (
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="number"
+                                  data-testid={`plugin-setting-input-${def.key}`}
+                                  value={typeof val === 'number' && Number.isFinite(val) ? val : ''}
+                                  min={def.min}
+                                  max={def.max}
+                                  disabled={!canEditSettings || busy}
+                                  onChange={(e) => {
+                                    const raw = e.target.value;
+                                    const parsed = raw === '' ? Number.NaN : Number(raw);
+                                    setSettingsDraft((prev) => ({
+                                      ...prev,
+                                      [def.key]: parsed,
+                                    }));
+                                  }}
+                                  className="w-36 rounded border border-white/20 bg-black/50 px-2 py-1 font-mono-tabular text-xs text-white focus:border-pink-400 focus:outline-none disabled:opacity-50"
+                                />
+                                {(def.min !== undefined || def.max !== undefined) && (
+                                  <span className="text-[10px] text-zinc-400 font-mono-tabular">
+                                    {def.min !== undefined ? `min ${def.min}` : ''}
+                                    {def.min !== undefined && def.max !== undefined ? ' • ' : ''}
+                                    {def.max !== undefined ? `max ${def.max}` : ''}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
+                            {def.type === 'string' && (
+                              <input
+                                type="text"
+                                data-testid={`plugin-setting-input-${def.key}`}
+                                value={typeof val === 'string' ? val : ''}
+                                maxLength={240}
+                                disabled={!canEditSettings || busy}
+                                onChange={(e) =>
+                                  setSettingsDraft((prev) => ({
+                                    ...prev,
+                                    [def.key]: e.target.value,
+                                  }))
+                                }
+                                className="w-full rounded border border-white/20 bg-black/50 px-2 py-1 text-xs text-white focus:border-pink-400 focus:outline-none disabled:opacity-50"
+                              />
+                            )}
+
+                            {def.type === 'select' && (
+                              <select
+                                data-testid={`plugin-setting-input-${def.key}`}
+                                value={typeof val === 'string' ? val : ''}
+                                disabled={!canEditSettings || busy}
+                                onChange={(e) =>
+                                  setSettingsDraft((prev) => ({
+                                    ...prev,
+                                    [def.key]: e.target.value,
+                                  }))
+                                }
+                                className="w-full rounded border border-white/20 bg-[#14061b] px-2 py-1 text-xs text-white focus:border-pink-400 focus:outline-none disabled:opacity-50"
+                              >
+                                {(def.options ?? []).map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+
+                            {def.type !== 'boolean' &&
+                              def.type !== 'number' &&
+                              def.type !== 'string' &&
+                              def.type !== 'select' && (
+                                <div className="text-[10px] text-amber-300">
+                                  Unsupported setting type: {def.type}
+                                </div>
+                              )}
+
+                            {fieldErr && (
+                              <div
+                                data-testid={`plugin-setting-error-${def.key}`}
+                                className="text-[10px] text-rose-300"
+                              >
+                                {fieldErr}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        data-testid="plugins-settings-cancel-btn"
+                        disabled={!isSettingsDirty || busy}
+                        onClick={handleCancelSettingsEdit}
+                        className="cursor-pointer rounded border border-white/20 bg-white/5 px-2.5 py-1 text-[10px] font-semibold text-zinc-200 hover:bg-white/15 disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="plugins-settings-save-btn"
+                        disabled={!canEditSettings || !isSettingsDirty || hasSettingsErrors || busy}
+                        onClick={() => void handleSaveSettings()}
+                        className="cursor-pointer rounded bg-pink-500 px-3 py-1 text-[10px] font-black text-white hover:bg-pink-400 disabled:opacity-50 transition"
+                      >
+                        {savingSettings ? 'Saving...' : 'Save Settings'}
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[10px] text-zinc-400 font-mono-tabular">
                 <span className="inline-flex items-center gap-1">

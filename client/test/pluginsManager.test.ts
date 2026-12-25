@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  arePluginSettingsDirty,
+  buildInitialSettingsDraft,
   buildPluginPermissionRows,
   canAccessPluginManagerUi,
   canInstallValidatedPackage,
@@ -17,9 +19,12 @@ import {
   MAX_PLUGIN_ZIP_BYTES,
   PERMISSION_DESCRIPTIONS,
   sanitizePluginSummary,
+  savePluginSettings,
   updatePluginPermissions,
   validatePluginPackage,
+  validatePluginSettingsDraft,
   validatePluginZipSelection,
+  type InstalledPluginSettingSchemaItem,
   type InstalledPluginSummary,
 } from '../src/utils/pluginManagerClient.ts';
 
@@ -501,6 +506,86 @@ test('Phase 4B.3 PluginsManagerSection enforces individual confirmation, no blan
   assert.match(sectionSrc, /Allowed hosts:/);
   assert.match(sectionSrc, /disabled=\{updatingPermission \|\| validatingZip \|\| installingZip\}/);
   assert.equal(/grant\s*all/i.test(sectionSrc), false);
+});
+
+test('Phase 4B.4.1 settings draft, validation, dirty state, and savePluginSettings cover all 4 setting types', async () => {
+  const schema: InstalledPluginSettingSchemaItem[] = [
+    { key: 'enabledFeature', type: 'boolean', label: 'Enable Feature', default: true },
+    { key: 'refreshSec', type: 'number', label: 'Refresh (s)', default: 5, min: 1, max: 60 },
+    { key: 'header', type: 'string', label: 'Header', default: 'Live' },
+    {
+      key: 'theme',
+      type: 'select',
+      label: 'Theme',
+      default: 'pink',
+      options: [
+        { label: 'Pink', value: 'pink' },
+        { label: 'Amber', value: 'amber' },
+      ],
+    },
+  ];
+
+  const initial = buildInitialSettingsDraft(schema, { refreshSec: 10 });
+  assert.deepEqual(initial, {
+    enabledFeature: true,
+    refreshSec: 10,
+    header: 'Live',
+    theme: 'pink',
+  });
+  assert.equal(arePluginSettingsDirty(schema, { refreshSec: 10 }, initial), false);
+
+  const modified = { ...initial, header: 'Updated' };
+  assert.equal(arePluginSettingsDirty(schema, { refreshSec: 10 }, modified), true);
+  assert.deepEqual(validatePluginSettingsDraft(schema, modified), {});
+
+  // Invalid constraints & undeclared key
+  const errs = validatePluginSettingsDraft(schema, {
+    enabledFeature: 'yes',
+    refreshSec: 999,
+    header: 'x'.repeat(241),
+    theme: 'invalid-opt',
+    extraKey: 123,
+  });
+  assert.ok(errs.enabledFeature);
+  assert.ok(errs.refreshSec);
+  assert.ok(errs.header);
+  assert.ok(errs.theme);
+  assert.ok(errs.extraKey);
+
+  // savePluginSettings success & failure
+  const saveOk = await savePluginSettings(
+    'http://localhost:1080',
+    'com.example.demo-plugin',
+    modified,
+    async (url, init) => {
+      assert.match(url, /\/api\/plugins\/com\.example\.demo-plugin\/settings$/);
+      assert.deepEqual(JSON.parse(String(init?.body)), modified);
+      return new Response(JSON.stringify({ success: true, settings: modified }), { status: 200 });
+    }
+  );
+  assert.equal(saveOk.ok, true);
+  assert.deepEqual(saveOk.settings, modified);
+
+  const saveForbidden = await savePluginSettings(
+    'http://localhost:1080',
+    'com.example.demo-plugin',
+    modified,
+    async () => new Response(JSON.stringify({ error: 'Permission denied' }), { status: 403 })
+  );
+  assert.equal(saveForbidden.ok, false);
+  assert.match(saveForbidden.errorMessage || '', /Permission denied/);
+
+  const sectionSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../src/components/PluginsManagerSection.tsx'),
+    'utf8'
+  );
+  assert.match(sectionSrc, /plugins-settings-section/);
+  assert.match(sectionSrc, /plugins-settings-unsaved-badge/);
+  assert.match(sectionSrc, /plugins-settings-save-btn/);
+  assert.match(sectionSrc, /plugins-settings-cancel-btn/);
+  assert.match(sectionSrc, /plugins-settings-disabled-notice/);
+  assert.match(sectionSrc, /plugins-settings-permission-notice/);
+  assert.match(sectionSrc, /handleSaveSettings/);
 });
 
 test('SettingsHubWindow preserves v1 MODS tab alongside host-only v2 PLUGINS tab', () => {

@@ -536,27 +536,21 @@ export function createPluginsRouter(
     }
   });
 
-  router.post('/:id/settings', (req, res) => {
+  router.post('/:id/settings', async (req, res) => {
+    const id = req.params.id;
     try {
-      const id = req.params.id;
-      const status = pluginManager.getStatus(id);
-      if (!status || !status.enabled) {
-        res.status(404).json({ error: `Active plugin not found: ${id}` });
-        return;
-      }
-      const rec = pluginStore.getPlugin(id);
-      const manifest = rec ? (JSON.parse(rec.manifestJson) as { settings?: unknown[] }) : null;
-      const defs = Array.isArray(manifest?.settings) ? manifest.settings : [];
-      const validated = pluginManager.validateSettingValues(
-        defs as Parameters<PluginManager['validateSettingValues']>[0],
-        (req.body ?? {}) as Record<string, unknown>
-      );
-      const ctx = broker.createContext(id, 'host');
-      broker.setStorageItem(ctx, 'settings', validated);
+      const validated = await pluginManager.updatePluginSettings(id, req.body, (merged) => {
+        const ctx = broker.createContext(id, 'host');
+        broker.setStorageItem(ctx, 'settings', merged);
+      });
       res.json({ success: true, settings: validated });
     } catch (err) {
-      res.status(403).json({
-        error: err instanceof Error ? err.message : 'Failed to save plugin settings',
+      const statusCode =
+        typeof (err as { statusCode?: unknown })?.statusCode === 'number'
+          ? (err as { statusCode: number }).statusCode
+          : 400;
+      res.status(statusCode).json({
+        error: err instanceof Error ? err.message : 'Invalid plugin settings',
       });
     }
   });

@@ -20,9 +20,13 @@ export interface InstalledPluginPanelSummary {
 
 export interface InstalledPluginSettingSchemaItem {
   key: string;
-  type: string;
+  type: 'boolean' | 'number' | 'string' | 'select' | string;
   label: string;
   description?: string;
+  default?: boolean | number | string;
+  min?: number;
+  max?: number;
+  options?: Array<{ label: string; value: string }>;
 }
 
 export interface InstalledPluginSummary {
@@ -47,6 +51,7 @@ export interface InstalledPluginSummary {
   panels: InstalledPluginPanelSummary[];
   compute?: { entry: string; exportName?: string } | null;
   settingsSchema?: InstalledPluginSettingSchemaItem[];
+  settings?: Record<string, boolean | number | string>;
   installedAtIso: string;
   updatedAtIso: string;
 }
@@ -189,8 +194,28 @@ export function sanitizePluginSummary(raw: InstalledPluginSummary): InstalledPlu
           type: String(s.type ?? 'string'),
           label: String(s.label ?? s.key ?? ''),
           ...(typeof s.description === 'string' ? { description: s.description } : {}),
+          ...(s.default !== undefined ? { default: s.default } : {}),
+          ...(typeof s.min === 'number' && Number.isFinite(s.min) ? { min: s.min } : {}),
+          ...(typeof s.max === 'number' && Number.isFinite(s.max) ? { max: s.max } : {}),
+          ...(Array.isArray(s.options)
+            ? {
+                options: s.options.map((o) => ({
+                  label: String(o.label ?? o.value ?? ''),
+                  value: String(o.value ?? ''),
+                })),
+              }
+            : {}),
         }))
       : [],
+    settings:
+      raw.settings && typeof raw.settings === 'object' && !Array.isArray(raw.settings)
+        ? Object.fromEntries(
+            Object.entries(raw.settings).filter(
+              ([, v]) =>
+                typeof v === 'boolean' || typeof v === 'number' || typeof v === 'string'
+            )
+          )
+        : {},
     installedAtIso: String(raw.installedAtIso ?? ''),
     updatedAtIso: String(raw.updatedAtIso ?? ''),
   };
@@ -708,6 +733,157 @@ export async function updatePluginPermissions(
     return {
       ok: false,
       plugin: null,
+      errorMessage: 'Cannot reach the Plugin Manager API.',
+    };
+  }
+}
+
+export type PluginSettingsValues = Record<string, boolean | number | string>;
+
+export function buildInitialSettingsDraft(
+  schema: InstalledPluginSettingSchemaItem[] | undefined,
+  savedSettings: PluginSettingsValues | undefined
+): PluginSettingsValues {
+  const out: PluginSettingsValues = {};
+  if (!Array.isArray(schema)) return out;
+  for (const def of schema) {
+    const saved = savedSettings?.[def.key];
+    if (def.type === 'boolean') {
+      out[def.key] = typeof saved === 'boolean' ? saved : Boolean(def.default);
+    } else if (def.type === 'number') {
+      out[def.key] =
+        typeof saved === 'number' && Number.isFinite(saved)
+          ? saved
+          : typeof def.default === 'number' && Number.isFinite(def.default)
+            ? def.default
+            : 0;
+    } else if (def.type === 'string' || def.type === 'select') {
+      out[def.key] =
+        typeof saved === 'string'
+          ? saved
+          : typeof def.default === 'string'
+            ? def.default
+            : '';
+    }
+  }
+  return out;
+}
+
+export function validatePluginSettingsDraft(
+  schema: InstalledPluginSettingSchemaItem[] | undefined,
+  draft: Record<string, unknown>
+): Record<string, string> {
+  const errors: Record<string, string> = {};
+  if (!Array.isArray(schema)) return errors;
+  const defByKey = new Map(schema.map((d) => [d.key, d]));
+
+  for (const key of Object.keys(draft)) {
+    if (!defByKey.has(key)) {
+      errors[key] = `Undeclared setting key: ${key}`;
+    }
+  }
+
+  for (const def of schema) {
+    const val = draft[def.key];
+    if (def.type === 'boolean') {
+      if (typeof val !== 'boolean') {
+        errors[def.key] = 'Must be true or false.';
+      }
+    } else if (def.type === 'number') {
+      if (typeof val !== 'number' || !Number.isFinite(val)) {
+        errors[def.key] = 'Must be a valid finite number.';
+      } else {
+        if (typeof def.min === 'number' && val < def.min) {
+          errors[def.key] = `Must be at least ${def.min}.`;
+        } else if (typeof def.max === 'number' && val > def.max) {
+          errors[def.key] = `Must be at most ${def.max}.`;
+        }
+      }
+    } else if (def.type === 'string') {
+      if (typeof val !== 'string') {
+        errors[def.key] = 'Must be text.';
+      } else if (val.length > 240) {
+        errors[def.key] = 'Must be 240 characters or fewer.';
+      }
+    } else if (def.type === 'select') {
+      const allowed = new Set((def.options ?? []).map((o) => o.value));
+      if (typeof val !== 'string' || !allowed.has(val)) {
+        errors[def.key] = 'Must match one of the allowed options.';
+      }
+    } else {
+      errors[def.key] = `Unsupported setting type: ${def.type}`;
+    }
+  }
+  return errors;
+}
+
+export function arePluginSettingsDirty(
+  schema: InstalledPluginSettingSchemaItem[] | undefined,
+  savedSettings: PluginSettingsValues | undefined,
+  draft: PluginSettingsValues
+): boolean {
+  if (!Array.isArray(schema) || schema.length === 0) return false;
+  const baseline = buildInitialSettingsDraft(schema, savedSettings);
+  for (const def of schema) {
+    if (draft[def.key] !== baseline[def.key]) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export interface PluginSettingsSaveResult {
+  ok: boolean;
+  settings: PluginSettingsValues | null;
+  errorMessage: string | null;
+}
+
+export async function savePluginSettings(
+  apiBase: string,
+  pluginId: string,
+  values: PluginSettingsValues,
+  fetchImpl: FetchLike = apiFetch
+): Promise<PluginSettingsSaveResult> {
+  const base = apiBase.replace(/\/+$/, '');
+  try {
+    const res = await fetchImpl(
+      `${base}/api/plugins/${encodeURIComponent(pluginId)}/settings`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(values),
+      }
+    );
+    if (res.status === 401 || res.status === 403) {
+      let msg = 'Host authentication or storage:plugin permission required to save settings.';
+      try {
+        const errBody = (await res.json()) as { error?: string };
+        if (errBody?.error) msg = errBody.error;
+      } catch {
+        // ignore
+      }
+      return { ok: false, settings: null, errorMessage: msg };
+    }
+    if (!res.ok) {
+      let msg = `Failed to save settings (HTTP ${res.status}).`;
+      try {
+        const errBody = (await res.json()) as { error?: string };
+        if (errBody?.error) msg = errBody.error;
+      } catch {
+        // ignore
+      }
+      return { ok: false, settings: null, errorMessage: msg };
+    }
+    const payload = (await res.json()) as { success?: boolean; settings?: PluginSettingsValues };
+    return {
+      ok: true,
+      settings: payload?.settings ?? values,
+      errorMessage: null,
+    };
+  } catch {
+    return {
+      ok: false,
+      settings: null,
       errorMessage: 'Cannot reach the Plugin Manager API.',
     };
   }

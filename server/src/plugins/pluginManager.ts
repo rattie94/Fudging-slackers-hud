@@ -62,7 +62,8 @@ export interface ManagedPluginStatus {
   dependencies: Record<string, string>;
   panels: PluginManifestV2['panels'];
   compute: { entry: string; exportName?: string } | null;
-  settingsSchema: Array<{ key: string; type: string; label: string; description?: string }>;
+  settingsSchema: PluginSettingDefinition[];
+  settings: Record<string, boolean | number | string>;
   installedAtIso: string;
   updatedAtIso: string;
 }
@@ -1107,6 +1108,98 @@ export class PluginManager {
     return out;
   }
 
+  public validateStrictSettingValues(
+    defs: PluginSettingDefinition[],
+    rawValues: unknown
+  ): Record<string, boolean | number | string> {
+    if (!rawValues || typeof rawValues !== 'object' || Array.isArray(rawValues)) {
+      throw new Error('Settings payload must be a JSON object');
+    }
+    const input = rawValues as Record<string, unknown>;
+    const keys = Object.keys(input);
+    if (keys.length > 100) {
+      throw new Error('Settings payload exceeds maximum key limit');
+    }
+    const serializedBytes = Buffer.byteLength(JSON.stringify(input), 'utf8');
+    if (serializedBytes > 16 * 1024) {
+      throw new Error('Settings payload exceeds 16 KB limit');
+    }
+    const defByKey = new Map(defs.map((d) => [d.key, d]));
+    for (const key of keys) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        throw new Error(`Invalid setting key: ${key}`);
+      }
+      const def = defByKey.get(key);
+      if (!def) {
+        throw new Error(`Undeclared setting key: ${key}`);
+      }
+      const val = input[key];
+      if (def.type === 'boolean') {
+        if (typeof val !== 'boolean') {
+          throw new Error(`Setting "${key}" must be a boolean`);
+        }
+      } else if (def.type === 'number') {
+        if (typeof val !== 'number' || !Number.isFinite(val)) {
+          throw new Error(`Setting "${key}" must be a finite number`);
+        }
+        if (def.min !== undefined && val < def.min) {
+          throw new Error(`Setting "${key}" must be >= ${def.min}`);
+        }
+        if (def.max !== undefined && val > def.max) {
+          throw new Error(`Setting "${key}" must be <= ${def.max}`);
+        }
+      } else if (def.type === 'string') {
+        if (typeof val !== 'string') {
+          throw new Error(`Setting "${key}" must be a string`);
+        }
+        if (val.length > 240) {
+          throw new Error(`Setting "${key}" exceeds 240 characters`);
+        }
+      } else if (def.type === 'select') {
+        const allowed = new Set((def.options ?? []).map((o) => o.value));
+        if (typeof val !== 'string' || !allowed.has(val)) {
+          throw new Error(`Setting "${key}" must be one of the allowed options`);
+        }
+      }
+    }
+    return this.validateSettingValues(defs, input);
+  }
+
+  public async updatePluginSettings(
+    pluginId: string,
+    rawValues: unknown,
+    persist: (validated: Record<string, boolean | number | string>) => void
+  ): Promise<Record<string, boolean | number | string>> {
+    validatePluginId(pluginId);
+    return this.withPluginLock(pluginId, 'settings', async () => {
+      const status = this.getStatus(pluginId);
+      if (!status || !status.enabled) {
+        const err = new Error(`Active plugin not found: ${pluginId}`);
+        (err as Error & { statusCode?: number }).statusCode = 404;
+        throw err;
+      }
+      const rec = this.store.getPlugin(pluginId);
+      const manifest = rec ? this.parseStoredManifest(rec) : null;
+      const defs = manifest ? manifest.settings : [];
+      this.validateStrictSettingValues(defs, rawValues);
+      const existing = this.resolvePluginSettings(pluginId);
+      const merged = this.validateSettingValues(defs, {
+        ...existing,
+        ...(rawValues as Record<string, unknown>),
+      });
+      try {
+        persist(merged);
+      } catch (err) {
+        const wrapped = new Error(
+          err instanceof Error ? err.message : 'Failed to save plugin settings'
+        );
+        (wrapped as Error & { statusCode?: number }).statusCode = 403;
+        throw wrapped;
+      }
+      return merged;
+    });
+  }
+
   public resolvePluginSettings(pluginId: string): Record<string, boolean | number | string> {
     const rec = this.store.getPlugin(pluginId);
     const manifest = rec ? this.parseStoredManifest(rec) : null;
@@ -1317,14 +1410,8 @@ export class PluginManager {
       compute: manifest?.compute
         ? { entry: manifest.compute.entry, exportName: manifest.compute.exportName }
         : null,
-      settingsSchema: manifest
-        ? manifest.settings.map((s) => ({
-            key: s.key,
-            type: s.type,
-            label: s.label,
-            ...(s.description ? { description: s.description } : {}),
-          }))
-        : [],
+      settingsSchema: manifest ? manifest.settings.map((s) => ({ ...s })) : [],
+      settings: manifest ? this.resolvePluginSettings(rec.id) : {},
       installedAtIso: rec.installedAtIso,
       updatedAtIso: rec.updatedAtIso,
     };

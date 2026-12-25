@@ -666,3 +666,312 @@ test('Phase 4B.3.1 audit: revocation invalidates sandbox sessions, stale context
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test('Phase 4B.4.1 settings editor server validation, persistence, isolation, Pair/OBS 403, and update preservation', async () => {
+  const workDir = makeTempDir('fs-settings-work-');
+  const dataDir = makeTempDir('fs-settings-data-');
+  const pluginDir = path.join(workDir, 'settings-plugin');
+  fs.mkdirSync(path.join(pluginDir, 'panels'), { recursive: true });
+  fs.writeFileSync(
+    path.join(pluginDir, 'panels', 'main.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      id: 'main',
+      title: 'Main',
+      refreshMs: 2000,
+      root: { type: 'card', title: 'Settings', children: [{ type: 'text', text: 'Hi' }] },
+    }),
+    'utf8'
+  );
+  const manifestObj = {
+    manifestVersion: 2,
+    id: 'com.example.settings-test',
+    name: 'Settings Test Plugin',
+    description: 'Tests settings schema validation and persistence',
+    version: '1.0.0',
+    apiVersion: '^2.0.0',
+    author: 'Test',
+    tier: 'declarative',
+    platforms: ['windows'],
+    permissions: ['storage:plugin'],
+    panels: [
+      {
+        id: 'main',
+        title: 'Main',
+        dockLabel: 'Main',
+        entry: 'panels/main.json',
+        defaults: { title: 'Main', width: 320, height: 200, minW: 200, minH: 120 },
+      },
+    ],
+    settings: [
+      { key: 'showBadge', type: 'boolean', label: 'Show Badge', default: true },
+      { key: 'intervalSec', type: 'number', label: 'Interval', default: 5, min: 1, max: 60 },
+      { key: 'titleText', type: 'string', label: 'Title', default: 'Default Title' },
+      {
+        key: 'mode',
+        type: 'select',
+        label: 'Mode',
+        default: 'compact',
+        options: [
+          { label: 'Compact', value: 'compact' },
+          { label: 'Full', value: 'full' },
+        ],
+      },
+    ],
+  };
+  fs.writeFileSync(path.join(pluginDir, 'fshud-plugin.json'), JSON.stringify(manifestObj), 'utf8');
+  const packedV1 = packPluginDirectory(pluginDir);
+  assert.equal(packedV1.ok, true);
+
+  const handle = await startApiServer({ dataDir, port: 0 });
+  const baseUrl = `http://127.0.0.1:${handle.port}`;
+  try {
+    const inst = await fetch(`${baseUrl}/api/plugins/install`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ zipBase64: packedV1.zipBuffer.toString('base64'), allowUpdate: false }),
+    });
+    assert.equal(inst.status, 200);
+
+    // Disabled plugin cannot have settings saved (404)
+    const disabledSave = await fetch(`${baseUrl}/api/plugins/${manifestObj.id}/settings`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ showBadge: false }),
+    });
+    assert.equal(disabledSave.status, 404);
+
+    // Grant storage:plugin and enable
+    await fetch(`${baseUrl}/api/plugins/${manifestObj.id}/permissions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ grant: ['storage:plugin'] }),
+    });
+    const en = await fetch(`${baseUrl}/api/plugins/${manifestObj.id}/enable`, {
+      method: 'POST',
+      headers: { 'X-FS-Host-Token': handle.security.hostToken },
+    });
+    assert.equal(en.status, 200);
+
+    // Pair & OBS rejected with 403
+    const pairSave = await fetch(`${baseUrl}/api/plugins/${manifestObj.id}/settings`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${handle.security.pairToken}`,
+      },
+      body: JSON.stringify({ showBadge: false }),
+    });
+    assert.equal(pairSave.status, 403);
+
+    const obsSave = await fetch(`${baseUrl}/api/plugins/${manifestObj.id}/settings`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Obs-Token': handle.security.obsToken,
+      },
+      body: JSON.stringify({ showBadge: false }),
+    });
+    assert.equal(obsSave.status, 403);
+
+    // Save valid settings
+    const validSave = await fetch(`${baseUrl}/api/plugins/${manifestObj.id}/settings`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({
+        showBadge: false,
+        intervalSec: 15,
+        titleText: 'Custom Header',
+        mode: 'full',
+      }),
+    });
+    assert.equal(validSave.status, 200);
+
+    // Reject undeclared key, out-of-range number, >240 char string, invalid select, and >16KB payload
+    for (const badPayload of [
+      { undeclared: 'nope' },
+      { intervalSec: 999 },
+      { titleText: 'a'.repeat(241) },
+      { mode: 'unknown' },
+      { titleText: 'b'.repeat(20 * 1024) },
+    ]) {
+      const badRes = await fetch(`${baseUrl}/api/plugins/${manifestObj.id}/settings`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-FS-Host-Token': handle.security.hostToken,
+        },
+        body: JSON.stringify(badPayload),
+      });
+      assert.equal(badRes.status, 400);
+    }
+
+    // Previous valid settings remain intact after failed saves
+    const detailRes = await fetch(`${baseUrl}/api/plugins/${manifestObj.id}`, {
+      headers: { 'X-FS-Host-Token': handle.security.hostToken },
+    });
+    assert.equal(detailRes.status, 200);
+    const detailJson = await detailRes.json();
+    assert.deepEqual(detailJson.plugin.settings, {
+      showBadge: false,
+      intervalSec: 15,
+      titleText: 'Custom Header',
+      mode: 'full',
+    });
+
+    // Update plugin with unchanged settings schema -> settings preserved
+    manifestObj.version = '1.1.0';
+    fs.writeFileSync(path.join(pluginDir, 'fshud-plugin.json'), JSON.stringify(manifestObj), 'utf8');
+    const packedV2 = packPluginDirectory(pluginDir);
+    assert.equal(packedV2.ok, true);
+
+    const upd = await fetch(`${baseUrl}/api/plugins/install`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ zipBase64: packedV2.zipBuffer.toString('base64'), allowUpdate: true }),
+    });
+    assert.equal(upd.status, 200);
+    const updJson = await upd.json();
+    assert.deepEqual(updJson.plugin.settings, {
+      showBadge: false,
+      intervalSec: 15,
+      titleText: 'Custom Header',
+      mode: 'full',
+    });
+
+    // Partial update preserves unrelated existing settings
+    const partialRes = await fetch(`${baseUrl}/api/plugins/${manifestObj.id}/settings`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ intervalSec: 42 }),
+    });
+    assert.equal(partialRes.status, 200);
+    const partialJson = await partialRes.json();
+    assert.deepEqual(partialJson.settings, {
+      showBadge: false,
+      intervalSec: 42,
+      titleText: 'Custom Header',
+      mode: 'full',
+    });
+
+    // Concurrent partial updates serialize cleanly via withPluginLock without overwriting each other
+    const [c1, c2] = await Promise.all([
+      fetch(`${baseUrl}/api/plugins/${manifestObj.id}/settings`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-FS-Host-Token': handle.security.hostToken,
+        },
+        body: JSON.stringify({ showBadge: true }),
+      }),
+      fetch(`${baseUrl}/api/plugins/${manifestObj.id}/settings`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-FS-Host-Token': handle.security.hostToken,
+        },
+        body: JSON.stringify({ titleText: 'Concurrent Safe' }),
+      }),
+    ]);
+    assert.equal(c1.status, 200);
+    assert.equal(c2.status, 200);
+    const afterConcurrent = await fetch(`${baseUrl}/api/plugins/${manifestObj.id}`, {
+      headers: { 'X-FS-Host-Token': handle.security.hostToken },
+    });
+    const afterConcurrentJson = await afterConcurrent.json();
+    assert.deepEqual(afterConcurrentJson.plugin.settings, {
+      showBadge: true,
+      intervalSec: 42,
+      titleText: 'Concurrent Safe',
+      mode: 'full',
+    });
+
+    // Prototype-pollution keys, nested objects, and arrays rejected with 400
+    for (const rawBody of [
+      '{"__proto__":{"polluted":true}}',
+      JSON.stringify({ constructor: 'bad' }),
+      JSON.stringify({ prototype: 'bad' }),
+      JSON.stringify({ titleText: { nested: true } }),
+      JSON.stringify({ titleText: ['arr'] }),
+    ]) {
+      const protoRes = await fetch(`${baseUrl}/api/plugins/${manifestObj.id}/settings`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-FS-Host-Token': handle.security.hostToken,
+        },
+        body: rawBody,
+      });
+      assert.equal(protoRes.status, 400);
+    }
+    assert.equal(({}).polluted, undefined);
+
+    // Schema change on update: removed key dropped, changed type/constraint falls back safely to new default
+    manifestObj.version = '2.0.0';
+    manifestObj.settings = [
+      { key: 'showBadge', type: 'boolean', label: 'Show Badge', default: false },
+      { key: 'titleText', type: 'string', label: 'Title', default: 'Default Title' },
+      { key: 'mode', type: 'number', label: 'Mode Num', default: 12, min: 10, max: 20 },
+    ];
+    fs.writeFileSync(path.join(pluginDir, 'fshud-plugin.json'), JSON.stringify(manifestObj), 'utf8');
+    const packedV3 = packPluginDirectory(pluginDir);
+    assert.equal(packedV3.ok, true);
+
+    const updV3 = await fetch(`${baseUrl}/api/plugins/install`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ zipBase64: packedV3.zipBuffer.toString('base64'), allowUpdate: true }),
+    });
+    assert.equal(updV3.status, 200);
+    const updV3Json = await updV3.json();
+    assert.deepEqual(updV3Json.plugin.settings, {
+      showBadge: true,
+      titleText: 'Concurrent Safe',
+      mode: 12,
+    });
+
+    // Missing storage:plugin permission -> POST /settings returns 403
+    await fetch(`${baseUrl}/api/plugins/${manifestObj.id}/permissions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ revoke: ['storage:plugin'] }),
+    });
+    const noPermSave = await fetch(`${baseUrl}/api/plugins/${manifestObj.id}/settings`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ showBadge: false }),
+    });
+    assert.equal(noPermSave.status, 403);
+  } finally {
+    await handle.close();
+    fs.rmSync(workDir, { recursive: true, force: true });
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
