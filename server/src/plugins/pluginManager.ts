@@ -44,16 +44,25 @@ export interface PluginLogEntry {
 export interface ManagedPluginStatus {
   id: string;
   name: string;
+  description: string;
+  author: string;
   version: string;
   apiVersion: string;
+  hostApiVersion: string;
+  apiCompatible: boolean;
   tier: string;
   enabled: boolean;
   status: PluginLifecycleStatus;
   errorMessage: string | null;
   hasRollback: boolean;
+  platforms: PluginManifestV2['platforms'];
   requestedPermissions: string[];
   grantedPermissions: string[];
+  networkAllowlist: string[];
+  dependencies: Record<string, string>;
   panels: PluginManifestV2['panels'];
+  compute: { entry: string; exportName?: string } | null;
+  settingsSchema: Array<{ key: string; type: string; label: string; description?: string }>;
   installedAtIso: string;
   updatedAtIso: string;
 }
@@ -1251,16 +1260,34 @@ export class PluginManager {
     return {
       id: rec.id,
       name: rec.name,
+      description: manifest ? manifest.description : '',
+      author: manifest ? manifest.author : '',
       version: rec.version,
       apiVersion: rec.apiVersion,
+      hostApiVersion: HOST_PLUGIN_API_VERSION,
+      apiCompatible: isSemverCompatible(rec.apiVersion, HOST_PLUGIN_API_VERSION),
       tier: rec.tier,
       enabled: rec.enabled,
       status: rec.status,
       errorMessage: rec.errorMessage,
       hasRollback: fs.existsSync(this.getPreviousDir(rec.id)),
+      platforms: manifest ? [...manifest.platforms] : [],
       requestedPermissions: manifest ? [...manifest.permissions] : [],
       grantedPermissions: this.store.listGrantedPermissions(rec.id),
+      networkAllowlist: manifest?.networkAllowlist ? [...manifest.networkAllowlist] : [],
+      dependencies: manifest?.dependencies ? { ...manifest.dependencies } : {},
       panels: manifest ? manifest.panels : [],
+      compute: manifest?.compute
+        ? { entry: manifest.compute.entry, exportName: manifest.compute.exportName }
+        : null,
+      settingsSchema: manifest
+        ? manifest.settings.map((s) => ({
+            key: s.key,
+            type: s.type,
+            label: s.label,
+            ...(s.description ? { description: s.description } : {}),
+          }))
+        : [],
       installedAtIso: rec.installedAtIso,
       updatedAtIso: rec.updatedAtIso,
     };

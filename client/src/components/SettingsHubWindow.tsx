@@ -1,5 +1,7 @@
 import { HudInstructionsButton, HudTooltip } from './HudTooltip';
 import { installModFromManifest, isModEnabled, isModInDockPanel, loadInstalledMods, toggleInstalledMod, toggleModInDockPanel, uninstallInstalledMod, type InstalledHudMod } from '../utils/modRegistry';
+import { canAccessPluginManagerUi } from '../utils/pluginManagerClient';
+import { PluginsManagerSection } from './PluginsManagerSection';
 import React, { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../utils/apiClient';
 import {
@@ -99,7 +101,7 @@ export interface SettingsHubWindowProps {
   wsConnected: boolean;
   apiBase: string;
   ble: BleStatus;
-  initialTab?: 'about' | 'general' | 'appearance' | 'windows' | 'mods' | 'hotkeys';
+  initialTab?: 'about' | 'general' | 'appearance' | 'windows' | 'mods' | 'plugins' | 'hotkeys';
   standaloneWindow?: boolean;
   openPanelsFallback?: Record<string, boolean>;
   onTogglePanelFallback?: (panel: string) => void;
@@ -139,8 +141,12 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
   onClose,
 }) => {
   const isElectron = Boolean(window.electronOverlay?.isElectron);
-  const [tab, setTab] = useState<'about' | 'general' | 'appearance' | 'windows' | 'mods' | 'hotkeys'>(
-    initialTab
+  const canManagePlugins = canAccessPluginManagerUi({
+    isElectron,
+    isObsMode: isObsBroadcastMode(),
+  });
+  const [tab, setTab] = useState<'about' | 'general' | 'appearance' | 'windows' | 'mods' | 'plugins' | 'hotkeys'>(
+    initialTab === 'plugins' && !canManagePlugins ? 'about' : initialTab
   );
   const [statusBanner, setStatusBanner] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -593,7 +599,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
   };
 
   const TABS: Array<{
-    id: 'about' | 'general' | 'appearance' | 'windows' | 'mods' | 'hotkeys';
+    id: 'about' | 'general' | 'appearance' | 'windows' | 'mods' | 'plugins' | 'hotkeys';
     label: string;
   }> = [
     { id: 'about', label: 'ABOUT' },
@@ -601,6 +607,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
     { id: 'appearance', label: 'APPEARANCE' },
     { id: 'windows', label: 'WINDOWS' },
     { id: 'mods', label: 'MODS' },
+    ...(canManagePlugins ? [{ id: 'plugins' as const, label: 'PLUGINS' }] : []),
     { id: 'hotkeys', label: 'HOTKEYS' },
   ];
 
@@ -2378,6 +2385,15 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
               })
             )}
           </div>
+        )}
+
+        {/* ================= PLUGINS TAB (V2 HOST-ONLY READ-ONLY) ================= */}
+        {tab === 'plugins' && canManagePlugins && (
+          <PluginsManagerSection
+            apiBase={apiBase}
+            isElectron={isElectron}
+            isObsMode={isObsBroadcastMode()}
+          />
         )}
 
         {/* ================= HOTKEYS TAB ================= */}
