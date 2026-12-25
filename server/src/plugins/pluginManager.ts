@@ -382,6 +382,7 @@ export class PluginManager {
   private readonly inFlight = new Set<string>();
   private readonly logs = new Map<string, PluginLogEntry[]>();
   private readonly renameFn: (oldPath: string, newPath: string) => void;
+  private onDependentBlocked?: (pluginId: string) => void;
 
   constructor(
     public readonly store: PluginStore,
@@ -553,6 +554,10 @@ export class PluginManager {
     return { ok: true };
   }
 
+  public setOnDependentBlocked(cb: (pluginId: string) => void): void {
+    this.onDependentBlocked = cb;
+  }
+
   private reconcileDependents(): void {
     let changed = true;
     while (changed) {
@@ -568,6 +573,8 @@ export class PluginManager {
             status: 'blocked',
             errorMessage: depCheck.error || 'Dependency no longer satisfied',
           });
+          unregisterPluginPanels(rec.id);
+          this.onDependentBlocked?.(rec.id);
           this.appendLog(rec.id, 'warn', depCheck.error || 'Dependency no longer satisfied');
           changed = true;
         }
@@ -1075,11 +1082,62 @@ export class PluginManager {
       }
       try {
         this.renameWithRetrySync(previousDir, currentDir);
+        unregisterPluginPanels(pluginId);
+
         const existing = this.store.getPlugin(pluginId);
         const missingPerms = loadedPrev.manifest.permissions.filter(
           (p) => !this.store.hasPermission(pluginId, p)
         );
-        const keepEnabled = Boolean(existing?.enabled) && missingPerms.length === 0;
+        const apiCompat = isSemverCompatible(
+          loadedPrev.manifest.apiVersion,
+          HOST_PLUGIN_API_VERSION
+        );
+        const depCheck = this.checkDependencies(loadedPrev.manifest);
+
+        let nextEnabled = Boolean(existing?.enabled);
+        let nextStatus: PluginLifecycleStatus = nextEnabled ? 'enabled' : 'disabled';
+        let nextError: string | null = null;
+
+        if (nextEnabled) {
+          if (!apiCompat) {
+            nextEnabled = false;
+            nextStatus = 'blocked';
+            nextError = `Incompatible apiVersion "${loadedPrev.manifest.apiVersion}" (host is ${HOST_PLUGIN_API_VERSION})`;
+          } else if (!depCheck.ok) {
+            nextEnabled = false;
+            nextStatus = 'blocked';
+            nextError = depCheck.error || 'Missing dependencies';
+          } else if (missingPerms.length > 0) {
+            nextEnabled = false;
+            nextStatus = 'blocked';
+            nextError = `Rollback requires permission grants: ${missingPerms.join(', ')}`;
+          } else if (loadedPrev.manifest.tier === 'declarative') {
+            const decl = this.loadAndRegisterDeclarativePanels(loadedPrev.manifest);
+            if (!decl.ok) {
+              nextEnabled = false;
+              nextStatus = 'error';
+              nextError = decl.error || 'Invalid declarative panel definition';
+              unregisterPluginPanels(pluginId);
+            }
+          } else if (loadedPrev.manifest.tier === 'sandboxed-ui') {
+            const sb = this.loadAndRegisterSandboxedPanels(loadedPrev.manifest);
+            if (!sb.ok) {
+              nextEnabled = false;
+              nextStatus = 'error';
+              nextError = sb.error || 'Invalid sandboxed UI panel';
+              unregisterPluginPanels(pluginId);
+            }
+          } else if (loadedPrev.manifest.tier === 'worker') {
+            const w = this.validateWorkerWasmPackage(loadedPrev.manifest);
+            if (!w.ok) {
+              nextEnabled = false;
+              nextStatus = 'error';
+              nextError = w.error || 'Invalid WASM compute package';
+              unregisterPluginPanels(pluginId);
+            }
+          }
+        }
+
         this.store.registerPlugin({
           id: loadedPrev.manifest.id,
           name: loadedPrev.manifest.name,
@@ -1087,15 +1145,21 @@ export class PluginManager {
           apiVersion: loadedPrev.manifest.apiVersion,
           tier: loadedPrev.manifest.tier,
           manifestJson: loadedPrev.rawJson,
-          enabled: keepEnabled,
-          status: keepEnabled ? 'enabled' : 'disabled',
-          errorMessage: null,
+          enabled: nextEnabled,
+          status: nextStatus,
+          errorMessage: nextError,
         });
         if (fs.existsSync(failedCurrentDir)) {
           fs.rmSync(failedCurrentDir, { recursive: true, force: true });
         }
         this.reconcileDependents();
-        this.appendLog(pluginId, 'warn', `Rolled back to version ${loadedPrev.manifest.version}`);
+        this.appendLog(
+          pluginId,
+          nextError ? 'error' : 'warn',
+          nextError
+            ? `Rolled back to version ${loadedPrev.manifest.version} (${nextStatus}: ${nextError})`
+            : `Rolled back to version ${loadedPrev.manifest.version}`
+        );
         return this.getStatus(pluginId)!;
       } catch (err) {
         if (fs.existsSync(currentDir) && !fs.existsSync(previousDir)) {
@@ -1103,6 +1167,17 @@ export class PluginManager {
         }
         if (fs.existsSync(failedCurrentDir) && !fs.existsSync(currentDir)) {
           this.renameWithRetrySync(failedCurrentDir, currentDir);
+        }
+        const restoredRec = this.store.getPlugin(pluginId);
+        if (restoredRec?.enabled && restoredRec.status === 'enabled') {
+          const restoredManifest = this.readManifestFromDir(currentDir);
+          if (restoredManifest.ok && restoredManifest.manifest) {
+            if (restoredManifest.manifest.tier === 'declarative') {
+              this.loadAndRegisterDeclarativePanels(restoredManifest.manifest);
+            } else if (restoredManifest.manifest.tier === 'sandboxed-ui') {
+              this.loadAndRegisterSandboxedPanels(restoredManifest.manifest);
+            }
+          }
         }
         throw err;
       }

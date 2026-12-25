@@ -1277,3 +1277,125 @@ export async function exportPluginDiagnosticsReport(
     errorMessage: null,
   };
 }
+
+export interface PluginLifecycleActionResult {
+  ok: boolean;
+  plugin: InstalledPluginSummary | null;
+  errorMessage: string | null;
+}
+
+export interface PluginUninstallResult {
+  ok: boolean;
+  errorMessage: string | null;
+}
+
+async function postPluginLifecycleAction(
+  apiBase: string,
+  pluginId: string,
+  action: 'enable' | 'disable' | 'rollback',
+  fetchImpl: FetchLike = apiFetch
+): Promise<PluginLifecycleActionResult> {
+  const base = apiBase.replace(/\/+$/, '');
+  try {
+    const res = await fetchImpl(
+      `${base}/api/plugins/${encodeURIComponent(pluginId)}/${action}`,
+      { method: 'POST' }
+    );
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        plugin: null,
+        errorMessage: `Host authentication required to ${action} plugins.`,
+      };
+    }
+    if (!res.ok) {
+      let msg = `Plugin ${action} failed (HTTP ${res.status}).`;
+      try {
+        const errBody = (await res.json()) as { error?: string };
+        if (errBody?.error) msg = errBody.error;
+      } catch {
+        // ignore
+      }
+      return { ok: false, plugin: null, errorMessage: msg };
+    }
+    const payload = (await res.json()) as { success?: boolean; plugin?: InstalledPluginSummary };
+    if (!payload?.plugin) {
+      return {
+        ok: false,
+        plugin: null,
+        errorMessage: `Plugin ${action} response did not include plugin status.`,
+      };
+    }
+    return {
+      ok: true,
+      plugin: sanitizePluginSummary(payload.plugin),
+      errorMessage: null,
+    };
+  } catch {
+    return {
+      ok: false,
+      plugin: null,
+      errorMessage: 'Cannot reach the Plugin Manager API.',
+    };
+  }
+}
+
+export function enablePlugin(
+  apiBase: string,
+  pluginId: string,
+  fetchImpl: FetchLike = apiFetch
+): Promise<PluginLifecycleActionResult> {
+  return postPluginLifecycleAction(apiBase, pluginId, 'enable', fetchImpl);
+}
+
+export function disablePlugin(
+  apiBase: string,
+  pluginId: string,
+  fetchImpl: FetchLike = apiFetch
+): Promise<PluginLifecycleActionResult> {
+  return postPluginLifecycleAction(apiBase, pluginId, 'disable', fetchImpl);
+}
+
+export function rollbackPlugin(
+  apiBase: string,
+  pluginId: string,
+  fetchImpl: FetchLike = apiFetch
+): Promise<PluginLifecycleActionResult> {
+  return postPluginLifecycleAction(apiBase, pluginId, 'rollback', fetchImpl);
+}
+
+export async function uninstallPlugin(
+  apiBase: string,
+  pluginId: string,
+  fetchImpl: FetchLike = apiFetch
+): Promise<PluginUninstallResult> {
+  const base = apiBase.replace(/\/+$/, '');
+  try {
+    const res = await fetchImpl(
+      `${base}/api/plugins/${encodeURIComponent(pluginId)}`,
+      { method: 'DELETE' }
+    );
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        errorMessage: 'Host authentication required to uninstall plugins.',
+      };
+    }
+    if (!res.ok) {
+      let msg = `Plugin uninstall failed (HTTP ${res.status}).`;
+      try {
+        const errBody = (await res.json()) as { error?: string };
+        if (errBody?.error) msg = errBody.error;
+      } catch {
+        // ignore
+      }
+      return { ok: false, errorMessage: msg };
+    }
+    return { ok: true, errorMessage: null };
+  } catch {
+    return {
+      ok: false,
+      errorMessage: 'Cannot reach the Plugin Manager API.',
+    };
+  }
+}

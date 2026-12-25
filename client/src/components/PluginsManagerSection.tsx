@@ -5,10 +5,14 @@ import {
   Download,
   FileArchive,
   Lock,
+  Power,
+  PowerOff,
   Puzzle,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   Upload,
   WifiOff,
   X,
@@ -21,6 +25,8 @@ import {
   canInstallValidatedPackage,
   computeUnapprovedPermissions,
   createPluginLogsController,
+  disablePlugin,
+  enablePlugin,
   exportPluginDiagnosticsReport,
   fetchInstalledPlugins,
   fetchPluginDetail,
@@ -30,7 +36,9 @@ import {
   getPermissionDescription,
   installOrUpdatePluginPackage,
   MAX_DISPLAYED_PLUGIN_LOGS,
+  rollbackPlugin,
   savePluginSettings,
+  uninstallPlugin,
   updatePluginPermissions,
   validatePluginPackage,
   validatePluginSettingsDraft,
@@ -149,15 +157,34 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
   const [logsError, setLogsError] = useState<string | null>(null);
   // Phase 4B.4.3 diagnostics export state
   const [exportingDiagnostics, setExportingDiagnostics] = useState(false);
+  // Phase 4B.5.1 lifecycle actions state
+  const [pendingLifecycleAction, setPendingLifecycleAction] = useState<{
+    pluginId: string;
+    action: 'disable' | 'rollback' | 'uninstall';
+  } | null>(null);
+  const [runningLifecycleAction, setRunningLifecycleAction] = useState<
+    'enable' | 'disable' | 'rollback' | 'uninstall' | null
+  >(null);
   const operationLockRef = useRef(false);
+  const mountedRef = useRef(true);
+  const lifecycleSeqRef = useRef(0);
+  const detailSeqRef = useRef(0);
   const activeDetailIdRef = useRef<string | null>(null);
   const logsControllerRef = useRef<PluginLogsController | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const loadList = useCallback(async () => {
     if (!isHostAllowed) return;
     setLoadState('loading');
     setErrorMessage(null);
     const res = await fetchInstalledPlugins(apiBase, fetchImpl);
+    if (!mountedRef.current) return;
     setLoadState(res.state);
     setPlugins(res.plugins);
     setErrorMessage(res.errorMessage);
@@ -182,17 +209,115 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
   }, [initialSnapshot, isHostAllowed, loadList]);
 
   const handleSelectPlugin = async (plugin: InstalledPluginSummary) => {
+    if (runningLifecycleAction) return;
+    const reqSeq = ++detailSeqRef.current;
+    activeDetailIdRef.current = plugin.id;
     setSelectedId(plugin.id);
     setSelectedDetail(plugin);
     setDetailError(null);
     setPendingPermissionAction(null);
+    setPendingLifecycleAction(null);
     setDetailLoading(true);
     const res = await fetchPluginDetail(apiBase, plugin.id, fetchImpl);
+    if (
+      !mountedRef.current ||
+      detailSeqRef.current !== reqSeq ||
+      activeDetailIdRef.current !== plugin.id
+    ) {
+      return;
+    }
     setDetailLoading(false);
     if (res.ok && res.plugin) {
       setSelectedDetail(res.plugin);
     } else if (!res.ok && res.errorMessage) {
       setDetailError(res.errorMessage);
+    }
+  };
+
+  const executeLifecycleAction = async (
+    pluginId: string,
+    action: 'enable' | 'disable' | 'rollback' | 'uninstall'
+  ) => {
+    if (
+      !isHostAllowed ||
+      operationLockRef.current ||
+      runningLifecycleAction ||
+      savingSettings ||
+      updatingPermission ||
+      validatingZip ||
+      installingZip ||
+      exportingDiagnostics
+    ) {
+      return;
+    }
+    const reqSeq = ++lifecycleSeqRef.current;
+    operationLockRef.current = true;
+    setRunningLifecycleAction(action);
+    setActionFeedback(null);
+    try {
+      if (action === 'uninstall') {
+        const res = await uninstallPlugin(apiBase, pluginId, fetchImpl);
+        if (!mountedRef.current || lifecycleSeqRef.current !== reqSeq) return;
+        if (!res.ok) {
+          setActionFeedback({
+            ok: false,
+            message: res.errorMessage || 'Failed to uninstall plugin.',
+          });
+          return;
+        }
+        setPendingLifecycleAction(null);
+        setPendingPermissionAction(null);
+        setSettingsDraft({});
+        setSelectedId(null);
+        setSelectedDetail(null);
+        void logsControllerRef.current?.selectPlugin(null, false);
+        await loadList();
+        if (!mountedRef.current) return;
+        setActionFeedback({
+          ok: true,
+          message: `Uninstalled ${pluginId} and removed its files, settings, and stored data.`,
+        });
+        return;
+      }
+
+      const fn =
+        action === 'enable'
+          ? enablePlugin
+          : action === 'disable'
+            ? disablePlugin
+            : rollbackPlugin;
+      const res = await fn(apiBase, pluginId, fetchImpl);
+      if (!mountedRef.current || lifecycleSeqRef.current !== reqSeq) return;
+      if (!res.ok || !res.plugin) {
+        setActionFeedback({
+          ok: false,
+          message: res.errorMessage || `Failed to ${action} plugin.`,
+        });
+        return;
+      }
+      setPendingLifecycleAction(null);
+      await loadList();
+      if (!mountedRef.current) return;
+      if (activeDetailIdRef.current === pluginId) {
+        const detailRes = await fetchPluginDetail(apiBase, pluginId, fetchImpl);
+        if (!mountedRef.current) return;
+        if (detailRes.ok && detailRes.plugin) {
+          setSelectedDetail(detailRes.plugin);
+        } else {
+          setSelectedDetail(res.plugin);
+        }
+      }
+      const verb =
+        action === 'enable' ? 'Enabled' : action === 'disable' ? 'Disabled' : 'Rolled back';
+      setActionFeedback({
+        ok: true,
+        message: `${verb} ${res.plugin.name} (v${res.plugin.version}, status: ${res.plugin.status}).`,
+      });
+    } finally {
+      if (mountedRef.current) {
+        setRunningLifecycleAction(null);
+      }
+      operationLockRef.current = false;
     }
   };
 
@@ -976,6 +1101,157 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* Lifecycle Actions */}
+              {(() => {
+                const lifecycleBusy =
+                  Boolean(runningLifecycleAction) ||
+                  savingSettings ||
+                  updatingPermission ||
+                  validatingZip ||
+                  installingZip ||
+                  exportingDiagnostics;
+
+                return (
+                  <div
+                    data-testid="plugins-lifecycle-section"
+                    className="rounded-lg border border-white/10 bg-black/35 p-2.5 space-y-2 text-[11px]"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                        Lifecycle Actions
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {!activeDetail.enabled ? (
+                          <button
+                            type="button"
+                            data-testid="plugins-enable-btn"
+                            disabled={lifecycleBusy}
+                            onClick={() => void executeLifecycleAction(activeDetail.id, 'enable')}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded border border-emerald-400/50 bg-emerald-500/20 px-2.5 py-1 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/35 disabled:opacity-50 transition"
+                          >
+                            <Power className="h-3 w-3" />
+                            {runningLifecycleAction === 'enable' ? 'Enabling...' : 'Enable'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            data-testid="plugins-disable-btn"
+                            disabled={lifecycleBusy}
+                            onClick={() =>
+                              setPendingLifecycleAction({
+                                pluginId: activeDetail.id,
+                                action: 'disable',
+                              })
+                            }
+                            className="inline-flex cursor-pointer items-center gap-1 rounded border border-zinc-400/50 bg-zinc-700/35 px-2.5 py-1 text-[10px] font-bold text-zinc-200 hover:bg-zinc-600/45 disabled:opacity-50 transition"
+                          >
+                            <PowerOff className="h-3 w-3" />
+                            {runningLifecycleAction === 'disable' ? 'Disabling...' : 'Disable'}
+                          </button>
+                        )}
+
+                        {activeDetail.hasRollback && (
+                          <button
+                            type="button"
+                            data-testid="plugins-rollback-btn"
+                            disabled={lifecycleBusy}
+                            onClick={() =>
+                              setPendingLifecycleAction({
+                                pluginId: activeDetail.id,
+                                action: 'rollback',
+                              })
+                            }
+                            className="inline-flex cursor-pointer items-center gap-1 rounded border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/35 disabled:opacity-50 transition"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            {runningLifecycleAction === 'rollback' ? 'Rolling back...' : 'Rollback'}
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          data-testid="plugins-uninstall-btn"
+                          disabled={lifecycleBusy}
+                          onClick={() =>
+                            setPendingLifecycleAction({
+                              pluginId: activeDetail.id,
+                              action: 'uninstall',
+                            })
+                          }
+                          className="inline-flex cursor-pointer items-center gap-1 rounded border border-rose-400/50 bg-rose-500/20 px-2.5 py-1 text-[10px] font-bold text-rose-200 hover:bg-rose-500/35 disabled:opacity-50 transition"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          {runningLifecycleAction === 'uninstall' ? 'Uninstalling...' : 'Uninstall'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {pendingLifecycleAction &&
+                      pendingLifecycleAction.pluginId === activeDetail.id && (
+                        <div
+                          data-testid="plugins-lifecycle-confirm"
+                          className={`rounded-lg border p-2.5 space-y-2 text-[11px] ${
+                            pendingLifecycleAction.action === 'uninstall'
+                              ? 'border-rose-400/55 bg-rose-500/15 text-rose-100'
+                              : 'border-amber-400/55 bg-amber-500/15 text-amber-100'
+                          }`}
+                        >
+                          <div className="font-bold">
+                            {pendingLifecycleAction.action === 'disable' &&
+                              `Confirm Disable: ${activeDetail.name}`}
+                            {pendingLifecycleAction.action === 'rollback' &&
+                              `Confirm Rollback: ${activeDetail.name}`}
+                            {pendingLifecycleAction.action === 'uninstall' &&
+                              `Confirm Uninstall: ${activeDetail.name}`}
+                          </div>
+                          <p className="text-zinc-200">
+                            {pendingLifecycleAction.action === 'disable' &&
+                              'Disabling this plugin will stop its panels, terminate active execution, and revoke active sandbox sessions.'}
+                            {pendingLifecycleAction.action === 'rollback' &&
+                              'Rolling back will restore the previous installed version of this plugin and restart its lifecycle state.'}
+                            {pendingLifecycleAction.action === 'uninstall' &&
+                              'Uninstalling will permanently remove all plugin files, settings, and stored plugin data. This action cannot be undone.'}
+                          </p>
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              disabled={lifecycleBusy}
+                              onClick={() => setPendingLifecycleAction(null)}
+                              className="cursor-pointer rounded border border-white/20 bg-white/5 px-2.5 py-1 text-[10px] font-semibold text-zinc-200 hover:bg-white/15 disabled:opacity-50"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="plugins-lifecycle-confirm-btn"
+                              disabled={lifecycleBusy}
+                              onClick={() =>
+                                void executeLifecycleAction(
+                                  pendingLifecycleAction.pluginId,
+                                  pendingLifecycleAction.action
+                                )
+                              }
+                              className={`cursor-pointer rounded px-2.5 py-1 text-[10px] font-black disabled:opacity-50 transition ${
+                                pendingLifecycleAction.action === 'uninstall'
+                                  ? 'bg-rose-500 text-white hover:bg-rose-400'
+                                  : 'bg-amber-400 text-zinc-950 hover:bg-amber-300'
+                              }`}
+                            >
+                              {runningLifecycleAction
+                                ? 'Processing...'
+                                : pendingLifecycleAction.action === 'disable'
+                                  ? 'Confirm Disable'
+                                  : pendingLifecycleAction.action === 'rollback'
+                                    ? 'Confirm Rollback'
+                                    : 'Confirm Uninstall'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                  </div>
+                );
+              })()}
 
               {/* Permissions Review & Individual Grant/Revoke */}
               <div

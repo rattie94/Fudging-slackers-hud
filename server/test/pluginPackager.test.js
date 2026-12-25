@@ -1337,3 +1337,346 @@ test('Phase 4B.4.3 plugin diagnostics export: auth, isolation, privacy, limits, 
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test('Phase 4B.5.1 rollback & update context invalidation, panel re-registration, invalid panel safety, and worker-failure resilience', async () => {
+  const workDir = makeTempDir('fs-4b51-work-');
+  const dataDir = makeTempDir('fs-4b51-data-');
+  const pluginDir = path.join(workDir, 'lc-plugin');
+  fs.mkdirSync(path.join(pluginDir, 'panels'), { recursive: true });
+
+  const makePanelJson = (id, title) =>
+    JSON.stringify({
+      schemaVersion: 1,
+      id,
+      title,
+      refreshMs: 2000,
+      root: { type: 'card', title, children: [{ type: 'text', text: title }] },
+    });
+
+  const makeManifest = (version, panelId) =>
+    JSON.stringify({
+      manifestVersion: 2,
+      id: 'com.example.lc-rollback',
+      name: 'Lifecycle Rollback Test',
+      description: 'Tests rollback panel re-registration and context invalidation',
+      version,
+      apiVersion: '^2.0.0',
+      author: 'Test',
+      tier: 'declarative',
+      platforms: ['windows'],
+      permissions: ['telemetry:watching'],
+      panels: [
+        {
+          id: panelId,
+          title: `Panel ${panelId}`,
+          dockLabel: panelId,
+          entry: `panels/${panelId}.json`,
+          defaults: { title: `Panel ${panelId}`, width: 320, height: 200, minW: 200, minH: 120 },
+        },
+      ],
+      settings: [],
+    });
+
+  // Pack v1 with panel-v1
+  fs.writeFileSync(path.join(pluginDir, 'panels', 'panel-v1.json'), makePanelJson('panel-v1', 'V1'), 'utf8');
+  fs.writeFileSync(path.join(pluginDir, 'fshud-plugin.json'), makeManifest('1.0.0', 'panel-v1'), 'utf8');
+  const packV1 = packPluginDirectory(pluginDir);
+  assert.equal(packV1.ok, true);
+
+  const pluginStore = new PluginStore(dataDir);
+  const pluginManager = new PluginManager(pluginStore, dataDir);
+  const engine = new ChaseEngine();
+  const capabilityBroker = new HostCapabilityBroker(pluginManager, pluginStore, engine);
+  const wasmRuntime = new WasmComputeManager(pluginManager, pluginStore, capabilityBroker);
+
+  const app = express();
+  app.use(express.json({ limit: '15mb' }));
+  app.use((_req, res, next) => {
+    res.locals.fsAuthRole = 'host';
+    res.locals.fsAuthIdentityHash = 'a'.repeat(64);
+    next();
+  });
+  app.use('/api/plugins', createPluginsRouter(pluginManager, pluginStore, capabilityBroker, wasmRuntime));
+
+  const httpServer = app.listen(0);
+  const baseUrl = `http://127.0.0.1:${httpServer.address().port}`;
+  try {
+    // Install, grant, enable v1
+    await fetch(`${baseUrl}/api/plugins/install`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ zipBase64: packV1.zipBuffer.toString('base64'), allowUpdate: false }),
+    });
+    await fetch(`${baseUrl}/api/plugins/com.example.lc-rollback/permissions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ grant: ['telemetry:watching'] }),
+    });
+    await fetch(`${baseUrl}/api/plugins/com.example.lc-rollback/enable`, { method: 'POST' });
+
+    let panelsRes = await fetch(`${baseUrl}/api/plugins/runtime/panels`);
+    let panelsJson = await panelsRes.json();
+    assert.deepEqual(
+      panelsJson.panels.map((p) => p.id),
+      ['plugin:com.example.lc-rollback:panel-v1']
+    );
+
+    const ctxBeforeUpdate = capabilityBroker.createContext('com.example.lc-rollback', 'host');
+    assert.ok(capabilityBroker.getTelemetrySnapshot(ctxBeforeUpdate));
+
+    // Pack & install v2 with panel-v2
+    fs.rmSync(path.join(pluginDir, 'panels', 'panel-v1.json'));
+    fs.writeFileSync(path.join(pluginDir, 'panels', 'panel-v2.json'), makePanelJson('panel-v2', 'V2'), 'utf8');
+    fs.writeFileSync(path.join(pluginDir, 'fshud-plugin.json'), makeManifest('2.0.0', 'panel-v2'), 'utf8');
+    const packV2 = packPluginDirectory(pluginDir);
+    assert.equal(packV2.ok, true);
+
+    const updRes = await fetch(`${baseUrl}/api/plugins/install`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ zipBase64: packV2.zipBuffer.toString('base64'), allowUpdate: true }),
+    });
+    assert.equal(updRes.status, 200);
+
+    // Update invalidates old context and replaces panel-v1 with panel-v2
+    assert.throws(
+      () => capabilityBroker.getTelemetrySnapshot(ctxBeforeUpdate),
+      /Stale plugin execution context/
+    );
+    panelsRes = await fetch(`${baseUrl}/api/plugins/runtime/panels`);
+    panelsJson = await panelsRes.json();
+    assert.deepEqual(
+      panelsJson.panels.map((p) => p.id),
+      ['plugin:com.example.lc-rollback:panel-v2']
+    );
+
+    // Failed update preserves installed v2 and does NOT invalidate its context
+    const ctxOnV2 = capabilityBroker.createContext('com.example.lc-rollback', 'host');
+    const badUpdRes = await fetch(`${baseUrl}/api/plugins/install`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        zipBase64: Buffer.from('not-a-valid-zip').toString('base64'),
+        allowUpdate: true,
+      }),
+    });
+    assert.equal(badUpdRes.status, 400);
+    assert.ok(capabilityBroker.getTelemetrySnapshot(ctxOnV2));
+    assert.equal(pluginManager.getStatus('com.example.lc-rollback')?.version, '2.0.0');
+
+    // Rollback with simulated worker termination failure -> invalidates ctxOnV2, restores panel-v1, removes panel-v2
+    const origTerm = wasmRuntime.terminatePluginWorker.bind(wasmRuntime);
+    wasmRuntime.terminatePluginWorker = async () => {
+      throw new Error('Simulated termination error');
+    };
+    try {
+      const rbRes = await fetch(`${baseUrl}/api/plugins/com.example.lc-rollback/rollback`, {
+        method: 'POST',
+      });
+      assert.equal(rbRes.status, 200);
+      const rbJson = await rbRes.json();
+      assert.equal(rbJson.plugin.version, '1.0.0');
+      assert.equal(rbJson.plugin.enabled, true);
+    } finally {
+      wasmRuntime.terminatePluginWorker = origTerm;
+    }
+
+    assert.throws(
+      () => capabilityBroker.getTelemetrySnapshot(ctxOnV2),
+      /Stale plugin execution context/
+    );
+    panelsRes = await fetch(`${baseUrl}/api/plugins/runtime/panels`);
+    panelsJson = await panelsRes.json();
+    assert.deepEqual(
+      panelsJson.panels.map((p) => p.id),
+      ['plugin:com.example.lc-rollback:panel-v1']
+    );
+
+    // Rollback to a previous version with corrupt panel JSON -> marks error/disabled, no stale panels registered
+    const prevDir = path.join(dataDir, 'plugins', 'com.example.lc-rollback', 'previous');
+    fs.mkdirSync(path.join(prevDir, 'panels'), { recursive: true });
+    fs.writeFileSync(path.join(prevDir, 'panels', 'panel-v2.json'), '{invalid-panel-json', 'utf8');
+    fs.writeFileSync(path.join(prevDir, 'fshud-plugin.json'), makeManifest('2.0.0', 'panel-v2'), 'utf8');
+    const badRb = await fetch(`${baseUrl}/api/plugins/com.example.lc-rollback/rollback`, {
+      method: 'POST',
+    });
+    assert.equal(badRb.status, 200);
+    const badRbJson = await badRb.json();
+    assert.equal(badRbJson.plugin.enabled, false);
+    assert.equal(badRbJson.plugin.status, 'error');
+    panelsRes = await fetch(`${baseUrl}/api/plugins/runtime/panels`);
+    panelsJson = await panelsRes.json();
+    assert.deepEqual(panelsJson.panels, []);
+  } finally {
+    await wasmRuntime.terminateAll();
+    pluginStore.close();
+    await new Promise((r) => httpServer.close(r));
+    fs.rmSync(workDir, { recursive: true, force: true });
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('Phase 4B.5.2 dependent invalidation, concurrent lifecycle serialization, and Pair/OBS 403 enforcement', async () => {
+  const workDir = makeTempDir('fs-4b52-work-');
+  const dataDir = makeTempDir('fs-4b52-data-');
+
+  const makeDeclarativeZip = (id, dependencies = {}) => {
+    const dir = path.join(workDir, id);
+    fs.mkdirSync(path.join(dir, 'panels'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'panels', 'main.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        id: 'main',
+        title: id,
+        refreshMs: 2000,
+        root: { type: 'card', title: id, children: [{ type: 'text', text: id }] },
+      }),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(dir, 'fshud-plugin.json'),
+      JSON.stringify({
+        manifestVersion: 2,
+        id,
+        name: id,
+        description: '4B.5.2 test plugin',
+        version: '1.0.0',
+        apiVersion: '^2.0.0',
+        author: 'Test',
+        tier: 'declarative',
+        platforms: ['windows'],
+        permissions: ['telemetry:watching'],
+        dependencies,
+        panels: [
+          {
+            id: 'main',
+            title: id,
+            dockLabel: id,
+            entry: 'panels/main.json',
+            defaults: { title: id, width: 320, height: 200, minW: 200, minH: 120 },
+          },
+        ],
+        settings: [],
+      }),
+      'utf8'
+    );
+    const packed = packPluginDirectory(dir);
+    assert.equal(packed.ok, true);
+    return packed.zipBuffer.toString('base64');
+  };
+
+  const baseZipB64 = makeDeclarativeZip('com.example.base-dep');
+  const childZipB64 = makeDeclarativeZip('com.example.child-dep', {
+    'com.example.base-dep': '^1.0.0',
+  });
+
+  // 1. Direct router test for dependent invalidation & concurrent lifecycle lock
+  const pluginStore = new PluginStore(dataDir);
+  const pluginManager = new PluginManager(pluginStore, dataDir);
+  const engine = new ChaseEngine();
+  const capabilityBroker = new HostCapabilityBroker(pluginManager, pluginStore, engine);
+  const wasmRuntime = new WasmComputeManager(pluginManager, pluginStore, capabilityBroker);
+  const app = express();
+  app.use(express.json({ limit: '15mb' }));
+  app.use((_req, res, next) => {
+    res.locals.fsAuthRole = 'host';
+    res.locals.fsAuthIdentityHash = 'b'.repeat(64);
+    next();
+  });
+  app.use('/api/plugins', createPluginsRouter(pluginManager, pluginStore, capabilityBroker, wasmRuntime));
+  const httpServer = app.listen(0);
+  const routerUrl = `http://127.0.0.1:${httpServer.address().port}`;
+
+  try {
+    for (const [id, zipBase64] of [
+      ['com.example.base-dep', baseZipB64],
+      ['com.example.child-dep', childZipB64],
+    ]) {
+      await fetch(`${routerUrl}/api/plugins/install`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ zipBase64, allowUpdate: false }),
+      });
+      await fetch(`${routerUrl}/api/plugins/${id}/permissions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ grant: ['telemetry:watching'] }),
+      });
+      const en = await fetch(`${routerUrl}/api/plugins/${id}/enable`, { method: 'POST' });
+      assert.equal(en.status, 200);
+    }
+
+    const childCtx = capabilityBroker.createContext('com.example.child-dep', 'host');
+    assert.ok(capabilityBroker.getTelemetrySnapshot(childCtx));
+
+    // Disable base-dep -> child-dep becomes blocked, its panels unregister, and childCtx is invalidated
+    const disBase = await fetch(`${routerUrl}/api/plugins/com.example.base-dep/disable`, {
+      method: 'POST',
+    });
+    assert.equal(disBase.status, 200);
+    assert.equal(pluginManager.getStatus('com.example.child-dep')?.status, 'blocked');
+    assert.throws(
+      () => capabilityBroker.getTelemetrySnapshot(childCtx),
+      /Stale plugin execution context/
+    );
+    const panelsRes = await fetch(`${routerUrl}/api/plugins/runtime/panels`);
+    const panelsJson = await panelsRes.json();
+    assert.deepEqual(panelsJson.panels, []);
+
+    // Concurrent lifecycle HTTP requests serialize cleanly without corrupting store/status
+    const [r1, r2] = await Promise.all([
+      fetch(`${routerUrl}/api/plugins/com.example.base-dep/enable`, { method: 'POST' }),
+      fetch(`${routerUrl}/api/plugins/com.example.base-dep/disable`, { method: 'POST' }),
+    ]);
+    assert.ok([200, 400].includes(r1.status));
+    assert.ok([200, 400].includes(r2.status));
+    const finalBase = pluginManager.getStatus('com.example.base-dep');
+    assert.ok(finalBase && (finalBase.status === 'enabled' || finalBase.status === 'disabled'));
+  } finally {
+    await wasmRuntime.terminateAll();
+    pluginStore.close();
+    await new Promise((r) => httpServer.close(r));
+  }
+
+  // 2. Full API server Pair & OBS 403 enforcement on enable, disable, rollback, uninstall
+  const apiDataDir = makeTempDir('fs-4b52-api-');
+  const handle = await startApiServer({ dataDir: apiDataDir, port: 0 });
+  const baseUrl = `http://127.0.0.1:${handle.port}`;
+  try {
+    await fetch(`${baseUrl}/api/plugins/install`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-FS-Host-Token': handle.security.hostToken,
+      },
+      body: JSON.stringify({ zipBase64: baseZipB64, allowUpdate: false }),
+    });
+
+    const endpoints = [
+      ['POST', '/api/plugins/com.example.base-dep/enable'],
+      ['POST', '/api/plugins/com.example.base-dep/disable'],
+      ['POST', '/api/plugins/com.example.base-dep/rollback'],
+      ['DELETE', '/api/plugins/com.example.base-dep'],
+    ];
+
+    for (const [method, urlPath] of endpoints) {
+      const pairRes = await fetch(`${baseUrl}${urlPath}`, {
+        method,
+        headers: { Authorization: `Bearer ${handle.security.pairToken}` },
+      });
+      assert.equal(pairRes.status, 403, `Pair should get 403 for ${method} ${urlPath}`);
+
+      const obsRes = await fetch(`${baseUrl}${urlPath}`, {
+        method,
+        headers: { 'X-FS-Obs-Token': handle.security.obsToken },
+      });
+      assert.equal(obsRes.status, 403, `OBS should get 403 for ${method} ${urlPath}`);
+    }
+  } finally {
+    await handle.close();
+    fs.rmSync(workDir, { recursive: true, force: true });
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(apiDataDir, { recursive: true, force: true });
+  }
+});

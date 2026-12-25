@@ -85,6 +85,19 @@ export function createPluginsRouter(
     }
   };
 
+  pluginManager.setOnDependentBlocked((dependentId) => {
+    broker.notifyPermissionRevoked(dependentId);
+    revokeSandboxSessionsForPlugin(dependentId);
+    if (wasmRuntime) {
+      void wasmRuntime.terminatePluginWorker(dependentId).catch((termErr) => {
+        console.warn(
+          `[Plugins] Failed to terminate WASM worker for blocked dependent ${dependentId}:`,
+          termErr instanceof Error ? termErr.message : String(termErr)
+        );
+      });
+    }
+  });
+
   // Runtime read endpoints for host-rendered Tier 1 & Tier 2 plugin panels.
   // Plugin identity is established strictly from server-side PluginManager state (never client claims).
   router.get('/runtime/panels', (_req, res) => {
@@ -479,8 +492,18 @@ export function createPluginsRouter(
         allowUpdate: allowUpdate === true,
       });
       if (allowUpdate === true) {
+        broker.notifyPermissionRevoked(plugin.id);
         revokeSandboxSessionsForPlugin(plugin.id);
-        await wasmRuntime?.terminatePluginWorker(plugin.id);
+        if (wasmRuntime) {
+          try {
+            await wasmRuntime.terminatePluginWorker(plugin.id);
+          } catch (termErr) {
+            console.warn(
+              `[Plugins] Failed to terminate WASM worker after update for ${plugin.id}:`,
+              termErr instanceof Error ? termErr.message : String(termErr)
+            );
+          }
+        }
       }
       res.json({ success: true, plugin });
     } catch (err) {
@@ -500,9 +523,18 @@ export function createPluginsRouter(
   router.post('/:id/disable', async (req, res) => {
     try {
       const plugin = await pluginManager.disable(req.params.id);
-      revokeSandboxSessionsForPlugin(req.params.id);
-      await wasmRuntime?.terminatePluginWorker(req.params.id);
       broker.notifyPermissionRevoked(req.params.id);
+      revokeSandboxSessionsForPlugin(req.params.id);
+      if (wasmRuntime) {
+        try {
+          await wasmRuntime.terminatePluginWorker(req.params.id);
+        } catch (termErr) {
+          console.warn(
+            `[Plugins] Failed to terminate WASM worker after disable for ${req.params.id}:`,
+            termErr instanceof Error ? termErr.message : String(termErr)
+          );
+        }
+      }
       res.json({ success: true, plugin });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Disable failed' });
@@ -583,8 +615,18 @@ export function createPluginsRouter(
   router.post('/:id/rollback', async (req, res) => {
     try {
       const plugin = await pluginManager.rollback(req.params.id);
+      broker.notifyPermissionRevoked(req.params.id);
       revokeSandboxSessionsForPlugin(req.params.id);
-      await wasmRuntime?.terminatePluginWorker(req.params.id);
+      if (wasmRuntime) {
+        try {
+          await wasmRuntime.terminatePluginWorker(req.params.id);
+        } catch (termErr) {
+          console.warn(
+            `[Plugins] Failed to terminate WASM worker after rollback for ${req.params.id}:`,
+            termErr instanceof Error ? termErr.message : String(termErr)
+          );
+        }
+      }
       res.json({ success: true, plugin });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Rollback failed' });
@@ -598,9 +640,18 @@ export function createPluginsRouter(
         res.status(404).json({ error: `Plugin not found: ${req.params.id}` });
         return;
       }
-      revokeSandboxSessionsForPlugin(req.params.id);
-      await wasmRuntime?.terminatePluginWorker(req.params.id);
       broker.notifyPermissionRevoked(req.params.id);
+      revokeSandboxSessionsForPlugin(req.params.id);
+      if (wasmRuntime) {
+        try {
+          await wasmRuntime.terminatePluginWorker(req.params.id);
+        } catch (termErr) {
+          console.warn(
+            `[Plugins] Failed to terminate WASM worker after uninstall for ${req.params.id}:`,
+            termErr instanceof Error ? termErr.message : String(termErr)
+          );
+        }
+      }
       res.json({ success: true });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Uninstall failed' });

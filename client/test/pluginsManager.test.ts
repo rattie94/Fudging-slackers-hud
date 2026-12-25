@@ -10,6 +10,8 @@ import {
   canInstallValidatedPackage,
   computeUnapprovedPermissions,
   createPluginLogsController,
+  disablePlugin,
+  enablePlugin,
   exportPluginDiagnosticsReport,
   fetchInstalledPlugins,
   fetchPluginDetail,
@@ -24,9 +26,11 @@ import {
   MAX_DISPLAYED_PLUGIN_LOGS,
   MAX_PLUGIN_ZIP_BYTES,
   PERMISSION_DESCRIPTIONS,
+  rollbackPlugin,
   sanitizeClientLogEntry,
   sanitizePluginSummary,
   savePluginSettings,
+  uninstallPlugin,
   updatePluginPermissions,
   validatePluginPackage,
   validatePluginSettingsDraft,
@@ -905,6 +909,83 @@ test('Phase 4B.4.3 fetchPluginDiagnostics, exportPluginDiagnosticsReport, and El
   assert.match(mainSrc, /ipcMain\.handle\(\s*'overlay:savePluginDiagnosticsJson'/);
   assert.match(sectionSrc, /plugins-diagnostics-section/);
   assert.match(sectionSrc, /plugins-export-diagnostics-btn/);
+});
+
+test('Phase 4B.5.1 lifecycle client helpers, error handling, confirmation, and uninstall cleanup', async () => {
+  const sample = makePlugin({ enabled: true, status: 'enabled', hasRollback: true });
+
+  const enOk = await enablePlugin('http://localhost:1080', sample.id, async (url, init) => {
+    assert.match(url, /\/api\/plugins\/com\.example\.demo-plugin\/enable$/);
+    assert.equal(init?.method, 'POST');
+    return new Response(JSON.stringify({ success: true, plugin: sample }), { status: 200 });
+  });
+  assert.equal(enOk.ok, true);
+  assert.equal(enOk.plugin?.enabled, true);
+
+  const disOk = await disablePlugin('http://localhost:1080', sample.id, async (url, init) => {
+    assert.match(url, /\/api\/plugins\/com\.example\.demo-plugin\/disable$/);
+    assert.equal(init?.method, 'POST');
+    return new Response(
+      JSON.stringify({ success: true, plugin: makePlugin({ enabled: false, status: 'disabled' }) }),
+      { status: 200 }
+    );
+  });
+  assert.equal(disOk.ok, true);
+  assert.equal(disOk.plugin?.enabled, false);
+
+  const rbOk = await rollbackPlugin('http://localhost:1080', sample.id, async (url, init) => {
+    assert.match(url, /\/api\/plugins\/com\.example\.demo-plugin\/rollback$/);
+    assert.equal(init?.method, 'POST');
+    return new Response(
+      JSON.stringify({ success: true, plugin: makePlugin({ version: '1.0.0' }) }),
+      { status: 200 }
+    );
+  });
+  assert.equal(rbOk.ok, true);
+  assert.equal(rbOk.plugin?.version, '1.0.0');
+
+  const uninstOk = await uninstallPlugin('http://localhost:1080', sample.id, async (url, init) => {
+    assert.match(url, /\/api\/plugins\/com\.example\.demo-plugin$/);
+    assert.equal(init?.method, 'DELETE');
+    return new Response(JSON.stringify({ success: true }), { status: 200 });
+  });
+  assert.equal(uninstOk.ok, true);
+
+  // HTTP 400, 403, 404 error handling
+  const en400 = await enablePlugin('http://localhost:1080', sample.id, async () =>
+    new Response(JSON.stringify({ error: 'Missing permissions' }), { status: 400 })
+  );
+  assert.equal(en400.ok, false);
+  assert.match(en400.errorMessage || '', /Missing permissions/);
+
+  const dis403 = await disablePlugin('http://localhost:1080', sample.id, async () =>
+    new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403 })
+  );
+  assert.equal(dis403.ok, false);
+  assert.match(dis403.errorMessage || '', /Host authentication required/);
+
+  const uninst404 = await uninstallPlugin('http://localhost:1080', sample.id, async () =>
+    new Response(JSON.stringify({ error: 'Plugin not found' }), { status: 404 })
+  );
+  assert.equal(uninst404.ok, false);
+  assert.match(uninst404.errorMessage || '', /Plugin not found/);
+
+  // UI lifecycle controls, confirmations, duplicate-submission lock, and unmount/uninstall guards
+  const sectionSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../src/components/PluginsManagerSection.tsx'),
+    'utf8'
+  );
+  assert.match(sectionSrc, /plugins-lifecycle-section/);
+  assert.match(sectionSrc, /plugins-enable-btn/);
+  assert.match(sectionSrc, /plugins-disable-btn/);
+  assert.match(sectionSrc, /plugins-rollback-btn/);
+  assert.match(sectionSrc, /plugins-uninstall-btn/);
+  assert.match(sectionSrc, /plugins-lifecycle-confirm/);
+  assert.match(sectionSrc, /plugins-lifecycle-confirm-btn/);
+  assert.match(sectionSrc, /mountedRef/);
+  assert.match(sectionSrc, /lifecycleSeqRef/);
+  assert.match(sectionSrc, /detailSeqRef/);
+  assert.match(sectionSrc, /activeDetailIdRef\.current !== plugin\.id/);
 });
 
 test('SettingsHubWindow preserves v1 MODS tab alongside host-only v2 PLUGINS tab', () => {
