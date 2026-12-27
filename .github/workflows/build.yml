@@ -100,7 +100,7 @@ jobs:
           msstore publish $p.FullName -id ${{ secrets.STORE_ID }}
 
   build-mac:
-    runs-on: macos-latest
+    runs-on: macos-15
     permissions:
       contents: write
     timeout-minutes: 20
