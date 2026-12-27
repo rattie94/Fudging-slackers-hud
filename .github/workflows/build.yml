@@ -98,9 +98,10 @@ jobs:
             if ($manifestXml -notmatch 'Publisher="CN=292AB006-03B9-4CF0-AA57-14F09B4CBCBD"') { throw "Unexpected Store Publisher" }
             if ($manifestXml -notmatch "Version=`"$([regex]::Escape($ver))`"") { throw "Unexpected Store Version $ver" }
             if ($manifestXml -notmatch 'runFullTrust') { throw "Missing runFullTrust capability" }
+            $entryNames = $zip.Entries | ForEach-Object { [uri]::UnescapeDataString($_.FullName).Replace('\', '/') }
             $required = @("Fudging Slacker Hud.exe", "resources/app.asar", "resources/client/dist/index.html", "resources/server/dist/plugins/githubPluginStore.js")
             foreach ($req in $required) {
-              if (-not ($zip.Entries | Where-Object { $_.FullName -eq $req })) { throw "Missing required MSIX entry: $req" }
+              if ($entryNames -notcontains $req) { throw "Missing required MSIX entry: $req" }
             }
           } finally {
             $zip.Dispose()
