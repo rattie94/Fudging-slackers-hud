@@ -5,6 +5,15 @@ on:
     branches: [main, master]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      target:
+        description: "Jobs to run"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - mac
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -12,6 +21,7 @@ concurrency:
 
 jobs:
   build-windows:
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all'
     # Native windows-2022 + system 7-Zip (USE_SYSTEM_7ZA) to avoid the bundled 7za.exe deadlock.
     runs-on: windows-2022
     timeout-minutes: 25
@@ -118,7 +128,7 @@ jobs:
             export CSC_LINK="$SECRET_MAC_CSC_LINK"
             export CSC_KEY_PASSWORD="$SECRET_MAC_CSC_KEY_PASSWORD"
             if [ -n "$APPLE_ID" ]; then
-              npx --prefix desktop electron-builder --mac dmg zip -c.mac.notarize=true
+              npx --prefix desktop electron-builder --mac dmg zip --x64 --arm64 -c.mac.notarize=true
             else
               npm --prefix desktop run dist:mac
             fi
@@ -136,6 +146,7 @@ jobs:
             desktop/release/*.zip
 
   build-linux:
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -173,6 +184,7 @@ jobs:
             desktop/release/*.deb
 
   build-android:
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
