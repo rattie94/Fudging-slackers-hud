@@ -1,0 +1,133 @@
+{
+  "product": "Fudging Slacker Hud",
+  "version": "1.5.11",
+  "appId": "com.fudgingslacker.hud",
+  "repository": "rattie94/Fudging-slackers-hud",
+  "branch": "ci/phase-7.4a-linux-macos-artifacts",
+  "commit": "eafa9d91f263b84455c5239d5f502f12b3d0c721",
+  "generatedAt": "2026-12-27T11:48:00Z",
+  "pluginApiVersion": "^2.0.0",
+  "artifacts": [
+    {
+      "filename": "Fudging-Slacker-Hud-Setup-1.5.11.exe",
+      "platform": "windows",
+      "architecture": "x64",
+      "format": "nsis",
+      "version": "1.5.11",
+      "sizeBytes": 255496095,
+      "sha256": "fa4d312f78244e868a2d13b2c574263503a2e87346c78666e2ef71bb5b568d43",
+      "sourceWorkflowRun": "52092226938",
+      "sourceJob": "build-windows",
+      "signed": false,
+      "validationStatus": "downloaded_checksummed_pe_verified",
+      "knownLimitations": [
+        "NSIS internal archive contents not extracted locally (7z.exe not installed on host)",
+        "Unsigned Windows installer"
+      ]
+    },
+    {
+      "filename": "Fudging-Slacker-Hud-1.5.11-amd64.deb",
+      "platform": "linux",
+      "architecture": "amd64",
+      "format": "deb",
+      "version": "1.5.11",
+      "sizeBytes": 84881506,
+      "sha256": "5344bf014d927dab6775da6cf7fff113655ceacb91970f1592f09984657ef1a6",
+      "sourceWorkflowRun": "52092226938",
+      "sourceJob": "build-linux",
+      "signed": false,
+      "validationStatus": "downloaded_checksummed_deb_extracted",
+      "knownLimitations": [
+        "No live Linux desktop runtime execution performed in this qualification pass"
+      ]
+    },
+    {
+      "filename": "Fudging-Slacker-Hud-1.5.11-x86_64.AppImage",
+      "platform": "linux",
+      "architecture": "x86_64",
+      "format": "AppImage",
+      "version": "1.5.11",
+      "sizeBytes": 122875116,
+      "sha256": "bb093182d5eb23728a767c7d4386767daa0a4509432efdd5a857e283c6341d0e",
+      "sourceWorkflowRun": "52092226938",
+      "sourceJob": "build-linux",
+      "signed": false,
+      "validationStatus": "downloaded_checksummed_elf_verified",
+      "knownLimitations": [
+        "No live Linux desktop runtime execution performed in this qualification pass"
+      ]
+    },
+    {
+      "filename": "Fudging-Slacker-Hud-1.5.11-x64.dmg",
+      "platform": "macos",
+      "architecture": "x64",
+      "format": "dmg",
+      "version": "1.5.11",
+      "sizeBytes": 132267353,
+      "sha256": "6b6c02717260d7392dc074a2a76c188f531995a503256791fba63e8b2ed25352",
+      "sourceWorkflowRun": "52100172881",
+      "sourceJob": "build-mac-intel",
+      "signed": false,
+      "notarized": false,
+      "validationStatus": "downloaded_checksummed_udif_verified",
+      "knownLimitations": [
+        "Unsigned and not notarised (Gatekeeper prompt on first macOS launch)",
+        "No live macOS runtime execution performed"
+      ]
+    },
+    {
+      "filename": "Fudging-Slacker-Hud-1.5.11-x64.zip",
+      "platform": "macos",
+      "architecture": "x64",
+      "format": "zip",
+      "version": "1.5.11",
+      "sizeBytes": 130846114,
+      "sha256": "003dd2aaa956299035db633c8e19de612cb116e40db46782e906ca6b5c0ac25d",
+      "sourceWorkflowRun": "52100172881",
+      "sourceJob": "build-mac-intel",
+      "signed": false,
+      "notarized": false,
+      "validationStatus": "downloaded_checksummed_bundle_verified",
+      "knownLimitations": [
+        "Unsigned and not notarised (Gatekeeper prompt on first macOS launch)",
+        "No live macOS runtime execution performed"
+      ]
+    },
+    {
+      "filename": "Fudging-Slacker-Hud-1.5.11-arm64.dmg",
+      "platform": "macos",
+      "architecture": "arm64",
+      "format": "dmg",
+      "version": "1.5.11",
+      "sizeBytes": 127639860,
+      "sha256": "95918d19cdf810abd6cd6223c45ca7e898cf66b6cac9730775f110c19ccfb640",
+      "sourceWorkflowRun": "52102244876",
+      "sourceJob": "build-mac-arm64",
+      "signed": false,
+      "notarized": false,
+      "validationStatus": "downloaded_checksummed_udif_verified",
+      "knownLimitations": [
+        "Unsigned and not notarised (Gatekeeper prompt on first macOS launch)",
+        "No live macOS runtime execution performed"
+      ]
+    },
+    {
+      "filename": "Fudging-Slacker-Hud-1.5.11-arm64.zip",
+      "platform": "macos",
+      "architecture": "arm64",
+      "format": "zip",
+      "version": "1.5.11",
+      "sizeBytes": 125648168,
+      "sha256": "a9b32b3e67259b5822217d98b0e57ccd5ad0283e9cb3bf424eba801be4277c41",
+      "sourceWorkflowRun": "52102244876",
+      "sourceJob": "build-mac-arm64",
+      "signed": false,
+      "notarized": false,
+      "validationStatus": "downloaded_checksummed_bundle_verified",
+      "knownLimitations": [
+        "Unsigned and not notarised (Gatekeeper prompt on first macOS launch)",
+        "No live macOS runtime execution performed"
+      ]
+    }
+  ]
+}
