@@ -33,10 +33,12 @@ import {
   fetchActiveRuntimePanels,
   fetchInstalledPlugins,
   fetchPluginDetail,
+  fetchPluginStoreCatalog,
   formatApiCompatibilityLabel,
   formatPluginStatusBadge,
   formatPluginTierLabel,
   getPermissionDescription,
+  installOrUpdateFromStore,
   installOrUpdatePluginPackage,
   MAX_DISPLAYED_PLUGIN_LOGS,
   openRuntimePluginPanel,
@@ -53,6 +55,7 @@ import {
   type PluginLogsController,
   type PluginManagerLoadState,
   type PluginSettingsValues,
+  type PluginStoreCatalogEntry,
   type PluginValidationResponse,
 } from '../utils/pluginManagerClient.ts';
 
@@ -171,6 +174,14 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
   >(null);
   const [activeRuntimePanelIds, setActiveRuntimePanelIds] = useState<Set<string>>(() => new Set());
   const [openingPanelId, setOpeningPanelId] = useState<string | null>(null);
+  // Phase 7.3C GitHub Plugin Store state
+  const [storeCatalog, setStoreCatalog] = useState<PluginStoreCatalogEntry[]>([]);
+  const [storeLoading, setStoreLoading] = useState(false);
+  const [storeError, setStoreError] = useState<string | null>(null);
+  const [storeOffline, setStoreOffline] = useState(false);
+  const [storeRateLimited, setStoreRateLimited] = useState(false);
+  const [storeInstallingId, setStoreInstallingId] = useState<string | null>(null);
+  const [expandedNotesId, setExpandedNotesId] = useState<string | null>(null);
   const operationLockRef = useRef(false);
   const mountedRef = useRef(true);
   const lifecycleSeqRef = useRef(0);
@@ -184,6 +195,24 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
       mountedRef.current = false;
     };
   }, []);
+
+  const loadStoreCatalog = useCallback(async (forceRefresh = false) => {
+    if (!isHostAllowed) return;
+    setStoreLoading(true);
+    const res = await fetchPluginStoreCatalog(apiBase, { forceRefresh, fetchImpl });
+    if (!mountedRef.current) return;
+    setStoreLoading(false);
+    setStoreCatalog(res.catalog);
+    setStoreOffline(res.offlineOrUnavailable);
+    setStoreRateLimited(res.rateLimited);
+    setStoreError(res.errorMessage);
+  }, [apiBase, fetchImpl, isHostAllowed]);
+
+  useEffect(() => {
+    if (!initialSnapshot && isHostAllowed) {
+      void loadStoreCatalog(false);
+    }
+  }, [initialSnapshot, isHostAllowed, loadStoreCatalog]);
 
   const loadList = useCallback(async () => {
     if (!isHostAllowed) return;
@@ -221,6 +250,36 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
     if (!isHostAllowed) return;
     void loadList();
   }, [initialSnapshot, isHostAllowed, loadList]);
+
+  const handleStoreInstallOrUpdate = useCallback(async (entry: PluginStoreCatalogEntry) => {
+    if (operationLockRef.current) return;
+    operationLockRef.current = true;
+    setStoreInstallingId(entry.id);
+    setActionFeedback(null);
+    try {
+      const res = await installOrUpdateFromStore(apiBase, entry.id, fetchImpl);
+      if (!mountedRef.current) return;
+      if (!res.ok || !res.plugin) {
+        setActionFeedback({
+          ok: false,
+          message: res.errorMessage || `Failed to install ${entry.name}`,
+        });
+        return;
+      }
+      setActionFeedback({
+        ok: true,
+        message: `${res.updated ? 'Updated' : 'Installed'} ${res.plugin.name} v${res.plugin.version} (SHA-256 verified).`,
+      });
+      await loadList();
+      await loadStoreCatalog(false);
+      setSelectedId(res.plugin.id);
+    } finally {
+      operationLockRef.current = false;
+      if (mountedRef.current) {
+        setStoreInstallingId(null);
+      }
+    }
+  }, [apiBase, fetchImpl, loadList, loadStoreCatalog]);
 
   const handleSelectPlugin = async (plugin: InstalledPluginSummary) => {
     if (runningLifecycleAction) return;
@@ -731,6 +790,175 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
           </button>
         </div>
       )}
+
+      {/* Official GitHub Plugin Store (Phase 7.3C) */}
+      <div
+        data-testid="github-plugin-store"
+        className="rounded-xl border border-[#ff1f8e]/40 bg-[#14121d] p-3.5 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-white">
+              Official GitHub Plugin Store
+            </div>
+            <div className="text-[10.5px] text-zinc-400">
+              Desktop plugins verified via SHA-256 checksum &amp; Plugin API v2.0.0 compatibility
+            </div>
+          </div>
+          <button
+            type="button"
+            data-testid="store-refresh-btn"
+            disabled={storeLoading}
+            onClick={() => void loadStoreCatalog(true)}
+            className="cursor-pointer inline-flex items-center gap-1.5 rounded border border-[#ff1f8e]/55 bg-[#ff1f8e]/15 px-2.5 py-1 text-[10.5px] font-bold text-pink-200 hover:bg-[#ff1f8e]/25 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3 w-3 ${storeLoading ? 'animate-spin' : ''}`} />
+            {storeLoading ? 'Checking...' : 'Refresh Catalog'}
+          </button>
+        </div>
+
+        {(storeOffline || storeRateLimited || storeError) && (
+          <div
+            data-testid="store-status-banner"
+            className="rounded-lg border border-[#f97316]/50 bg-[#f97316]/15 px-3 py-2 text-[10.5px] text-orange-200 flex items-center gap-2"
+          >
+            <WifiOff className="h-3.5 w-3.5 shrink-0 text-[#f97316]" />
+            <span>
+              {storeRateLimited
+                ? 'GitHub API rate limit reached. Installed plugins remain active.'
+                : storeError || 'GitHub catalog unavailable. Installed plugins remain active.'}
+            </span>
+          </div>
+        )}
+
+        {storeCatalog.length > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {storeCatalog.map((entry) => {
+              const isBusy = storeInstallingId === entry.id;
+              const notesExpanded = expandedNotesId === entry.id;
+              return (
+                <div
+                  key={entry.id}
+                  data-testid={`store-card-${entry.id}`}
+                  className="rounded-lg border border-white/10 bg-[#181a21] p-3 flex flex-col justify-between gap-2.5"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="font-bold text-white text-[12px]">{entry.name}</div>
+                      <div className="flex flex-wrap items-center gap-1">
+                        {entry.latestVersion && (
+                          <span className="rounded border border-white/15 bg-black/40 px-1.5 py-0.5 text-[10px] font-mono-tabular text-zinc-200">
+                            Latest v{entry.latestVersion}
+                          </span>
+                        )}
+                        {entry.installed && entry.installedVersion && (
+                          <span className="rounded border border-[#ff1f8e]/50 bg-[#ff1f8e]/15 px-1.5 py-0.5 text-[10px] font-mono-tabular text-pink-200">
+                            Installed v{entry.installedVersion}
+                          </span>
+                        )}
+                        {entry.updateAvailable && (
+                          <span className="rounded border border-[#f97316]/60 bg-[#f97316]/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-orange-200">
+                            Update Available
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <p className="text-[11px] text-zinc-300 leading-snug">{entry.description}</p>
+
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-zinc-400">
+                      <span>By {entry.author}</span>
+                      <span>•</span>
+                      <span>API {entry.minApiVersion}</span>
+                      <span>•</span>
+                      <span className="text-zinc-300">
+                        Desktop only ({entry.supportedPlatforms.join(', ')})
+                      </span>
+                      {entry.releaseDateIso && (
+                        <>
+                          <span>•</span>
+                          <span>{entry.releaseDateIso.slice(0, 10)}</span>
+                        </>
+                      )}
+                    </div>
+
+                    {entry.releaseNotes && (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setExpandedNotesId(notesExpanded ? null : entry.id)}
+                          className="cursor-pointer text-[10px] font-semibold text-pink-300 hover:underline"
+                        >
+                          {notesExpanded ? 'Hide release notes' : 'Show release notes'}
+                        </button>
+                        {notesExpanded && (
+                          <pre className="mt-1 max-h-28 overflow-y-auto whitespace-pre-wrap rounded border border-white/10 bg-black/40 p-2 text-[10px] text-zinc-300">
+                            {entry.releaseNotes}
+                          </pre>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/10">
+                    {!entry.installed && (
+                      <button
+                        type="button"
+                        data-testid={`store-install-${entry.id}`}
+                        disabled={isBusy || !entry.downloadUrl || !entry.sha256Url || !entry.apiCompatible || !entry.supportedOnCurrentPlatform}
+                        onClick={() => void handleStoreInstallOrUpdate(entry)}
+                        className="cursor-pointer inline-flex items-center gap-1 rounded border border-[#ff1f8e] bg-[#ff1f8e]/25 px-2.5 py-1 text-[10.5px] font-bold text-white hover:bg-[#ff1f8e]/35 disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <Download className="h-3 w-3" />
+                        {isBusy ? 'Installing...' : 'Install'}
+                      </button>
+                    )}
+
+                    {entry.installed && entry.updateAvailable && (
+                      <button
+                        type="button"
+                        data-testid={`store-update-${entry.id}`}
+                        disabled={isBusy || !entry.downloadUrl || !entry.sha256Url || !entry.apiCompatible}
+                        onClick={() => void handleStoreInstallOrUpdate(entry)}
+                        className="cursor-pointer inline-flex items-center gap-1 rounded border border-[#f97316] bg-[#f97316]/25 px-2.5 py-1 text-[10.5px] font-bold text-orange-100 hover:bg-[#f97316]/35 disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <Download className="h-3 w-3" />
+                        {isBusy ? 'Updating...' : `Update to v${entry.latestVersion}`}
+                      </button>
+                    )}
+
+                    {entry.installed && !entry.updateAvailable && (
+                      <span className="inline-flex items-center gap-1 rounded border border-white/15 bg-black/30 px-2 py-0.5 text-[10px] font-semibold text-zinc-300">
+                        <CheckCircle2 className="h-3 w-3 text-[#ff1f8e]" />
+                        Up to date
+                      </span>
+                    )}
+
+                    {entry.installed && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedId(entry.id)}
+                        className="cursor-pointer rounded border border-white/15 bg-white/5 px-2 py-1 text-[10px] font-semibold text-zinc-200 hover:bg-white/15"
+                      >
+                        Manage / Permissions
+                      </button>
+                    )}
+
+                    <a
+                      href={entry.repoUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="ml-auto inline-flex items-center gap-1 text-[10px] text-zinc-400 hover:text-white"
+                    >
+                      GitHub <ExternalLink className="h-2.5 w-2.5" />
+                    </a>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       {/* Selection Error Banner */}
       {selectionError && (

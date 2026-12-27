@@ -1510,3 +1510,146 @@ export async function openRuntimePluginPanel(opts: {
     };
   }
 }
+
+export interface PluginStoreCatalogEntry {
+  id: string;
+  repo: string;
+  repoUrl: string;
+  name: string;
+  description: string;
+  author: string;
+  latestVersion: string | null;
+  releaseTag: string | null;
+  releaseNotes: string;
+  releaseDateIso: string | null;
+  minApiVersion: string;
+  apiCompatible: boolean;
+  supportedPlatforms: Array<'windows' | 'macos' | 'linux'>;
+  desktopOnly: true;
+  supportedOnCurrentPlatform: boolean;
+  downloadUrl: string | null;
+  sha256Url: string | null;
+  packageSizeBytes: number | null;
+  installed: boolean;
+  installedVersion: string | null;
+  enabled: boolean;
+  hasRollback: boolean;
+  updateAvailable: boolean;
+  fetchError: string | null;
+}
+
+export interface PluginStoreCatalogResponse {
+  ok: boolean;
+  catalog: PluginStoreCatalogEntry[];
+  cached: boolean;
+  fetchedAtIso: string | null;
+  hostApiVersion: string;
+  hostPlatform: string;
+  rateLimited: boolean;
+  offlineOrUnavailable: boolean;
+  errorMessage: string | null;
+}
+
+export async function fetchPluginStoreCatalog(
+  apiBase: string,
+  opts: { forceRefresh?: boolean; fetchImpl?: FetchLike } = {}
+): Promise<PluginStoreCatalogResponse> {
+  const base = (apiBase || '').replace(/\/$/, '');
+  const query = opts.forceRefresh ? '?refresh=1' : '';
+  const url = `${base}/api/plugins/store/catalog${query}`;
+  const fetcher: FetchLike = opts.fetchImpl ?? ((u, init) => apiFetch(u, init));
+  try {
+    const res = await fetcher(url);
+    const data = (await res.json()) as Partial<PluginStoreCatalogResponse> & { error?: string };
+    if (!res.ok) {
+      return {
+        ok: false,
+        catalog: [],
+        cached: false,
+        fetchedAtIso: null,
+        hostApiVersion: '2.0.0',
+        hostPlatform: 'windows',
+        rateLimited: res.status === 429,
+        offlineOrUnavailable: true,
+        errorMessage: data.error || `Catalog request failed (HTTP ${res.status})`,
+      };
+    }
+    return {
+      ok: true,
+      catalog: Array.isArray(data.catalog) ? data.catalog : [],
+      cached: Boolean(data.cached),
+      fetchedAtIso: data.fetchedAtIso ?? null,
+      hostApiVersion: data.hostApiVersion ?? '2.0.0',
+      hostPlatform: data.hostPlatform ?? 'windows',
+      rateLimited: Boolean(data.rateLimited),
+      offlineOrUnavailable: Boolean(data.offlineOrUnavailable),
+      errorMessage: (data as { error?: string | null }).error ?? null,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      catalog: [],
+      cached: false,
+      fetchedAtIso: null,
+      hostApiVersion: '2.0.0',
+      hostPlatform: 'windows',
+      rateLimited: false,
+      offlineOrUnavailable: true,
+      errorMessage: err instanceof Error ? err.message : 'GitHub plugin catalog unreachable',
+    };
+  }
+}
+
+export async function installOrUpdateFromStore(
+  apiBase: string,
+  pluginId: string,
+  fetchImpl?: FetchLike
+): Promise<{
+  ok: boolean;
+  plugin: InstalledPluginSummary | null;
+  sha256: string | null;
+  updated: boolean;
+  errorMessage: string | null;
+}> {
+  const base = (apiBase || '').replace(/\/$/, '');
+  const url = `${base}/api/plugins/store/install`;
+  const fetcher: FetchLike = fetchImpl ?? ((u, init) => apiFetch(u, init));
+  try {
+    const res = await fetcher(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pluginId }),
+    });
+    const data = (await res.json()) as {
+      success?: boolean;
+      plugin?: InstalledPluginSummary;
+      sha256?: string;
+      updated?: boolean;
+      error?: string;
+    };
+    if (!res.ok || !data.plugin) {
+      return {
+        ok: false,
+        plugin: null,
+        sha256: null,
+        updated: false,
+        errorMessage: data.error || `Store install failed (HTTP ${res.status})`,
+      };
+    }
+    return {
+      ok: true,
+      plugin: data.plugin,
+      sha256: data.sha256 ?? null,
+      updated: Boolean(data.updated),
+      errorMessage: null,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      plugin: null,
+      sha256: null,
+      updated: false,
+      errorMessage: err instanceof Error ? err.message : 'Store install request failed',
+    };
+  }
+}

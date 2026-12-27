@@ -8,6 +8,7 @@ import type { PluginStore } from '../plugins/pluginStore.js';
 import type { WasmComputeManager } from '../plugins/wasmRuntime.js';
 import { MAX_PLUGIN_PACKAGE_BYTES } from '../plugins/safeZip.js';
 import { validatePluginZipBuffer } from '../plugins/pluginPackager.js';
+import { GitHubPluginStore } from '../plugins/githubPluginStore.js';
 
 interface SandboxSessionRecord {
   sessionId: string;
@@ -57,7 +58,8 @@ export function createPluginsRouter(
   pluginManager: PluginManager,
   pluginStore: PluginStore,
   broker: HostCapabilityBroker,
-  wasmRuntime?: WasmComputeManager
+  wasmRuntime?: WasmComputeManager,
+  githubStore: GitHubPluginStore = new GitHubPluginStore(pluginManager)
 ) {
   const router = express.Router();
   const sandboxSessions = new Map<string, SandboxSessionRecord>();
@@ -549,6 +551,53 @@ export function createPluginsRouter(
 
   router.get('/', (_req, res) => {
     res.json({ plugins: pluginManager.listStatuses() });
+  });
+
+  router.get('/store/catalog', async (req, res) => {
+    try {
+      const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+      const catalog = await githubStore.getCatalog({ forceRefresh });
+      res.json(catalog);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to load GitHub plugin catalog',
+      });
+    }
+  });
+
+  router.post('/store/install', async (req, res) => {
+    try {
+      const pluginId = typeof (req.body ?? {}).pluginId === 'string' ? (req.body as { pluginId: string }).pluginId.trim() : '';
+      if (!pluginId) {
+        res.status(400).json({ error: 'pluginId is required' });
+        return;
+      }
+      const result = await githubStore.installFromStore(pluginId);
+      if (result.updated) {
+        broker.notifyPermissionRevoked(result.plugin.id);
+        revokeSandboxSessionsForPlugin(result.plugin.id);
+        if (wasmRuntime) {
+          try {
+            await wasmRuntime.terminatePluginWorker(result.plugin.id);
+          } catch (termErr) {
+            console.warn(
+              `[Plugins] Failed to terminate WASM worker after store update for ${result.plugin.id}:`,
+              termErr instanceof Error ? termErr.message : String(termErr)
+            );
+          }
+        }
+      }
+      res.json({
+        success: true,
+        plugin: result.plugin,
+        sha256: result.sha256,
+        updated: result.updated,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'GitHub store install failed',
+      });
+    }
   });
 
   router.get('/:id', (req, res) => {
