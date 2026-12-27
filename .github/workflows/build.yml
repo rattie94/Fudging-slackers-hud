@@ -14,6 +14,7 @@ on:
         options:
           - all
           - mac
+          - windows
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -21,7 +22,7 @@ concurrency:
 
 jobs:
   build-windows:
-    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all'
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'windows'
     # Native windows-2022 + system 7-Zip (USE_SYSTEM_7ZA) to avoid the bundled 7za.exe deadlock.
     runs-on: windows-2022
     timeout-minutes: 25
@@ -69,8 +70,7 @@ jobs:
           path: |
             desktop/release/*.exe
             !desktop/release/__uninstaller-*.exe
-      - name: Build Microsoft Store MSIX
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Build & Validate Microsoft Store MSIX
         working-directory: desktop
         shell: pwsh
         run: |
@@ -83,8 +83,35 @@ jobs:
           $x = (Get-Content "build\appx\AppxManifest.xml" -Raw).Replace("__VERSION__", $ver)
           [System.IO.File]::WriteAllText("$PWD\$st\AppxManifest.xml", $x, [System.Text.UTF8Encoding]::new($false))
           $m = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "makeappx.exe" | Where-Object { $_.FullName -like "*\x64\makeappx.exe" } | Sort-Object FullName -Descending | Select-Object -First 1
-          & $m.FullName pack /o /d $st /p "release\FudgingSlackerHud-$ver.msix"
+          $msixPath = "release\FudgingSlackerHud-$ver.msix"
+          & $m.FullName pack /o /d $st /p $msixPath
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead("$PWD\$msixPath")
+          try {
+            $manifestEntry = $zip.Entries | Where-Object { $_.FullName -eq "AppxManifest.xml" }
+            if (-not $manifestEntry) { throw "AppxManifest.xml missing from MSIX" }
+            $sr = New-Object System.IO.StreamReader($manifestEntry.Open())
+            $manifestXml = $sr.ReadToEnd()
+            $sr.Close()
+            if ($manifestXml -notmatch 'Name="FudgingSlacker\.FudgingSlackersHudForZwift"') { throw "Unexpected Store Identity Name" }
+            if ($manifestXml -notmatch 'Publisher="CN=292AB006-03B9-4CF0-AA57-14F09B4CBCBD"') { throw "Unexpected Store Publisher" }
+            if ($manifestXml -notmatch "Version=`"$([regex]::Escape($ver))`"") { throw "Unexpected Store Version $ver" }
+            if ($manifestXml -notmatch 'runFullTrust') { throw "Missing runFullTrust capability" }
+            $required = @("Fudging Slacker Hud.exe", "resources/app.asar", "resources/client/dist/index.html", "resources/server/dist/plugins/githubPluginStore.js")
+            foreach ($req in $required) {
+              if (-not ($zip.Entries | Where-Object { $_.FullName -eq $req })) { throw "Missing required MSIX entry: $req" }
+            }
+          } finally {
+            $zip.Dispose()
+          }
+          Get-Item $msixPath | Select-Object Name, Length
+
+      - name: Upload Microsoft Store MSIX Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fudging-Slacker-Hud-Windows-MSIX
+          path: desktop/release/*.msix
 
       - name: Setup MSStore CLI
         if: startsWith(github.ref, 'refs/tags/v')
