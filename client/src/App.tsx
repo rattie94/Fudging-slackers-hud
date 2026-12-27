@@ -132,6 +132,7 @@ interface ElectronOverlayBridge {
   setAudioMuted?: (muted: boolean) => Promise<boolean>;
   restartApp?: () => Promise<boolean>;
   installUpdate?: (filePath: string) => Promise<{ ok: boolean; error?: string }>;
+  isWindowsStore?: boolean;
   setHidePanels: (hidden: boolean) => Promise<void>;
   resizeSelf: (width: number | null, height: number) => Promise<void>;
   getSelfBounds?: () => Promise<{ x: number; y: number; width: number; height: number } | null>;

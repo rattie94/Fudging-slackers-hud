@@ -5,6 +5,7 @@ import { PluginsManagerSection } from './PluginsManagerSection';
 import React, { useEffect, useRef, useState } from 'react';
 import clientPkg from '../../package.json';
 import { apiFetch } from '../utils/apiClient';
+import { getStoreManagedUpdateMessage, isStoreManagedUpdate } from '../utils/appUpdateDisplay';
 import {
   AlertCircle,
   Bluetooth,
@@ -170,11 +171,13 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
     currentVersion: string;
     latestVersion: string;
     updateAvailable: boolean;
+    isStoreManaged?: boolean;
+    storeMessage?: string;
     downloadUrl?: string | null;
     assetName?: string | null;
     assetSizeBytes?: number;
     releaseNotes?: string;
-    url: string;
+    url: string | null;
   } | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updatingApp, setUpdatingApp] = useState(false);
@@ -728,6 +731,15 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                     <span className="font-mono-tabular text-white font-semibold">
                       v{updateInfo?.currentVersion || clientPkg.version}
                     </span>
+                    {isStoreManagedUpdate(updateInfo, window.electronOverlay) ? (
+                      <span
+                        data-testid="store-managed-updates-message"
+                        className="rounded border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-200"
+                      >
+                        {getStoreManagedUpdateMessage(updateInfo)}
+                      </span>
+                    ) : (
+                      <>
                     <button
                       type="button"
                       disabled={checkingUpdate || updatingApp}
@@ -831,6 +843,8 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                       >
                         {updateInfo.updateAvailable ? 'Release Page' : 'GitHub Releases'}
                       </a>
+                    )}
+                      </>
                     )}
                   </div>
                   {updatingApp && updateProgress && (

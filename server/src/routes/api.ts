@@ -13,6 +13,10 @@ import type { SegmentStore } from '../storage/segmentStore.js';
 import { getRequestAuthRole, redactTelemetryForObs, type ApiSecurityManager } from '../security/apiSecurity.js';
 import { listAllZwiftRoutes } from '../providers/routeCatalog.js';
 import type { ChaseConfig, NetSyncRole } from '../types.js';
+import {
+  isMicrosoftStoreRuntime,
+  STORE_MANAGED_UPDATE_MESSAGE,
+} from '../utils/storeRuntime.js';
 
 function getLanServerUrl(reqHost?: string): string {
   const port = reqHost?.includes(':') ? reqHost.split(':')[1] : String(process.env.PORT || 1080);
@@ -774,6 +778,24 @@ export function createApiRouter(
   };
 
   router.get('/app/update-check', async (_req, res) => {
+    if (isMicrosoftStoreRuntime()) {
+      const currentVersion = getCurrentAppVersion();
+      res.json({
+        currentVersion,
+        latestVersion: currentVersion,
+        updateAvailable: false,
+        isStoreManaged: true,
+        storeMessage: STORE_MANAGED_UPDATE_MESSAGE,
+        skippedIntermediateReleases: true,
+        platform: process.platform,
+        downloadUrl: null,
+        assetName: null,
+        assetSizeBytes: 0,
+        releaseNotes: '',
+        url: null,
+      });
+      return;
+    }
     const currentVersion = getCurrentAppVersion();
     const releasesUrl = 'https://github.com/rattie94/Fudging-slackers-hud/releases';
     const ghHeaders = { Accept: 'application/vnd.github+json', 'User-Agent': 'Fudging-Slacker-Hud' };
@@ -867,6 +889,13 @@ export function createApiRouter(
   });
 
   router.post('/app/download-update', async (req, res) => {
+    if (isMicrosoftStoreRuntime()) {
+      res.status(403).json({
+        error: STORE_MANAGED_UPDATE_MESSAGE,
+        isStoreManaged: true,
+      });
+      return;
+    }
     const { downloadUrl, assetName } = (req.body ?? {}) as {
       downloadUrl?: string;
       assetName?: string;

@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronOverlay', {
   isElectron: true,
+  isWindowsStore: process.windowsStore === true,
   setAlwaysOnTop: (enabled: boolean) => ipcRenderer.invoke('overlay:setAlwaysOnTop', enabled),
   getAlwaysOnTop: () => ipcRenderer.invoke('overlay:getAlwaysOnTop'),
   setOpacity: (opacity: number) => ipcRenderer.invoke('overlay:setOpacity', opacity),

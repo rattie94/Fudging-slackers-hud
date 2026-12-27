@@ -33,6 +33,12 @@ import {
   saveDiagnosticsJsonAtomically,
 } from './diagnosticsSave.js';
 import { BeaconShortcutManager, type BeaconShortcutEntry } from './beaconShortcuts.js';
+import {
+  executeInstallUpdateWithGuard,
+  isMicrosoftStoreBuild,
+  shouldCreateWindowsDesktopShortcut,
+  shouldRunNsisCleanup,
+} from './storeRuntime.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
@@ -248,6 +254,9 @@ function compareSemverStrings(a: string, b: string): number {
 }
 
 function cleanupOldSetupFiles() {
+  if (!shouldRunNsisCleanup(process)) {
+    return;
+  }
   const tempUpdateDir = path.join(os.tmpdir(), 'fudging-slacker-hud-update');
   try {
     if (fs.existsSync(tempUpdateDir)) {
@@ -291,7 +300,7 @@ function cleanupOldSetupFiles() {
 }
 
 function ensureWindowsDesktopShortcut() {
-  if (process.platform !== 'win32' || !app.isPackaged) return;
+  if (!shouldCreateWindowsDesktopShortcut(process, process.platform, app.isPackaged)) return;
   try {
     const desktopDir = app.getPath('desktop');
     if (!desktopDir || !fs.existsSync(desktopDir)) return;
@@ -368,6 +377,7 @@ if (!gotSingleInstanceLock) {
 }
 
 async function startEmbeddedApi(): Promise<number> {
+  process.env.FSHUD_WINDOWS_STORE = isMicrosoftStoreBuild(process) ? '1' : '0';
   const { clientDist, serverEntry } = getAppPaths();
   const mod = (await import(pathToFileURL(serverEntry).href)) as {
     startApiServer: (opts: { port?: number; staticClientDir?: string }) => Promise<{
@@ -1003,43 +1013,40 @@ ipcMain.handle('overlay:restartApp', () => {
 
 ipcMain.handle('overlay:installUpdate', async (_evt, filePath: string) => {
   try {
-    if (!filePath || typeof filePath !== 'string') {
-      return { ok: false, error: 'Missing installer file path' };
-    }
     const allowedDir = path.resolve(os.tmpdir(), 'fudging-slacker-hud-update');
-    const resolved = path.resolve(filePath);
-    if (!resolved.startsWith(allowedDir + path.sep) || !fs.existsSync(resolved)) {
-      return { ok: false, error: 'Installer file not found in update folder' };
+    const result = executeInstallUpdateWithGuard(filePath, {
+      proc: process,
+      platform: process.platform,
+      allowedDir,
+      spawnInstaller: (resolved, args) => {
+        const child = spawn(resolved, args, {
+          detached: true,
+          stdio: 'ignore',
+        });
+        child.unref();
+      },
+      onWindowsSpawned: () => {
+        setTimeout(() => {
+          const handle = serverHandle;
+          serverHandle = null;
+          if (handle) {
+            void handle.close().finally(() => app.exit(0));
+            setTimeout(() => app.exit(0), 300);
+          } else {
+            app.exit(0);
+          }
+        }, 200);
+      },
+      onLinuxAppImage: (resolved) => {
+        fs.chmodSync(resolved, 0o755);
+        shell.showItemInFolder(resolved);
+      },
+    });
+    if (result.blockedByStore || result.ok || result.error !== 'Automatic install not supported on this platform') {
+      return { ok: result.ok, error: result.error };
     }
 
-    if (process.platform === 'win32') {
-      // Launch the 1-click NSIS installer silently to overwrite in-place & auto-relaunch,
-      // closing the embedded server & exiting immediately so Windows never hits a file lock.
-      const child = spawn(resolved, ['/S', '--updated', '--force-run'], {
-        detached: true,
-        stdio: 'ignore',
-      });
-      child.unref();
-      setTimeout(() => {
-        const handle = serverHandle;
-        serverHandle = null;
-        if (handle) {
-          void handle.close().finally(() => app.exit(0));
-          setTimeout(() => app.exit(0), 300);
-        } else {
-          app.exit(0);
-        }
-      }, 200);
-      return { ok: true };
-    }
-
-    if (process.platform === 'linux' && /\.AppImage$/i.test(resolved)) {
-      fs.chmodSync(resolved, 0o755);
-      shell.showItemInFolder(resolved);
-      return { ok: true };
-    }
-
-    await shell.openPath(resolved);
+    await shell.openPath(path.resolve(filePath));
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Failed to launch installer' };
