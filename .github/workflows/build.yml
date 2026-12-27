@@ -129,13 +129,13 @@ jobs:
             export CSC_LINK="$SECRET_MAC_CSC_LINK"
             export CSC_KEY_PASSWORD="$SECRET_MAC_CSC_KEY_PASSWORD"
             if [ -n "$APPLE_ID" ]; then
-              npx --prefix desktop electron-builder --mac dmg zip --x64 -c.mac.notarize=true
+              npm --prefix desktop exec -- electron-builder --mac dmg zip --x64 -c.mac.notarize=true
             else
-              npx --prefix desktop electron-builder --mac dmg zip --x64
+              npm --prefix desktop exec -- electron-builder --mac dmg zip --x64
             fi
           else
             export CSC_IDENTITY_AUTO_DISCOVERY=false
-            npx --prefix desktop electron-builder --mac dmg zip --x64
+            npm --prefix desktop exec -- electron-builder --mac dmg zip --x64
           fi
 
       - name: Upload macOS Intel (x64) DMG & ZIP Artifacts
@@ -176,13 +176,13 @@ jobs:
             export CSC_LINK="$SECRET_MAC_CSC_LINK"
             export CSC_KEY_PASSWORD="$SECRET_MAC_CSC_KEY_PASSWORD"
             if [ -n "$APPLE_ID" ]; then
-              npx --prefix desktop electron-builder --mac dmg zip --arm64 -c.mac.notarize=true
+              npm --prefix desktop exec -- electron-builder --mac dmg zip --arm64 -c.mac.notarize=true
             else
-              npx --prefix desktop electron-builder --mac dmg zip --arm64
+              npm --prefix desktop exec -- electron-builder --mac dmg zip --arm64
             fi
           else
             export CSC_IDENTITY_AUTO_DISCOVERY=false
-            npx --prefix desktop electron-builder --mac dmg zip --arm64
+            npm --prefix desktop exec -- electron-builder --mac dmg zip --arm64
           fi
 
       - name: Upload macOS Apple Silicon (arm64) DMG & ZIP Artifacts
