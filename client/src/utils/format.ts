@@ -52,11 +52,8 @@ export function parseTimeInputToSec(raw: string): number | null {
   return Number.isFinite(num) ? num : null;
 }
 
-export function formatDistanceGap(meters: number): string {
-  const abs = Math.abs(Math.round(meters));
-  const sign = meters < 0 ? '-' : '';
-  if (abs >= 1000) {
-    return `${sign}${(abs / 1000).toFixed(2)} km`;
-  }
-  return `${sign}${abs} m`;
+import { formatMeters, type HudUnits } from './units.ts';
+
+export function formatDistanceGap(meters: number, units: HudUnits | boolean = 'metric'): string {
+  return formatMeters(meters, units, { kmDecimals: 2 });
 }

@@ -4,9 +4,11 @@ import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
 import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
 import { formatMinSec, formatMinSecSigned } from '../utils/format';
+import { formatDistanceKm, formatSpeedKmh } from '../utils/units';
 import {
   getReadableTextShadow,
   hexToRgba,
+  useGlobalHudPrefs,
   usePanelTheme,
 } from '../utils/panelTheme';
 
@@ -28,10 +30,12 @@ export const VsMatchupPill: React.FC<VsMatchupPillProps> = ({
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const { prefs } = useGlobalHudPrefs();
+  const isImp = prefs.units === 'imperial';
   const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
   const isElectron = Boolean(window.electronOverlay?.isElectron);
 
-  const { theme, updateTheme, resetTheme } = usePanelTheme('vs', {
+  const { theme, updateTheme, resetTheme, fontScale } = usePanelTheme('vs', {
     bgColor: '#120718',
     bgOpacity: 0,
     borderColor: '#ec4899',
@@ -74,6 +78,7 @@ export const VsMatchupPill: React.FC<VsMatchupPillProps> = ({
       onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
+        ...(fontScale === 1 ? undefined : { zoom: fontScale }),
         backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
         borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent',
         boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)',
@@ -145,8 +150,8 @@ export const VsMatchupPill: React.FC<VsMatchupPillProps> = ({
               {targetLabel}
             </span>
           </div>
-          <div style={{ textShadow }} className="mt-0.5 text-[10px] font-mono-tabular text-zinc-300 pl-6">
-            {derived.targetSpeedKmh.toFixed(1)} km/h
+          <div style={{ textShadow }} className="mt-0.5 text-[10px] font-mono-tabular font-semibold text-white pl-6">
+            {formatSpeedKmh(derived.targetSpeedKmh, isImp, 1)}
           </div>
         </div>
 
@@ -158,7 +163,7 @@ export const VsMatchupPill: React.FC<VsMatchupPillProps> = ({
             </span>
             <span
               style={{
-                color: isCaught ? '#34d399' : theme.textColor,
+                color: isCaught ? '#ff1f8e' : theme.textColor,
                 textShadow,
               }}
               className="text-base font-mono-tabular font-extrabold"
@@ -173,7 +178,7 @@ export const VsMatchupPill: React.FC<VsMatchupPillProps> = ({
               style={{
                 width: `${progress}%`,
                 background: isCaught
-                  ? '#34d399'
+                  ? '#ff1f8e'
                   : `linear-gradient(90deg, ${theme.accentColor} 0%, ${theme.borderColor} 100%)`,
               }}
             />
@@ -181,13 +186,13 @@ export const VsMatchupPill: React.FC<VsMatchupPillProps> = ({
 
           <div
             style={{ textShadow }}
-            className="flex w-full justify-between text-[9px] font-mono-tabular uppercase tracking-wider text-zinc-300/85"
+            className="flex w-full justify-between text-[9px] font-mono-tabular font-bold uppercase tracking-wider text-white"
           >
             <span>{derived.gapStatus}</span>
             <span>
               {derived.timeToCatchSec !== null
                 ? `ETA ${formatMinSec(derived.timeToCatchSec)}`
-                : `${config.courseKm.toFixed(1)} KM LEFT`}
+                : `${formatDistanceKm(config.courseKm, isImp, 1).toUpperCase()} LEFT`}
             </span>
           </div>
         </div>
@@ -208,8 +213,8 @@ export const VsMatchupPill: React.FC<VsMatchupPillProps> = ({
               {chaserRider?.pen || config.chaserPen.replace(/^PEN\s+/i, '')}
             </span>
           </div>
-          <div style={{ textShadow }} className="mt-0.5 text-[10px] font-mono-tabular text-zinc-300 pr-6">
-            {config.speedKmh.toFixed(1)} km/h · {Math.round(config.powerW)}W
+          <div style={{ textShadow }} className="mt-0.5 text-[10px] font-mono-tabular font-semibold text-white pr-6">
+            {formatSpeedKmh(config.speedKmh, isImp, 1)} · {Math.round(config.powerW)}W
           </div>
         </div>
       </div>

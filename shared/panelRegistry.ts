@@ -4,8 +4,8 @@ export type PanelId =
   | 'chasehud'
   | 'livedata'
   | 'powerzones'
+  | 'ridemetrics'
   | 'packradar'
-  | 'routecard'
   | 'vs'
   | 'route'
   | 'nearby'
@@ -19,7 +19,8 @@ export type PanelId =
   | 'workout'
   | 'zrl'
   | 'ladder'
-  | 'tt';
+  | 'tt'
+  | 'raceoverview';
 
 export type ModPanelId = Exclude<PanelId, 'settings'>;
 
@@ -81,13 +82,22 @@ export const PANEL_REGISTRY: readonly PanelDefinition[] = [
     defaults: { title: 'Fudging Slacker Hud - Power Zones', width: 460, height: 195, minW: 290, minH: 115 },
   },
   {
+    id: 'ridemetrics',
+    label: 'Advanced Ride Metrics',
+    dockLabel: 'Ride Metrics',
+    category: 'Core',
+    includeInCatalog: true,
+    includeInDockMenu: true,
+    defaults: { title: 'Fudging Slacker Hud - Ride Metrics', width: 380, height: 480, minW: 260, minH: 220 },
+  },
+  {
     id: 'packradar',
-    label: 'Peloton Rider Strip (Top)',
+    label: 'Peloton Rider Strip',
     dockLabel: 'Peloton Rider Strip',
     category: 'Peloton',
     includeInCatalog: true,
     includeInDockMenu: true,
-    defaults: { title: 'Fudging Slacker Hud - Peloton Strip', width: 940, height: 128, minW: 420, minH: 94 },
+    defaults: { title: 'Fudging Slacker Hud - Peloton Strip', width: 920, height: 195, minW: 480, minH: 145, transparent: true },
   },
   {
     id: 'nearby',
@@ -97,15 +107,6 @@ export const PANEL_REGISTRY: readonly PanelDefinition[] = [
     includeInCatalog: true,
     includeInDockMenu: true,
     defaults: { title: 'Fudging Slacker Hud - Zwifters Nearby', width: 420, height: 560, minW: 320, minH: 300 },
-  },
-  {
-    id: 'routecard',
-    label: 'Overview (Route & Rider)',
-    dockLabel: 'Overview (Route & Rider)',
-    category: 'Route',
-    includeInCatalog: true,
-    includeInDockMenu: true,
-    defaults: { title: 'Fudging Slacker Hud - Overview', width: 250, height: 460, minW: 210, minH: 260 },
   },
   {
     id: 'route',
@@ -145,11 +146,11 @@ export const PANEL_REGISTRY: readonly PanelDefinition[] = [
   },
   {
     id: 'ttt',
-    label: 'TTT Rotation & FS Squad',
-    dockLabel: 'TTT Rotation & FS Squad',
+    label: 'TTT Rotation & FS Squad (Legacy)',
+    dockLabel: 'TTT Rotation & FS Squad (Legacy)',
     category: 'Team',
-    includeInCatalog: true,
-    includeInDockMenu: true,
+    includeInCatalog: false,
+    includeInDockMenu: false,
     defaults: { title: 'Fudging Slacker Hud - TTT & Squad', width: 340, height: 320, minW: 280, minH: 220 },
   },
   {
@@ -245,6 +246,15 @@ export const PANEL_REGISTRY: readonly PanelDefinition[] = [
     includeInCatalog: true,
     includeInDockMenu: true,
     defaults: { title: 'Fudging Slacker Hud - VS Matchup', width: 560, height: 112, minW: 360, minH: 90 },
+  },
+  {
+    id: 'raceoverview',
+    label: 'Universal Race Overview',
+    dockLabel: 'Race Overview',
+    category: 'Chase',
+    includeInCatalog: true,
+    includeInDockMenu: true,
+    defaults: { title: 'Fudging Slacker Hud - Race Overview', width: 400, height: 520, minW: 340, minH: 280 },
   },
 ] as const;
 
@@ -383,4 +393,12 @@ export function getPanelDefinition(
   const builtin = PANEL_REGISTRY.find((p) => p.id === id);
   if (builtin) return builtin;
   return dynamicPluginPanels.get(id as PluginPanelId);
+}
+
+export const LEGACY_PANEL_ALIASES: Record<string, PanelId> = {
+  routecard: 'raceoverview',
+};
+
+export function resolveLegacyPanelId(id: string): string {
+  return LEGACY_PANEL_ALIASES[id] ?? id;
 }

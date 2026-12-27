@@ -7,11 +7,17 @@ export type PluginPermission =
   | 'telemetry:nearby'
   | 'telemetry:route'
   | 'telemetry:segments'
+  | 'telemetry:event'
+  | 'telemetry:pen_entrants'
+  | 'telemetry:groups'
+  | 'telemetry:race_history'
+  | 'squad:sync'
   | 'storage:plugin'
   | 'alerts:emit'
   | 'network:fetch'
   | 'ws:subscribe'
-  | 'hardware:desktop';
+  | 'hardware:desktop'
+  | 'audio:control';
 
 export interface PluginPanelDefaults {
   title: string;
@@ -106,11 +112,17 @@ export const VALID_PLUGIN_PERMISSIONS: readonly PluginPermission[] = [
   'telemetry:nearby',
   'telemetry:route',
   'telemetry:segments',
+  'telemetry:event',
+  'telemetry:pen_entrants',
+  'telemetry:groups',
+  'telemetry:race_history',
+  'squad:sync',
   'storage:plugin',
   'alerts:emit',
   'network:fetch',
   'ws:subscribe',
   'hardware:desktop',
+  'audio:control',
 ];
 
 const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9._-]{1,62}[a-z0-9]$/;

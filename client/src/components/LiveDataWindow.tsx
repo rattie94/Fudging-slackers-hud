@@ -11,15 +11,15 @@ import {
   PinOff,
   RefreshCw, RotateCcw,
   Settings,
-  Volume2,
-  VolumeX,
   Wind,
   X,
 } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
+import { selectBannerAlert } from '../utils/bannerAlert';
 import { FsLogoMark } from './FudgingSlackersDock';
 import { ColorPaletteInput, PanelAppearanceBar } from './PanelAppearanceBar';
 import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
+import { useWindowRefreshController } from '../utils/refreshManager';
 import {
   getReadableTextShadow,
   hexToRgba,
@@ -27,6 +27,7 @@ import {
   useGlobalHudPrefs,
   usePanelTheme,
 } from '../utils/panelTheme';
+import { convertSpeedKmh, speedUnitLabel } from '../utils/units';
 
 export interface LiveDataSettings {
   theme: 'FS Neon' | 'FS Compact' | 'Semi' | 'Transparent';
@@ -127,6 +128,8 @@ interface LiveDataWindowProps {
   onClose?: () => void;
 }
 
+export { selectBannerAlert };
+
 export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
   telemetry,
   standaloneWindow = false,
@@ -141,10 +144,10 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
   const didInitResizeRef = useRef(false);
   const powerHistoryRef = useRef<number[]>([]);
   const [kjState, setKjState] = useState<PersistentKjState>(loadPersistentKj);
-  const { prefs, updatePrefs } = useGlobalHudPrefs();
+  const { prefs } = useGlobalHudPrefs();
   const isObs = isObsBroadcastMode();
   const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
-  const { theme, updateTheme, resetTheme } = usePanelTheme('livedata', {
+  const { theme, updateTheme, resetTheme, fontScale } = usePanelTheme('livedata', {
     bgColor: '#120616',
     bgOpacity: 0,
     borderColor: '#ff1f8e',
@@ -152,6 +155,14 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
     textColor: '#ffffff',
     showBorders: true,
     autoHideHeader: true,
+  });
+
+  const refreshCtrl = useWindowRefreshController({
+    windowKey: 'livedata',
+    dataType: 'telemetry',
+    externalTimestampMs: typeof telemetry.timestamp === 'number' ? telemetry.timestamp : Date.parse(String(telemetry.timestamp || '')) || Date.now(),
+    wsConnected: telemetry.connected,
+    onRefresh: onRefresh ?? (async () => {}),
   });
 
   const handleRefresh = async () => {
@@ -246,7 +257,7 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
   const draftSavedKj = tac?.draftSavedKj ?? 0;
   const wPrimePct = Math.round(tac?.wPrimePct ?? 100);
   const matchesBurned = tac?.matchesBurned ?? 0;
-  const topAlert = prefs.attackAlerts ? tac?.activeAlerts?.[0] ?? null : null;
+  const topAlert = selectBannerAlert(tac?.activeAlerts, prefs.attackAlerts);
 
   const handleResetKj = () => {
     const zero: PersistentKjState = { totalKj: 0, activeSeconds: 0, lastTickMs: 0 };
@@ -322,8 +333,8 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
     settings.showSpeed && {
       key: 'speed',
       label: 'SPEED',
-      value: telemetry.watching.state.speed.toFixed(1),
-      unit: 'KM/H',
+      value: convertSpeedKmh(telemetry.watching.state.speed, prefs.units).toFixed(1),
+      unit: speedUnitLabel(prefs.units).toUpperCase(),
       color: 'text-white',
       border: 'border-pink-500/35',
       icon: Gauge,
@@ -442,6 +453,8 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
         onToggleSettings={() => setSettingsOpen((o) => !o)}
         onRefresh={onRefresh ? handleRefresh : undefined}
         refreshing={refreshing}
+        refreshController={refreshCtrl}
+        refreshDataType="telemetry"
         onClose={onClose}
         standaloneWindow={standaloneWindow}
         borderColor={theme.borderColor}
@@ -451,28 +464,59 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
       {/* Live Tactical Attack / Split Alert Banner */}
       {topAlert && (
         <div
-          className={`mx-2.5 mt-1.5 flex items-center justify-center gap-2 rounded-lg border px-3 py-1 text-xs font-extrabold tracking-wide uppercase animate-pulse ${
-            topAlert.severity === 'danger'
-              ? 'border-pink-400 bg-pink-600/85 text-white shadow-[0_0_16px_rgba(255,31,142,0.7)]'
-              : 'border-amber-300 bg-amber-500/85 text-black shadow-[0_0_14px_rgba(245,183,0,0.65)]'
+          key={topAlert.id}
+          className={`mx-2.5 mt-1.5 flex items-center justify-center gap-2 rounded-lg border px-3 py-1 text-xs font-extrabold tracking-wide uppercase ${
+            topAlert.severity === 'danger' || topAlert.priority === 'CRITICAL'
+              ? 'animate-pulse border-pink-400 bg-pink-600/90 text-white shadow-[0_0_16px_rgba(255,31,142,0.75)]'
+              : topAlert.severity === 'warn' || topAlert.priority === 'HIGH'
+                ? 'animate-pulse border-amber-300 bg-amber-500/85 text-black shadow-[0_0_14px_rgba(245,183,0,0.65)]'
+                : 'border-cyan-400/80 bg-cyan-950/90 text-cyan-100 shadow-[0_0_12px_rgba(34,211,238,0.45)]'
           }`}
         >
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          {(topAlert.severity === 'danger' || topAlert.priority === 'CRITICAL') && (
+            <span className="rounded bg-black/40 px-1.5 py-0.5 text-[10px] font-black tracking-wider text-pink-100">
+              CRITICAL
+            </span>
+          )}
           <span>{topAlert.title}</span>
+          {topAlert.riderName && (
+            <span className="rounded bg-black/25 px-1.5 py-0.5 text-[10px] font-bold normal-case">
+              {topAlert.riderName}
+            </span>
+          )}
           <span className="opacity-90 font-semibold normal-case">— {topAlert.detail}</span>
+          {typeof topAlert.confidence === 'number' && (
+            <span className="text-[10px] opacity-80 font-mono-tabular">
+              ({Math.round(topAlert.confidence * 100)}%)
+            </span>
+          )}
         </div>
       )}
 
       {/* Metrics Strip / Grid */}
       <div
-        className={`${isCompactMode ? 'px-2.5 py-2' : 'p-2.5'} flex ${
-          settings.direction === 'vertical' ? 'flex-col gap-2' : 'flex-wrap gap-2'
-        } ${alignCls} ${''}`}
+        className={`${
+          isCompactMode
+            ? 'px-2.5 py-2'
+            : fontScale > 1
+              ? 'px-2 py-1.5'
+              : 'p-2.5'
+        } flex ${
+          settings.direction === 'vertical'
+            ? 'flex-col gap-2'
+            : fontScale > 1
+              ? 'flex-wrap gap-1.5'
+              : 'flex-wrap gap-2'
+        } ${alignCls}`}
       >
         {metrics.map((m) => {
           const Icon = m.icon;
-          const valPx = Math.round((isCompactMode ? 30 : 26) * settings.fontScale);
-          const lblPx = Math.max(9, Math.round(10 * settings.fontScale));
+          const valScale = fontScale === 1 ? 1 : fontScale > 1 ? Math.min(fontScale, 1.12) : fontScale;
+          const lblScale = fontScale === 1 ? 1 : fontScale;
+          const valPx = Math.round((isCompactMode ? 30 : 26) * settings.fontScale * valScale);
+          const lblPx = Math.max(9, Math.round(10 * settings.fontScale * lblScale));
+          const unitPx = Math.max(9, Math.round(10 * lblScale));
           const cardStyle: React.CSSProperties = {
             backgroundColor: tileBg,
             borderColor: theme.showBorders ? `${theme.borderColor}70` : 'transparent',
@@ -489,8 +533,8 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
                   {m.value}
                 </span>
                 <span
-                  style={{ textShadow }}
-                  className="text-[11px] text-zinc-200 font-semibold lowercase"
+                  style={{ fontSize: `${Math.max(10, Math.round(11 * lblScale))}px`, textShadow }}
+                  className="text-zinc-200 font-semibold lowercase"
                 >
                   {m.unit.replace('KM/H', 'kph').replace('W/KG', 'wkg')}
                 </span>
@@ -502,10 +546,12 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
             <div
               key={m.key}
               style={cardStyle}
-              className="rounded-xl border px-3.5 py-2 min-w-[96px]"
+              className={`rounded-xl border ${
+                fontScale > 1 ? 'px-2.5 py-1 min-w-[76px]' : 'px-3.5 py-2 min-w-[96px]'
+              }`}
             >
               <div
-                className="flex items-center justify-center gap-1 font-bold tracking-[0.14em] uppercase text-zinc-300"
+                className="flex items-center justify-center gap-1 font-bold tracking-[0.14em] uppercase text-zinc-300 whitespace-nowrap"
                 style={{ fontSize: `${lblPx}px`, textShadow }}
               >
                 <Icon className={`h-3 w-3 ${m.color}`} />
@@ -516,8 +562,8 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
                   {m.value}
                 </span>
                 <span
-                  style={{ textShadow }}
-                  className="text-[10px] text-zinc-300/85 font-semibold"
+                  style={{ fontSize: `${unitPx}px`, textShadow }}
+                  className="text-zinc-300/85 font-semibold"
                 >
                   {m.unit}
                 </span>
@@ -553,18 +599,6 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
             <span className="text-[11px] font-bold tracking-[0.16em] uppercase text-amber-400">
               LIVE DATA SETTINGS
             </span>
-            <button
-              type="button"
-              onClick={() => updatePrefs({ voiceCallouts: !prefs.voiceCallouts })}
-              className={`cursor-pointer inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase transition ${
-                prefs.voiceCallouts
-                  ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                  : 'border-pink-500/35 bg-[#1b0924] text-zinc-300'
-              }`}
-            >
-              {prefs.voiceCallouts ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
-              <span>Voice: {prefs.voiceCallouts ? 'ON' : 'OFF'}</span>
-            </button>
             <button type="button" onClick={handleResetKj} title="Reset persistent kJ counter to 0" className="cursor-pointer inline-flex items-center gap-1 rounded-md border border-orange-400/50 bg-orange-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-orange-200 hover:bg-orange-500/25 transition"><RotateCcw className="h-3 w-3" /><span>Reset kJ ({Math.round(kjState.totalKj)})</span></button>
           </div>
 
@@ -574,6 +608,7 @@ export const LiveDataWindow: React.FC<LiveDataWindowProps> = ({
             onReset={resetTheme}
             borderLabel="Border"
             accentLabel="Accent"
+            showTopBarToggle={false}
             alwaysOnTop={standaloneWindow && isElectron ? alwaysOnTop : undefined}
             onTogglePin={
               standaloneWindow && isElectron

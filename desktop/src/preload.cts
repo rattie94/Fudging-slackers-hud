@@ -82,5 +82,13 @@ contextBridge.exposeInMainWorld('electronOverlay', {
   apiRequest: (method: string, apiPath: string, body?: unknown) =>
     ipcRenderer.invoke('overlay:apiRequest', method, apiPath, body),
   sendZwiftChat: (text: string, openChatKey = 'm') => ipcRenderer.invoke('overlay:sendZwiftChat', text, openChatKey),
+  registerBeaconShortcuts: (entries: Array<{ id: string; shortcut: string }>) =>
+    ipcRenderer.invoke('overlay:registerBeaconShortcuts', entries),
+  unregisterBeaconShortcuts: () => ipcRenderer.invoke('overlay:unregisterBeaconShortcuts'),
+  onBeaconShortcutTriggered: (cb: (commandId: string) => void) => {
+    const handler = (_evt: unknown, commandId: string) => cb(commandId);
+    ipcRenderer.on('overlay:beaconShortcutTriggered', handler);
+    return () => ipcRenderer.removeListener('overlay:beaconShortcutTriggered', handler);
+  },
   closeApp: () => ipcRenderer.send('overlay:close'),
 });

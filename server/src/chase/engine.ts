@@ -2,6 +2,8 @@ import { buildRouteWithLeadIn, findZwiftRoute, type RouteGpsPoint } from '../pro
 import type { RoadGraphSegmentEvaluation } from '../providers/zwiftRoadGraph.js';
 import { SegmentTimingEngine } from '../segments/segmentTimingEngine.js';
 import { evaluateGhostComparison, type GhostSplitPoint } from '../segments/liveGhost.js';
+import { CumulativeClimbingTracker } from './climbingTracker.js';
+import { resolveWatchedIdentity } from './identity.js';
 import { buildCanonicalSegmentKey, inferDirection, type SegmentStore } from '../storage/segmentStore.js';
 import type { SegmentReadClient } from '../storage/segmentReadWorker.js';
 import { roadSegmentDiag } from '../diag/roadSegmentDiag.js';
@@ -18,6 +20,7 @@ import type {
   ProviderStatus,
   ChatMessage,
   PelotonSummary,
+  PenLeaderSummary,
   RacePhase,
   RosterRider,
   RouteElevationPoint,
@@ -28,10 +31,17 @@ import type {
   FsNearbyRider,
   SquadMember,
   TacticalAlert,
+  UniversalEventContext,
   TacticalTelemetry,
   TimingRow,
   TttState,
 } from '../types.js';
+import {
+  createCompetitorTrackerState,
+  evaluateStrongestCompetitor,
+  isEligibleCompetitor,
+  type CompetitorTrackerState,
+} from './competitorIntel.js';
 import {
   isNearbyFeedFresh,
   UDP_RIDER_RETENTION_MS,
@@ -49,6 +59,9 @@ export const DEFAULT_CHASE_CONFIG: ChaseConfig = {
   courseKm: 37.42,
   courseTotalKm: 100.0,
   courseKmLocked: false,
+  detectedRouteKm: null,
+  catchMarginKm: 1,
+  manualPenLeaders: {},
   speedKmh: 38,
   powerW: 230,
   riderWeightKg: null,
@@ -56,8 +69,12 @@ export const DEFAULT_CHASE_CONFIG: ChaseConfig = {
   autoStartEnabled: false,
   targetStartIso: null,
   chaserStartIso: null,
-  elapsedSec: 258, // 4:18
-  paused: false,
+  manualPenTimesLocked: false,
+  pacedChaseMode: false,
+  fenceDropped: false,
+  fenceDropRemainingKm: 5,
+  elapsedSec: 0,
+  paused: true,
   draftFactor: 0.78,
 };
 
@@ -167,6 +184,10 @@ export function estimatePowerForSpeed(
 export interface LiveRiderSample {
   riderId: number;
   distanceM: number;
+  eventDistanceM?: number;
+  laps?: number;
+  reverse?: boolean;
+  headingDeg?: number;
   speedKmh: number;
   powerW: number;
   timeSec: number;
@@ -371,14 +392,16 @@ export function computeDerivedChase(
       : gapSec;
   }
 
-  // Required closing rate to catch at the finish line (avoiding absurd 8000W+ spikes when courseKm = 0)
+  // Required closing rate to catch at the configured catch target (default 1 km before finish)
+  const catchMarginKm = Math.max(0, config.catchMarginKm ?? 1);
+  const targetCatchCourse = Math.max(0.5, safeCourse - catchMarginKm);
   let powerNeededW: number | null = null;
   if (gapSec <= 0) {
     powerNeededW = powerW > 0 ? Math.round(powerW) : null;
   } else if (activeChaserSpeed >= 5 && powerW >= 20) {
     let requiredSpeedKmh: number;
     if (hasCourseRemaining) {
-      const requiredClosingSecPerKm = gapSec / safeCourse;
+      const requiredClosingSecPerKm = gapSec / targetCatchCourse;
       // Cap required speed at a realistic cycling ceiling (60 km/h -> 60 s/km)
       const requiredChaserSecPerKm = Math.max(60, targetSecPerKm - requiredClosingSecPerKm);
       requiredSpeedKmh = Math.min(60, 3600 / requiredChaserSecPerKm);
@@ -498,6 +521,7 @@ export class ChaseEngine {
     elevationProfile: [],
   };
   private lastAltSample: { km: number; alt: number; riderId?: number } | null = null;
+  private readonly climbingTracker = new CumulativeClimbingTracker();
   private lastAltUpdateMs = 0;
   private gpsTrack: RouteGpsPoint[] = [];
   private gpsTrackRiderId: number | null = null;
@@ -540,6 +564,33 @@ export class ChaseEngine {
 
   private store?: LocalStore;
   private lastAutoPhase: RacePhase = 'MANUAL';
+  private activeEventContext: UniversalEventContext | null = null;
+  private autoStartTriggeredTarget = false;
+  private autoStartTriggeredChaser = false;
+  private competitorTrackerState: CompetitorTrackerState = createCompetitorTrackerState();
+  private intelligentTargetId: number | null = null;
+  private lastIntelligentSwitchMs = 0;
+  private manualOverrideEventId: number | null = null;
+  private preEventChaseSnapshot: {
+    eventId: number | null;
+    config: {
+      chaserPen: string;
+      targetPen: string;
+      gapSec: number;
+      initialGapSec: number;
+      startDelayMin: number;
+      courseKm: number;
+      courseTotalKm: number;
+      manualPenLeaders: Record<string, number | null>;
+      autoStartEnabled: boolean;
+      targetStartIso: string | null;
+      chaserStartIso: string | null;
+      pacedChaseMode: boolean;
+      fenceDropped: boolean;
+      fenceDropRemainingKm: number | null;
+    };
+    matchup: MatchupState;
+  } | null = null;
 
   // Live Zwift gap tracking state (in-memory only, never persisted to disk)
   private liveRiders = new Map<number, LiveRiderSample>();
@@ -623,6 +674,17 @@ export class ChaseEngine {
       ...(prefs?.autoStartEnabled !== undefined ? { autoStartEnabled: prefs.autoStartEnabled } : {}),
       ...(prefs?.targetStartIso !== undefined ? { targetStartIso: prefs.targetStartIso } : {}),
       ...(prefs?.chaserStartIso !== undefined ? { chaserStartIso: prefs.chaserStartIso } : {}),
+      ...(prefs?.manualPenTimesLocked !== undefined ? { manualPenTimesLocked: prefs.manualPenTimesLocked } : {}),
+      ...(prefs?.courseTotalKm !== undefined ? { courseTotalKm: prefs.courseTotalKm } : {}),
+      ...(prefs?.courseKm !== undefined ? { courseKm: prefs.courseKm } : {}),
+      ...(prefs?.courseKmLocked !== undefined ? { courseKmLocked: prefs.courseKmLocked } : {}),
+      ...(prefs?.catchMarginKm !== undefined ? { catchMarginKm: prefs.catchMarginKm } : {}),
+      ...(prefs?.manualPenLeaders !== undefined ? { manualPenLeaders: prefs.manualPenLeaders } : {}),
+      ...(prefs?.pacedChaseMode !== undefined ? { pacedChaseMode: prefs.pacedChaseMode } : {}),
+      ...(prefs?.fenceDropRemainingKm !== undefined ? { fenceDropRemainingKm: prefs.fenceDropRemainingKm } : {}),
+      fenceDropped: false,
+      paused: prefs?.chasePaused ?? true,
+      elapsedSec: prefs?.chaseElapsedSec ?? 0,
       ...initial,
     };
 
@@ -781,6 +843,14 @@ export class ChaseEngine {
 
     if (pairingChanged) {
       this.resetLiveGapTracking(true);
+      if (
+        this.isCompetitiveAutoEvent(this.activeEventContext) ||
+        (this.config.pacedChaseMode && this.config.fenceDropped)
+      ) {
+        this.manualOverrideEventId = this.activeEventContext?.eventId ?? -1;
+        this.intelligentTargetId = null;
+        this.lastIntelligentSwitchMs = 0;
+      }
     }
 
     if (patch.deficitDeltaSec !== undefined) {
@@ -830,6 +900,15 @@ export class ChaseEngine {
 
   public setStatus(patch: Partial<ProviderStatus>) {
     this.status = { ...this.status, ...patch };
+    if (patch.zwiftUser !== undefined || patch.source !== undefined) {
+      const idRes = resolveWatchedIdentity({
+        watchedId: this.watching.id,
+        selfId: this.status.zwiftUser?.id ?? null,
+        fullName: this.watching.fullName,
+        isPacePartnerHint: this.watching.isPacePartner,
+      });
+      this.watching = { ...this.watching, ...idRes };
+    }
   }
 
   public setMonitorConfigured(configured: boolean) {
@@ -886,6 +965,68 @@ export class ChaseEngine {
     if (patch.startDelayMin !== undefined && patch.initialGapSec === undefined) {
       next.initialGapSec = Math.max(60, patch.startDelayMin * 60);
     }
+    if (patch.courseKmLocked === true && patch.courseKm !== undefined && patch.courseTotalKm === undefined) {
+      next.courseTotalKm = Math.max(0.5, patch.courseKm);
+    }
+    if (
+      patch.courseKmLocked === false &&
+      patch.courseKm === undefined &&
+      this.config.detectedRouteKm &&
+      this.config.detectedRouteKm > 0
+    ) {
+      next.courseTotalKm = this.config.detectedRouteKm;
+      next.courseKm = this.config.detectedRouteKm;
+    }
+    if (patch.catchMarginKm !== undefined) {
+      next.catchMarginKm = Math.max(0, Math.min(50, Number(patch.catchMarginKm) || 0));
+    }
+    if (patch.fenceDropRemainingKm !== undefined) {
+      next.fenceDropRemainingKm =
+        patch.fenceDropRemainingKm === null
+          ? null
+          : Math.max(0.5, Math.min(50, Number(patch.fenceDropRemainingKm) || 5));
+    }
+    if (patch.pacedChaseMode === false) {
+      next.fenceDropped = false;
+      this.intelligentTargetId = null;
+      this.lastIntelligentSwitchMs = 0;
+      this.competitorTrackerState = createCompetitorTrackerState();
+      if (this.manualOverrideEventId === -1) {
+        this.manualOverrideEventId = null;
+      }
+      if (this.preEventChaseSnapshot && this.preEventChaseSnapshot.eventId === null) {
+        this.restorePreEventSnapshot(false);
+        next.pacedChaseMode = false;
+        next.fenceDropped = false;
+      }
+    } else if (patch.fenceDropped === true) {
+      if (next.pacedChaseMode) {
+        this.capturePreEventSnapshot(this.activeEventContext?.eventId ?? null);
+        next.fenceDropped = true;
+      } else {
+        // Safeguard: generic Chase events without pacedChaseMode cannot latch fenceDropped
+        next.fenceDropped = false;
+      }
+    } else if (patch.fenceDropped === false) {
+      next.fenceDropped = false;
+      this.intelligentTargetId = null;
+      this.lastIntelligentSwitchMs = 0;
+      this.competitorTrackerState = createCompetitorTrackerState();
+      if (this.manualOverrideEventId === -1) {
+        this.manualOverrideEventId = null;
+      }
+      if (this.preEventChaseSnapshot && this.preEventChaseSnapshot.eventId === null) {
+        this.restorePreEventSnapshot(true);
+      }
+    }
+    if (
+      patch.autoStartEnabled !== undefined ||
+      patch.targetStartIso !== undefined ||
+      patch.chaserStartIso !== undefined
+    ) {
+      this.autoStartTriggeredTarget = false;
+      this.autoStartTriggeredChaser = false;
+    }
     next.gapSec = Math.max(-600, next.gapSec);
     next.courseKm = Math.max(0, next.courseKm);
     next.speedKmh = Math.max(0, Math.min(95, next.speedKmh));
@@ -897,7 +1038,17 @@ export class ChaseEngine {
       patch.riderWeightKg !== undefined ||
       patch.autoStartEnabled !== undefined ||
       patch.targetStartIso !== undefined ||
-      patch.chaserStartIso !== undefined
+      patch.chaserStartIso !== undefined ||
+      patch.manualPenTimesLocked !== undefined ||
+      patch.courseTotalKm !== undefined ||
+      patch.courseKm !== undefined ||
+      patch.courseKmLocked !== undefined ||
+      patch.catchMarginKm !== undefined ||
+      patch.manualPenLeaders !== undefined ||
+      patch.pacedChaseMode !== undefined ||
+      patch.fenceDropRemainingKm !== undefined ||
+      patch.paused !== undefined ||
+      patch.elapsedSec !== undefined
     ) {
       this.store?.savePreferences({
         chaserPen: next.chaserPen,
@@ -906,6 +1057,16 @@ export class ChaseEngine {
         autoStartEnabled: next.autoStartEnabled,
         targetStartIso: next.targetStartIso,
         chaserStartIso: next.chaserStartIso,
+        manualPenTimesLocked: next.manualPenTimesLocked,
+        courseTotalKm: next.courseTotalKm,
+        courseKm: next.courseKm,
+        courseKmLocked: next.courseKmLocked,
+        catchMarginKm: next.catchMarginKm,
+        manualPenLeaders: next.manualPenLeaders,
+        pacedChaseMode: next.pacedChaseMode,
+        fenceDropRemainingKm: next.fenceDropRemainingKm,
+        chasePaused: next.paused,
+        chaseElapsedSec: next.elapsedSec,
       });
     }
     this.syncDefaultGroupsFromConfig();
@@ -930,12 +1091,14 @@ export class ChaseEngine {
     this.resetLiveGapTracking(true);
     this.segmentTiming.handleContextChange('RESET');
     this.invalidatePbCache();
+    this.autoStartTriggeredTarget = false;
+    this.autoStartTriggeredChaser = false;
     return this.updateConfig({
       gapSec: resetGap,
       initialGapSec: resetGap,
       courseKm: this.config.courseTotalKm,
       elapsedSec: 0,
-      paused: false,
+      paused: true,
     });
   }
 
@@ -971,12 +1134,88 @@ export class ChaseEngine {
     return ordered;
   }
 
+  private lastAutoLeaderByPen = new Map<string, { riderId: number; challengerId?: number; challengerStreak: number }>();
+  private resetStreakByRider = new Map<number, number>();
+
+  private resolveEffectiveDistanceM(sample: LiveRiderSample): number {
+    if (
+      sample.eventDistanceM !== undefined &&
+      Number.isFinite(sample.eventDistanceM) &&
+      sample.eventDistanceM > 0
+    ) {
+      return sample.eventDistanceM;
+    }
+    return sample.distanceM;
+  }
+
+  private isOppositeDirection(a: LiveRiderSample, b: LiveRiderSample): boolean {
+    if (a.reverse !== undefined && b.reverse !== undefined && a.reverse !== b.reverse) {
+      return true;
+    }
+    if (a.headingDeg !== undefined && b.headingDeg !== undefined) {
+      const diff = Math.abs(((a.headingDeg - b.headingDeg + 540) % 360) - 180);
+      if (diff > 110) return true;
+    }
+    return false;
+  }
+
   /**
    * Records a live Zwift PlayerState sample for a rider in memory and updates
    * their roster card without churning state.json on disk.
    */
   public recordLiveRiderState(sample: LiveRiderSample) {
-    this.liveRiders.set(sample.riderId, sample);
+    const prev = this.liveRiders.get(sample.riderId);
+    const rawEffectiveDist = this.resolveEffectiveDistanceM(sample);
+
+    // Reject duplicate-timestamp and out-of-order (older timestamp or older ride clock) packets
+    if (prev) {
+      if (sample.updatedAtMs <= prev.updatedAtMs) {
+        return;
+      }
+      if (
+        sample.timeSec > 0 &&
+        prev.timeSec > 0 &&
+        sample.timeSec < prev.timeSec - 2 &&
+        rawEffectiveDist > 300
+      ) {
+        return;
+      }
+    }
+
+    let acceptedDist = rawEffectiveDist;
+
+    if (prev && prev.distanceM > 0 && Number.isFinite(rawEffectiveDist)) {
+      const dtSec = Math.max(0.2, (sample.updatedAtMs - prev.updatedAtMs) / 1000);
+      const maxPlausibleAdvanceM = Math.max(350, dtSec * 35); // <= 126 km/h + margin
+      const deltaM = rawEffectiveDist - prev.distanceM;
+
+      if (deltaM > maxPlausibleAdvanceM) {
+        // Reject impossible single-sample forward teleport jump; keep last valid distance
+        acceptedDist = prev.distanceM;
+      } else if (deltaM < -200) {
+        // Only accept large backward reset after 3 consecutive samples near start (< 300m)
+        if (rawEffectiveDist <= 300) {
+          const streak = (this.resetStreakByRider.get(sample.riderId) ?? 0) + 1;
+          this.resetStreakByRider.set(sample.riderId, streak);
+          if (streak < 3) {
+            acceptedDist = prev.distanceM;
+          } else {
+            this.resetStreakByRider.delete(sample.riderId);
+          }
+        } else {
+          // Single-sample backward jump or lap-wrap glitch: preserve previous cumulative progress
+          acceptedDist = prev.distanceM;
+        }
+      } else {
+        this.resetStreakByRider.delete(sample.riderId);
+      }
+    }
+
+    const normalized: LiveRiderSample = {
+      ...sample,
+      distanceM: acceptedDist,
+    };
+    this.liveRiders.set(sample.riderId, normalized);
     const found = this.roster.find((r) => r.id === sample.riderId);
     if (found) {
       const weight = found.weightKg || 75;
@@ -984,8 +1223,8 @@ export class ChaseEngine {
       found.powerW = Math.round(sample.powerW);
       found.speedKmh = Number(sample.speedKmh.toFixed(1));
       found.wkg = Number((sample.powerW / weight).toFixed(2));
-      if (sample.distanceM > 0 || found.distanceM === 0) {
-        found.distanceM = Math.round(sample.distanceM);
+      if (acceptedDist > 0 || found.distanceM === 0) {
+        found.distanceM = Math.round(acceptedDist);
       }
     }
   }
@@ -1009,9 +1248,14 @@ export class ChaseEngine {
     if (!Number.isFinite(distanceM) || distanceM < 0) return;
     if (crumbs.length > 0) {
       const last = crumbs[crumbs.length - 1];
-      // Rider started a brand-new ride/event (odometer reset)
+      // Reject backward/out-of-order samples instead of wiping valid timing history;
+      // only reset when a genuine new ride/event restart occurs near 0m.
       if (distanceM < last.distanceM - 200) {
-        crumbs.length = 0;
+        if (distanceM <= 150 && last.distanceM > 1500) {
+          crumbs.length = 0;
+        } else {
+          return;
+        }
       } else if (distanceM < last.distanceM + 3) {
         return;
       }
@@ -1033,16 +1277,46 @@ export class ChaseEngine {
     const selectedId =
       role === 'target' ? this.matchup.targetRiderId : this.matchup.chaserRiderId;
 
-    if (this.matchup.mode === 'Matchup') {
-      const sample = selectedId ? this.liveRiders.get(selectedId) : undefined;
-      return isFresh(sample) ? { ...sample, riderCount: 1 } : null;
-    }
-
-    // Pen vs Pen mode: aggregate live riders in the selected pen
     const penClean = (role === 'target' ? this.config.targetPen : this.config.chaserPen)
       .replace(/^PEN\s+/i, '')
       .trim()
       .toUpperCase();
+
+    // CRITICAL: Designated ride leader takes strict precedence in BOTH Matchup and Pen vs Pen modes.
+    // Never silently replace the designated leader with another pen's leader, nearest rider, or highest-distance rider.
+    const designatedManualId = this.config.manualPenLeaders?.[penClean] ?? null;
+    const authoritativeId =
+      designatedManualId !== null
+        ? designatedManualId
+        : this.matchup.mode === 'Matchup'
+          ? selectedId
+          : null;
+
+    if (authoritativeId !== null) {
+      const sample = this.liveRiders.get(authoritativeId);
+      if (isFresh(sample)) {
+        return { ...sample, riderCount: 1 };
+      }
+      // If watching this exact designated rider and watching state is fresh, use watching state
+      if (this.watching.id === authoritativeId && (this.watching.state.speed > 0 || this.watching.state.power > 0)) {
+        return {
+          riderId: authoritativeId,
+          distanceM: Math.round(this.watching.state.distanceKm * 1000),
+          speedKmh: this.watching.state.speed,
+          powerW: this.watching.state.power,
+          timeSec: this.watching.state.elapsedSec,
+          eventSubgroupId: this.watching.state.eventSubgroupId,
+          updatedAtMs: nowMs,
+          riderCount: 1,
+        };
+      }
+      return null;
+    }
+
+    // Auto Pen vs Pen mode (only when no designated ride leader is set)
+    const activeSubgroupId = this.watching.state.eventSubgroupId;
+    const refSample =
+      this.watching.id > 0 ? this.liveRiders.get(this.watching.id) : undefined;
 
     const penSamples: LiveRiderSample[] = [];
     const seenIds = new Set<number>();
@@ -1051,6 +1325,23 @@ export class ChaseEngine {
       if (rPen !== penClean) continue;
       const s = this.liveRiders.get(r.id);
       if (isFresh(s)) {
+        // Reject opposing-direction riders when direction/heading is available
+        if (refSample && isFresh(refSample) && this.isOppositeDirection(s, refSample)) {
+          continue;
+        }
+        // If active event subgroup is known for both sides and rider belongs to a different event subgroup
+        // without explicit pen membership in active event, skip mismatched subgroup
+        if (
+          activeSubgroupId &&
+          activeSubgroupId > 0 &&
+          s.eventSubgroupId &&
+          s.eventSubgroupId > 0 &&
+          role === 'chaser' &&
+          s.eventSubgroupId !== activeSubgroupId &&
+          this.activeEventContext?.subgroups?.some((sg) => sg.subgroupId === s.eventSubgroupId)
+        ) {
+          continue;
+        }
         penSamples.push(s);
         seenIds.add(r.id);
       }
@@ -1082,9 +1373,41 @@ export class ChaseEngine {
     const pool = moving.length > 0 ? moving : penSamples.filter((s) => s.distanceM > 0);
     const active = pool.length > 0 ? pool : penSamples;
 
-    // Front of the pen (highest distance) + front pack within 150m
+    // Front of the pen (highest distance) with leader-switch hysteresis
     active.sort((a, b) => b.distanceM - a.distanceM);
-    const lead = active[0];
+    const topChallenger = active[0];
+    const hysteresisState = this.lastAutoLeaderByPen.get(penClean);
+    let lead = topChallenger;
+    if (hysteresisState) {
+      const currentLeaderSample = active.find((s) => s.riderId === hysteresisState.riderId);
+      if (currentLeaderSample) {
+        const leadGapM = topChallenger.distanceM - currentLeaderSample.distanceM;
+        if (topChallenger.riderId !== currentLeaderSample.riderId && leadGapM < 25) {
+          lead = currentLeaderSample;
+          this.lastAutoLeaderByPen.set(penClean, { riderId: currentLeaderSample.riderId, challengerStreak: 0 });
+        } else if (topChallenger.riderId !== currentLeaderSample.riderId) {
+          const nextStreak =
+            hysteresisState.challengerId === topChallenger.riderId
+              ? hysteresisState.challengerStreak + 1
+              : 1;
+          if (nextStreak < 2) {
+            lead = currentLeaderSample;
+            this.lastAutoLeaderByPen.set(penClean, {
+              riderId: currentLeaderSample.riderId,
+              challengerId: topChallenger.riderId,
+              challengerStreak: nextStreak,
+            });
+          } else {
+            this.lastAutoLeaderByPen.set(penClean, { riderId: topChallenger.riderId, challengerStreak: 0 });
+          }
+        }
+      } else {
+        this.lastAutoLeaderByPen.set(penClean, { riderId: topChallenger.riderId, challengerStreak: 0 });
+      }
+    } else {
+      this.lastAutoLeaderByPen.set(penClean, { riderId: topChallenger.riderId, challengerStreak: 0 });
+    }
+
     const frontPack = active.filter((s) => lead.distanceM - s.distanceM <= 150);
 
     const avgDist =
@@ -1246,6 +1569,31 @@ export class ChaseEngine {
     }
     if (this.status.source !== 'zwift') return;
 
+    // Mode B: distance-based fence release ONLY when pacedChaseMode is explicitly enabled
+    // and fresh, valid route progress/remaining distance is available.
+    if (
+      this.config.pacedChaseMode === true &&
+      !this.config.fenceDropped &&
+      typeof this.config.fenceDropRemainingKm === 'number' &&
+      this.config.fenceDropRemainingKm > 0 &&
+      this.status.connected &&
+      this.routeMeta.routeProgressTotalKm !== null &&
+      this.routeMeta.routeProgressKm !== null &&
+      this.routeMeta.routeProgressTotalKm > 0 &&
+      this.routeMeta.routeProgressKm > 0
+    ) {
+      const remainingKm = this.routeMeta.routeProgressTotalKm - this.routeMeta.routeProgressKm;
+      if (remainingKm > 0 && remainingKm <= this.config.fenceDropRemainingKm) {
+        this.capturePreEventSnapshot(this.activeEventContext?.eventId ?? null);
+        this.config.fenceDropped = true;
+      }
+    }
+
+    if (this.isIntelligentTargetingActive()) {
+      this.recomputeIntelligentTargetGap(nowMs);
+      return;
+    }
+
     const auto = computeAutoTimerPhase(this.config, this.matchup.deficitSec, nowMs);
     if (auto.racePhase === 'PRE_TARGET') {
       this.resetLiveGapTracking(false);
@@ -1366,7 +1714,10 @@ export class ChaseEngine {
         : chaser.speedKmh > 5
           ? chaser.speedKmh / 3.6
           : targetAvgMps ?? 9.5;
-    const roadRefSpeedMps = targetAvgMps ?? liveRefSpeedMps;
+    const roadRefSpeedMps =
+      target.speedKmh > 5 || chaser.speedKmh > 5
+        ? liveRefSpeedMps
+        : targetAvgMps ?? liveRefSpeedMps;
 
     // Physical 3D proximity check: if Target and Chaser are literally riding side-by-side / within 150m
     // in the same world, use true physical separation so warm-up odometer offsets NEVER say you're minutes behind!
@@ -1381,7 +1732,14 @@ export class ChaseEngine {
       ? Math.hypot((target.x! - chaser.x!) / 100, (target.z! - chaser.z!) / 100)
       : Infinity;
 
-    if (!this.manualGapOverride && physicalSepM <= 150) {
+    // Physical 3D proximity check: ONLY when travelling in the same direction AND race progress gap is <= 350m,
+    // so opposing-direction pass-bys on out-and-back routes like Tempus Fugit NEVER collapse the chase gap!
+    const oppositeHeading = this.isOppositeDirection(target, chaser);
+    const progressDiffM = Math.abs(target.distanceM - chaser.distanceM);
+    const sameProgressWindow =
+      (target.distanceM === 0 && chaser.distanceM === 0) || progressDiffM <= 350;
+
+    if (!this.manualGapOverride && physicalSepM <= 150 && !oppositeHeading && sameProgressWindow) {
       const nearbyTarget = this.nearby.find((r) => r.athleteId === target.riderId);
       let signedDistM = physicalSepM;
       if (nearbyTarget) {
@@ -1579,7 +1937,21 @@ export class ChaseEngine {
   }
 
   public setRouteMeta(patch: Partial<typeof this.routeMeta>) {
-    this.routeMeta = { ...this.routeMeta, ...patch };
+    const prevRouteName = this.routeMeta.routeName;
+    const nextRouteName = patch.routeName ?? prevRouteName;
+    if (patch.routeName && prevRouteName && patch.routeName !== prevRouteName) {
+      this.climbingTracker.reset();
+    }
+    const { climbingM: incomingClimbingM, ...rest } = patch;
+    this.routeMeta = { ...this.routeMeta, ...rest };
+    if (incomingClimbingM !== undefined && Number.isFinite(incomingClimbingM)) {
+      if (this.status.source === 'simulator') {
+        this.routeMeta.climbingM = incomingClimbingM;
+      } else {
+        this.climbingTracker.seedFromFeed(incomingClimbingM, this.watching.id, nextRouteName);
+        this.routeMeta.climbingM = this.climbingTracker.getClimbingM();
+      }
+    }
   }
 
   public setRouteProgress(riddenKm: number, totalKm: number) {
@@ -1826,6 +2198,7 @@ export class ChaseEngine {
         }
       }
       const newTotalKm = Number((resolved.totalKm + effectiveLeadIn).toFixed(2));
+      this.config.detectedRouteKm = newTotalKm;
       if (!this.config.courseKmLocked) { this.config.courseTotalKm = newTotalKm; }
       if (!this.config.courseKmLocked && (!sameRoute || isManualOverride)) {
         const liveRiddenKm = Math.max(0, this.watching.state.distanceKm || 0);
@@ -2177,6 +2550,14 @@ export class ChaseEngine {
   public recordLiveElevation(distanceKm: number, altitudeM: number, riderId?: number) {
     if (!Number.isFinite(altitudeM) || !Number.isFinite(distanceKm)) return;
     this.routeMeta.currentAltM = Number(altitudeM.toFixed(1));
+    if (this.status.source !== 'simulator') {
+      this.routeMeta.climbingM = this.climbingTracker.recordSample(
+        distanceKm,
+        altitudeM,
+        riderId ?? this.watching.id,
+        this.routeMeta.routeName
+      );
+    }
     const nowMs = Date.now();
 
     // Ignore slightly out-of-order packets (< 0.5km behind) without blowing away grade/history
@@ -2342,8 +2723,15 @@ export class ChaseEngine {
 
   public setWatching(athlete: FsAthlete) {
     const switchedRider = athlete.id !== this.watching.id;
-    this.watching = athlete;
+    const idRes = resolveWatchedIdentity({
+      watchedId: athlete.id,
+      selfId: this.status.zwiftUser?.id ?? null,
+      fullName: athlete.fullName,
+      isPacePartnerHint: athlete.isPacePartner,
+    });
+    this.watching = { ...athlete, ...idRes };
     if (switchedRider) {
+      this.climbingTracker.reset();
       this.roadSegmentEvalCache = null;
       this.segmentTiming.handleContextChange('RIDER_CHANGED');
       this.invalidatePbCache();
@@ -2369,10 +2757,15 @@ export class ChaseEngine {
 
     if (auto.racePhase === 'TARGET_OUT_CHASER_WAITING' && auto.targetMs !== null) {
       this.lastAutoPhase = 'TARGET_OUT_CHASER_WAITING';
-      const sinceTargetSec = Math.max(0, (now - auto.targetMs) / 1000);
-      this.config.paused = false;
-      this.config.elapsedSec = Number(sinceTargetSec.toFixed(1));
-      this.config.gapSec = Number(sinceTargetSec.toFixed(1));
+      if (!this.autoStartTriggeredTarget) {
+        this.autoStartTriggeredTarget = true;
+        this.config.paused = false;
+      }
+      if (!this.config.paused) {
+        const sinceTargetSec = Math.max(0, (now - auto.targetMs) / 1000);
+        this.config.elapsedSec = Number(sinceTargetSec.toFixed(1));
+        this.config.gapSec = Number(sinceTargetSec.toFixed(1));
+      }
       this.syncDefaultGroupsFromConfig();
       this.status.lastUpdateTs = now;
       return this.getTelemetry();
@@ -2380,9 +2773,12 @@ export class ChaseEngine {
 
     if (auto.racePhase === 'RACING' && auto.targetMs !== null && auto.chaserMs !== null) {
       if (this.lastAutoPhase !== 'RACING') {
-        // Chaser pen just rolled out!
+        // Chaser pen just rolled out! Trigger auto-start at most once.
         const fullDelaySec = Math.max(0, Math.round((auto.chaserMs - auto.targetMs) / 1000));
-        this.config.paused = false;
+        if (!this.autoStartTriggeredChaser) {
+          this.autoStartTriggeredChaser = true;
+          this.config.paused = false;
+        }
         this.config.initialGapSec = Math.max(60, fullDelaySec);
         if (fullDelaySec > 0) {
           this.matchup.deficitSec = fullDelaySec;
@@ -2395,7 +2791,9 @@ export class ChaseEngine {
         }
       }
       this.lastAutoPhase = 'RACING';
-      this.config.elapsedSec = Number(Math.max(0, (now - auto.targetMs) / 1000).toFixed(1));
+      if (!this.config.paused) {
+        this.config.elapsedSec = Number(Math.max(0, (now - auto.targetMs) / 1000).toFixed(1));
+      }
     } else {
       this.lastAutoPhase = 'MANUAL';
     }
@@ -2541,6 +2939,65 @@ export class ChaseEngine {
     this.squadMembers.set(key, { ...member, updatedAt: Date.now() });
   }
 
+  private alertPriorityRank(a: Pick<TacticalAlert, 'severity' | 'priority'>): number {
+    if (a.priority === 'CRITICAL' || a.severity === 'danger') return 3;
+    if (a.priority === 'HIGH' || a.severity === 'warn') return 2;
+    if (a.priority === 'MEDIUM' || a.severity === 'info') return 1;
+    return 0;
+  }
+
+  private sortAndPruneTacticalAlerts(now = Date.now()) {
+    this.tacticalAlerts = this.tacticalAlerts
+      .filter((a) => (typeof a.expiresAt === 'number' ? now <= a.expiresAt : now - a.ts <= 9000))
+      .sort((a, b) => {
+        const rankDiff = this.alertPriorityRank(b) - this.alertPriorityRank(a);
+        return rankDiff !== 0 ? rankDiff : b.ts - a.ts;
+      })
+      .slice(0, 8);
+  }
+
+  public pushExternalAlert(input: {
+    id: string;
+    severity: TacticalAlert['severity'];
+    title: string;
+    detail: string;
+    ts: number;
+    priority?: TacticalAlert['priority'];
+    category?: string;
+    riderName?: string;
+    confidence?: number;
+    expiresAt?: number;
+    sourcePluginId: string;
+    dedupKey?: string;
+  }): boolean {
+    const now = input.ts || Date.now();
+    this.sortAndPruneTacticalAlerts(now);
+    if (typeof input.expiresAt === 'number' && now > input.expiresAt) {
+      return false;
+    }
+    const dedup = input.dedupKey || `${input.sourcePluginId}:${input.title}:${input.detail}`;
+    if (this.tacticalAlerts.some((a) => (a.dedupKey || `${a.sourcePluginId ?? ''}:${a.title}:${a.detail}`) === dedup)) {
+      return false;
+    }
+    this.tacticalAlerts.push({
+      id: input.id,
+      kind: 'plugin_intel',
+      severity: input.severity,
+      title: input.title,
+      detail: input.detail,
+      ts: now,
+      priority: input.priority,
+      category: input.category,
+      riderName: input.riderName,
+      confidence: input.confidence,
+      expiresAt: input.expiresAt,
+      sourcePluginId: input.sourcePluginId,
+      dedupKey: dedup,
+    });
+    this.sortAndPruneTacticalAlerts(now);
+    return true;
+  }
+
   private pushTacticalAlert(
     kind: TacticalAlert['kind'],
     severity: TacticalAlert['severity'],
@@ -2560,9 +3017,7 @@ export class ChaseEngine {
       detail,
       ts: now,
     });
-    if (this.tacticalAlerts.length > 6) {
-      this.tacticalAlerts = this.tacticalAlerts.slice(0, 6);
-    }
+    this.sortAndPruneTacticalAlerts(now);
   }
 
   private tickTacticalAndTtt(dtSec: number, now: number) {
@@ -2733,8 +3188,8 @@ export class ChaseEngine {
       }
     }
 
-    // Prune expired alerts (> 9s old)
-    this.tacticalAlerts = this.tacticalAlerts.filter((a) => now - a.ts <= 9000);
+    // Prune expired alerts
+    this.sortAndPruneTacticalAlerts(now);
 
     // Auto-sync local rider into active FS Squad Room & prune > 35s stale members
     if (this.squadRoomCode) {
@@ -3548,6 +4003,335 @@ export class ChaseEngine {
     };
   }
 
+  public setPenLeader(pen: string, riderId: number | null): ChaseTelemetry {
+    const cleanPen = pen.replace(/^PEN\s+/i, '').trim().toUpperCase();
+    if (!cleanPen) return this.getTelemetry();
+    const nextManual = { ...(this.config.manualPenLeaders ?? {}) };
+    if (riderId === null) {
+      delete nextManual[cleanPen];
+    } else {
+      nextManual[cleanPen] = riderId;
+    }
+    const targetClean = this.config.targetPen.replace(/^PEN\s+/i, '').trim().toUpperCase();
+    const chaserClean = this.config.chaserPen.replace(/^PEN\s+/i, '').trim().toUpperCase();
+    if (riderId !== null) {
+      if (cleanPen === targetClean) this.matchup.targetRiderId = riderId;
+      if (cleanPen === chaserClean) this.matchup.chaserRiderId = riderId;
+    } else {
+      const leaders = this.computePenLeadersWithMap(nextManual);
+      const match = leaders.find((l) => l.pen === cleanPen);
+      if (cleanPen === targetClean && match?.riderId) this.matchup.targetRiderId = match.riderId;
+      if (cleanPen === chaserClean && match?.riderId) this.matchup.chaserRiderId = match.riderId;
+    }
+    if (
+      this.isCompetitiveAutoEvent(this.activeEventContext) ||
+      (this.config.pacedChaseMode && this.config.fenceDropped)
+    ) {
+      this.manualOverrideEventId = this.activeEventContext?.eventId ?? -1;
+      this.intelligentTargetId = null;
+      this.lastIntelligentSwitchMs = 0;
+    }
+    this.store?.saveMatchup(this.matchup);
+    return this.updateConfig({ manualPenLeaders: nextManual });
+  }
+
+  private computePenLeadersWithMap(manualMap: Record<string, number | null>): PenLeaderSummary[] {
+    const cleanPen = (p: string) => p.replace(/^PEN\s+/i, '').trim().toUpperCase();
+    const targetClean = cleanPen(this.config.targetPen);
+    const chaserClean = cleanPen(this.config.chaserPen);
+    const penSet = new Set<string>();
+    if (targetClean) penSet.add(targetClean);
+    if (chaserClean) penSet.add(chaserClean);
+    for (const r of this.roster) {
+      const p = cleanPen(r.pen);
+      if (p) penSet.add(p);
+    }
+
+    const result: PenLeaderSummary[] = [];
+    for (const pen of penSet) {
+      const role: PenLeaderSummary['role'] =
+        pen === targetClean ? 'target' : pen === chaserClean ? 'chaser' : 'other';
+      const penRiders = this.roster.filter((r) => cleanPen(r.pen) === pen);
+      const manualId = manualMap[pen] ?? null;
+      const selectionMode: 'auto' | 'manual' = manualId !== null ? 'manual' : 'auto';
+      let selected = manualId !== null ? penRiders.find((r) => r.id === manualId) ?? null : null;
+
+      if (manualId !== null && !selected) {
+        // Retain unavailable manual selection rather than silently falling back to another rider
+        result.push({
+          pen,
+          role,
+          riderId: manualId,
+          riderName: `Unavailable (#${manualId})`,
+          selectionMode: 'manual',
+          powerW: null,
+          wkg: null,
+          speedKmh: null,
+          distanceM: null,
+          status: 'Unavailable',
+          gapToTargetSec: role === 'target' ? 0 : role === 'chaser' ? Math.round(this.config.gapSec) : null,
+        });
+        continue;
+      }
+
+      if (manualId === null && penRiders.length > 0) {
+        const riding = penRiders.filter((r) => r.status === 'Riding');
+        const withDist = penRiders.filter((r) => (r.distanceM || 0) > 0);
+        const pool = riding.length > 0 ? riding : withDist;
+        selected =
+          pool.length > 0
+            ? [...pool].sort((a, b) => (b.distanceM || 0) - (a.distanceM || 0))[0] ?? null
+            : null;
+      }
+
+      const live = selected ? this.liveRiders.get(selected.id) : undefined;
+      result.push({
+        pen,
+        role,
+        riderId: selected?.id ?? null,
+        riderName: selected?.name ?? `Pen ${pen} (No riders)`,
+        selectionMode,
+        powerW: live ? Math.round(live.powerW) : selected?.powerW ?? null,
+        wkg:
+          live && (selected?.weightKg ?? 75) > 0
+            ? Number((live.powerW / (selected?.weightKg ?? 75)).toFixed(2))
+            : selected?.wkg ?? null,
+        speedKmh: live ? Number(live.speedKmh.toFixed(1)) : selected?.speedKmh ?? null,
+        distanceM: live ? Math.round(live.distanceM) : selected?.distanceM ?? null,
+        status: selected?.status ?? 'Ready',
+        gapToTargetSec: role === 'target' ? 0 : role === 'chaser' ? Math.round(this.config.gapSec) : null,
+      });
+    }
+
+    return result.sort((a, b) => {
+      const rank = (r: PenLeaderSummary['role']) => (r === 'target' ? 0 : r === 'chaser' ? 1 : 2);
+      return rank(a.role) - rank(b.role) || a.pen.localeCompare(b.pen);
+    });
+  }
+
+  private isCompetitiveAutoEvent(ctx: UniversalEventContext | null): boolean {
+    if (!ctx || ctx.formatConfidence === 'LOW') return false;
+    return (
+      ctx.inferredFormat === 'scratch_crit' ||
+      ctx.inferredFormat === 'points_sprint' ||
+      ctx.inferredFormat === 'hill_climb' ||
+      ctx.inferredFormat === 'elimination' ||
+      ctx.inferredFormat === 'ladder' ||
+      ctx.inferredFormat === 'itt' ||
+      ctx.inferredFormat === 'ttt'
+    );
+  }
+
+  private isManualOverrideActiveForEvent(): boolean {
+    if (this.manualOverrideEventId === null) return false;
+    if (this.activeEventContext?.eventId !== undefined) {
+      return this.manualOverrideEventId === this.activeEventContext.eventId;
+    }
+    return this.manualOverrideEventId === -1;
+  }
+
+  public isIntelligentTargetingActive(): boolean {
+    if (this.isManualOverrideActiveForEvent()) return false;
+    if (this.isCompetitiveAutoEvent(this.activeEventContext)) return true;
+    return this.config.pacedChaseMode === true && this.config.fenceDropped === true;
+  }
+
+  private capturePreEventSnapshot(eventId: number | null) {
+    if (this.preEventChaseSnapshot !== null) return;
+    this.preEventChaseSnapshot = {
+      eventId,
+      config: {
+        chaserPen: this.config.chaserPen,
+        targetPen: this.config.targetPen,
+        gapSec: this.config.gapSec,
+        initialGapSec: this.config.initialGapSec,
+        startDelayMin: this.config.startDelayMin,
+        courseKm: this.config.courseKm,
+        courseTotalKm: this.config.courseTotalKm,
+        manualPenLeaders: { ...(this.config.manualPenLeaders ?? {}) },
+        autoStartEnabled: this.config.autoStartEnabled,
+        targetStartIso: this.config.targetStartIso,
+        chaserStartIso: this.config.chaserStartIso,
+        pacedChaseMode: Boolean(this.config.pacedChaseMode),
+        fenceDropped: Boolean(this.config.fenceDropped),
+        fenceDropRemainingKm: this.config.fenceDropRemainingKm ?? 5,
+      },
+      matchup: { ...this.matchup },
+    };
+  }
+
+  private restorePreEventSnapshot(keepPacedMode = false) {
+    const snap = this.preEventChaseSnapshot;
+    this.preEventChaseSnapshot = null;
+    if (!snap) {
+      this.config.fenceDropped = false;
+      return;
+    }
+    this.config = {
+      ...this.config,
+      ...snap.config,
+      manualPenLeaders: { ...snap.config.manualPenLeaders },
+      pacedChaseMode: keepPacedMode ? snap.config.pacedChaseMode : false,
+      fenceDropped: false,
+    };
+    this.matchup = { ...snap.matchup };
+    this.resetLiveGapTracking(true);
+    this.syncDefaultGroupsFromConfig();
+    this.store?.saveMatchup(this.matchup);
+    this.store?.savePreferences({
+      chaserPen: this.config.chaserPen,
+      targetPen: this.config.targetPen,
+      manualPenLeaders: this.config.manualPenLeaders,
+      autoStartEnabled: this.config.autoStartEnabled,
+      targetStartIso: this.config.targetStartIso,
+      chaserStartIso: this.config.chaserStartIso,
+      courseTotalKm: this.config.courseTotalKm,
+      courseKm: this.config.courseKm,
+      pacedChaseMode: this.config.pacedChaseMode,
+      fenceDropRemainingKm: this.config.fenceDropRemainingKm,
+    });
+  }
+
+  private recomputeIntelligentTargetGap(nowMs: number) {
+    const TARGET_SWITCH_COOLDOWN_MS = 8_000;
+    const feedFresh =
+      this.nearby.length > 0 &&
+      (isNearbyFeedFresh(this.nearbyFeedKind, this.nearbyUpdatedAt, nowMs) ||
+        this.nearby.some((r) => typeof r.freshnessMs === 'number' && r.freshnessMs <= 10_000));
+
+    if (!feedFresh || this.watching.id <= 0) {
+      this.intelligentTargetId = null;
+      this.matchup.targetRiderId = null;
+      this.liveGapDistanceM = null;
+      this.liveTargetSpeedKmh = null;
+      this.prevPairDist = null;
+      this.config.gapSec = 0;
+      this.liveGapSource = 'pace';
+      return;
+    }
+
+    const userWkg =
+      this.watching.weightKg && this.watching.weightKg > 0
+        ? Number((this.watching.state.power / this.watching.weightKg).toFixed(2))
+        : null;
+
+    const result = evaluateStrongestCompetitor({
+      nearby: this.nearby,
+      watching: {
+        id: this.watching.id,
+        speedKmh: this.watching.state.speed,
+        powerW: this.watching.state.power,
+        wkg: userWkg,
+      },
+      prevState: this.competitorTrackerState,
+      nowMs,
+    });
+    this.competitorTrackerState = result.nextState;
+
+    let chosenId = result.strongest?.athleteId ?? null;
+    if (
+      this.intelligentTargetId !== null &&
+      chosenId !== null &&
+      this.intelligentTargetId !== chosenId &&
+      nowMs - this.lastIntelligentSwitchMs < TARGET_SWITCH_COOLDOWN_MS
+    ) {
+      const currentRider = this.nearby.find((r) => r.athleteId === this.intelligentTargetId);
+      if (currentRider && isEligibleCompetitor(currentRider, this.watching.id)) {
+        chosenId = this.intelligentTargetId;
+      }
+    }
+
+    const targetRider =
+      chosenId !== null ? this.nearby.find((r) => r.athleteId === chosenId) ?? null : null;
+
+    if (!targetRider || chosenId === null) {
+      this.intelligentTargetId = null;
+      this.matchup.targetRiderId = null;
+      this.liveGapDistanceM = null;
+      this.liveTargetSpeedKmh = null;
+      this.prevPairDist = null;
+      this.config.gapSec = 0;
+      this.liveGapSource = 'pace';
+      return;
+    }
+
+    if (this.intelligentTargetId !== chosenId) {
+      this.intelligentTargetId = chosenId;
+      this.lastIntelligentSwitchMs = nowMs;
+    }
+
+    this.matchup.targetRiderId = chosenId;
+    this.matchup.chaserRiderId = this.watching.id;
+    this.matchup.deficitSec = 0;
+
+    this.liveTargetSpeedKmh = targetRider.speedKmh;
+    this.liveChaserSpeedKmh = this.watching.state.speed;
+    if (this.watching.state.speed > 1) {
+      this.config.speedKmh = this.watching.state.speed;
+    }
+    if (this.watching.state.power > 0) {
+      this.config.powerW = this.watching.state.power;
+    }
+
+    const refSpeedMps = Math.max(5.5, (targetRider.speedKmh || this.watching.state.speed || 35) / 3.6);
+    this.liveGapDistanceM =
+      typeof targetRider.gapMeters === 'number'
+        ? Math.round(Math.abs(targetRider.gapMeters))
+        : Math.round(Math.abs(targetRider.gapSec) * refSpeedMps);
+    this.config.gapSec = Number(Math.abs(targetRider.gapSec).toFixed(1));
+    this.liveGapSource = 'road';
+    this.lastPairedGapUpdateMs = nowMs;
+  }
+
+  public setActiveEventContext(ctx: UniversalEventContext | null): void {
+    const prevEventId = this.activeEventContext?.eventId ?? null;
+    const nextEventId = ctx?.eventId ?? null;
+    this.activeEventContext = ctx;
+
+    if (ctx === null) {
+      this.manualOverrideEventId = null;
+      this.intelligentTargetId = null;
+      this.lastIntelligentSwitchMs = 0;
+      this.competitorTrackerState = createCompetitorTrackerState();
+      if (this.preEventChaseSnapshot !== null) {
+        this.restorePreEventSnapshot(false);
+      } else {
+        this.config.fenceDropped = false;
+      }
+      return;
+    }
+
+    if (prevEventId !== nextEventId) {
+      if (this.preEventChaseSnapshot !== null) {
+        this.restorePreEventSnapshot(false);
+      }
+      this.manualOverrideEventId = null;
+      this.intelligentTargetId = null;
+      this.lastIntelligentSwitchMs = 0;
+      this.competitorTrackerState = createCompetitorTrackerState();
+
+      if (this.isCompetitiveAutoEvent(ctx)) {
+        this.capturePreEventSnapshot(ctx.eventId);
+        // Safeguard: never inherit yesterday's persisted matchup or timing into today's competitive race
+        this.config.autoStartEnabled = false;
+        this.config.targetStartIso = null;
+        this.config.chaserStartIso = null;
+        this.config.manualPenLeaders = {};
+        this.config.pacedChaseMode = false;
+        this.config.fenceDropped = false;
+        this.config.gapSec = 0;
+        this.matchup.targetRiderId = null;
+        this.matchup.chaserRiderId = this.watching.id > 0 ? this.watching.id : null;
+        this.matchup.deficitSec = 0;
+        this.resetLiveGapTracking(true);
+      }
+    }
+  }
+
+  public getActiveEventContext(): UniversalEventContext | null {
+    return this.activeEventContext;
+  }
+
   public getTelemetry(): ChaseTelemetry {
     const nowMs = Date.now();
     const hasNetPair = this.lastNetChaseUpdateMs > 0 && nowMs - this.lastNetChaseUpdateMs <= 8_000;
@@ -3622,11 +4406,14 @@ export class ChaseEngine {
         groups: [],
         radarDots: [],
         trail: [],
+        liveRiders: activeNearby,
       },
       chat: this.chatMessages,
       route: this.buildRouteTelemetry(),
       roster: [...this.roster],
       matchup: { ...this.matchup },
+      penLeaders: this.computePenLeadersWithMap(this.config.manualPenLeaders ?? {}),
+      activeEvent: this.activeEventContext,
       tactical: this.buildTacticalTelemetry(tacticalNearby),
       ttt: this.buildTttState(tacticalNearby),
       squad: {

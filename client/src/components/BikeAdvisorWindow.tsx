@@ -194,7 +194,7 @@ export const BikeAdvisorWindow: React.FC<BikeAdvisorWindowProps> = ({
   };
   const isObs = isObsBroadcastMode();
   const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
-  const { theme, updateTheme, resetTheme } = usePanelTheme('bikeadvisor', {
+  const { theme, updateTheme, resetTheme, fontScale } = usePanelTheme('bikeadvisor', {
     bgColor: '#120616', bgOpacity: 96, borderColor: '#ff1f8e', accentColor: '#f5b700', textColor: '#ffffff', showBorders: true, autoHideHeader: true,
   });
 
@@ -228,7 +228,7 @@ export const BikeAdvisorWindow: React.FC<BikeAdvisorWindowProps> = ({
   const showBar = !isObs && (barOpen || settingsOpen);
 
   return (
-    <div onClickCapture={onWindowClick} onContextMenu={onContextMenu} style={{ opacity: theme.windowOpacity, backgroundColor: containerBg, borderColor: theme.showBorders && !noBg ? `${theme.borderColor}55` : 'transparent', boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)', color: theme.textColor }} className={`group relative rounded-2xl border overflow-hidden select-none ${standaloneWindow ? 'min-h-screen flex flex-col' : ''}`}>
+    <div onClickCapture={onWindowClick} onContextMenu={onContextMenu} style={{ opacity: theme.windowOpacity, ...(fontScale === 1 ? undefined : { zoom: fontScale }), backgroundColor: containerBg, borderColor: theme.showBorders && !noBg ? `${theme.borderColor}55` : 'transparent', boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)', color: theme.textColor }} className={`group relative rounded-2xl border overflow-hidden select-none ${standaloneWindow ? 'min-h-screen flex flex-col' : ''}`}>
       <HudWindowToolbar title="Bike & Wheel Advisor" visible={showBar} settingsOpen={settingsOpen} onToggleSettings={() => setSettingsOpen((o) => !o)} onClose={onClose} standaloneWindow={standaloneWindow} borderColor={theme.borderColor} accentColor={theme.accentColor} />
       <div className="p-3 space-y-2.5 flex-1 flex flex-col justify-start">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -289,7 +289,7 @@ export const BikeAdvisorWindow: React.FC<BikeAdvisorWindowProps> = ({
             <button
               type="button"
               onClick={() => (eventsOpen ? setEventsOpen(false) : void handleLoadEvents())}
-            className="cursor-pointer inline-flex items-center gap-1 rounded border border-cyan-400/50 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-black uppercase text-cyan-200 hover:bg-cyan-500/25 transition"
+            className="cursor-pointer inline-flex items-center gap-1 rounded border border-[#f97316]/50 bg-[#f97316]/15 px-2 py-0.5 text-[10px] font-black uppercase text-orange-200 hover:bg-[#f97316]/25 transition"
           >
             <Calendar className="h-3 w-3" />
             <span>{eventsOpen ? 'Hide Events' : 'Pull Events'}</span>
@@ -298,21 +298,21 @@ export const BikeAdvisorWindow: React.FC<BikeAdvisorWindowProps> = ({
         </div>
 
         {selectedEventName && (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-cyan-400/40 bg-cyan-950/35 px-2.5 py-1 text-[10px] text-cyan-100 no-drag">
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-[#ff1f8e]/40 bg-[#ff1f8e]/10 px-2.5 py-1 text-[10px] text-pink-100 no-drag">
             <span className="truncate font-bold">Previewing Event: {selectedEventName}</span>
             <button type="button" onClick={() => void handleClearPreview()} className="cursor-pointer text-amber-300 underline shrink-0">Clear</button>
           </div>
         )}
 
         {eventsOpen && (
-          <div className="no-drag rounded-xl border border-cyan-400/40 bg-black/80 p-2 space-y-1.5">
+          <div className="no-drag rounded-xl border border-[#f97316]/40 bg-black/80 p-2 space-y-1.5">
             <div className="flex items-center gap-1.5">
               <input
                 type="text"
                 value={eventSearch}
                 onChange={(e) => setEventSearch(e.target.value)}
                 placeholder="Filter upcoming events (e.g. ZRL, Chase, TT)..."
-                className="flex-1 rounded border border-zinc-700 bg-[#140c1c] px-2 py-1 text-[11px] text-white focus:border-cyan-400 focus:outline-none"
+                className="flex-1 rounded border border-zinc-700 bg-[#140c1c] px-2 py-1 text-[11px] text-white focus:border-[#ff1f8e] focus:outline-none"
               />
               <button type="button" onClick={() => void handleLoadEvents()} className="cursor-pointer rounded border border-zinc-700 p-1 text-zinc-300 hover:text-white" title="Refresh events">
                 <RefreshCw className={`h-3.5 w-3.5 ${eventsLoading ? 'animate-spin' : ''}`} />
@@ -333,7 +333,7 @@ export const BikeAdvisorWindow: React.FC<BikeAdvisorWindowProps> = ({
                       key={ev.id}
                       type="button"
                       onClick={() => void handleSelectEvent(ev)}
-                      className="cursor-pointer w-full text-left rounded-lg border border-white/10 bg-white/5 hover:border-cyan-400/60 hover:bg-cyan-500/15 px-2 py-1.5 transition flex items-center justify-between gap-2"
+                      className="cursor-pointer w-full text-left rounded-lg border border-white/10 bg-white/5 hover:border-[#ff1f8e]/60 hover:bg-[#ff1f8e]/15 px-2 py-1.5 transition flex items-center justify-between gap-2"
                     >
                       <span className="truncate text-[11px] font-bold text-white">{ev.name}</span>
                       <span className="shrink-0 text-[10px] font-mono-tabular text-amber-300">{[timeLabel, distKm].filter(Boolean).join(' | ')}</span>
@@ -366,12 +366,12 @@ export const BikeAdvisorWindow: React.FC<BikeAdvisorWindowProps> = ({
                     {p.rank.includes('#1') ? <Trophy className="h-3 w-3" /> : <Award className="h-3 w-3" />}
                     <span>{p.rank}</span>
                   </span>
-                  <span className={`text-[9.5px] font-mono-tabular font-bold ${riderLevel >= p.minLevel ? 'text-emerald-300' : 'text-amber-300'}`}>{riderLevel >= p.minLevel ? '✓ UNLOCKED' : `🔒 ${p.level}`} | {p.drops}</span>
+                  <span className={`text-[9.5px] font-mono-tabular font-bold ${riderLevel >= p.minLevel ? 'text-[#ff1f8e]' : 'text-zinc-400'}`}>{riderLevel >= p.minLevel ? '✓ UNLOCKED' : `🔒 ${p.level}`} | {p.drops}</span>
                 </div>
                 <div className="text-xs font-black text-white leading-snug">
                   <span>{p.frame}</span>
                   <span className="mx-1 text-amber-400">+</span>
-                  <span className="text-cyan-300">{p.wheels}</span>
+                  <span className="text-[#f97316]">{p.wheels}</span>
                 </div>
                 <div className="text-[10.5px] text-zinc-300 leading-snug">{p.note}</div>
               </div>
@@ -394,12 +394,12 @@ export const BikeAdvisorWindow: React.FC<BikeAdvisorWindowProps> = ({
                     {p.rank.includes('#1') ? <Trophy className="h-3 w-3" /> : <Award className="h-3 w-3" />}
                     <span>{p.rank}</span>
                   </span>
-                  <span className={`text-[9.5px] font-mono-tabular font-bold ${riderLevel >= p.minLevel ? 'text-emerald-300' : 'text-amber-300'}`}>{riderLevel >= p.minLevel ? '✓ UNLOCKED' : `🔒 ${p.level}`} | {p.drops}</span>
+                  <span className={`text-[9.5px] font-mono-tabular font-bold ${riderLevel >= p.minLevel ? 'text-[#ff1f8e]' : 'text-zinc-400'}`}>{riderLevel >= p.minLevel ? '✓ UNLOCKED' : `🔒 ${p.level}`} | {p.drops}</span>
                 </div>
                 <div className="text-xs font-black text-white leading-snug">
                   <span>{p.frame}</span>
                   <span className="mx-1 text-pink-400">+</span>
-                  <span className="text-cyan-300">{p.wheels}</span>
+                  <span className="text-[#f97316]">{p.wheels}</span>
                 </div>
                 <div className="text-[10.5px] text-zinc-300 leading-snug">{p.note}</div>
               </div>

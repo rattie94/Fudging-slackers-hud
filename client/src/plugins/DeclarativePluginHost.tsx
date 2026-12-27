@@ -21,6 +21,7 @@ export interface RuntimePanelDescriptor {
   tier?: 'declarative' | 'sandboxed-ui';
   title: string;
   dockLabel: string;
+  category?: string;
   defaults: {
     title: string;
     width: number;
@@ -68,10 +69,17 @@ export function useDeclarativeRuntimePanels(apiBase: string) {
 
   useEffect(() => {
     void refreshPanels();
+    const onRefreshEvent = () => {
+      void refreshPanels();
+    };
+    window.addEventListener('fs-plugins-changed', onRefreshEvent);
     const timer = window.setInterval(() => {
       void refreshPanels();
     }, 10000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.removeEventListener('fs-plugins-changed', onRefreshEvent);
+      window.clearInterval(timer);
+    };
   }, [refreshPanels]);
 
   return { panels, loading, error, refreshPanels };

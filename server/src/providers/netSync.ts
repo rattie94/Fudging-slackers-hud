@@ -10,6 +10,39 @@ export const DEFAULT_NET_BROKERS = [
 
 const TOPIC_PREFIX = 'fudgingslacker/v1/room';
 const PEER_TTL_MS = 16_000;
+export const MAX_NETSYNC_RX_BUFFER_BYTES = 64 * 1024;
+export const MAX_NETSYNC_PACKET_BYTES = 8192;
+export const MAX_NETSYNC_PAYLOAD_BYTES = 4096;
+
+const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/**
+ * Generates an unpredictable, human-readable Direct Connect room code (TTT-XXXX-XXXX).
+ * Note: Room codes are shared-secret room identifiers, not cryptographic authentication.
+ */
+export function generateSecureRoomCode(): string {
+  const bytes = crypto.randomBytes(8);
+  let part1 = '';
+  let part2 = '';
+  for (let i = 0; i < 4; i += 1) {
+    part1 += ROOM_CODE_ALPHABET[bytes[i] % ROOM_CODE_ALPHABET.length];
+    part2 += ROOM_CODE_ALPHABET[bytes[i + 4] % ROOM_CODE_ALPHABET.length];
+  }
+  return `TTT-${part1}-${part2}`;
+}
+
+function sanitizeNetText(raw: unknown, maxLen: number): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, maxLen);
+}
+
+function hasForbiddenKeys(obj: object): boolean {
+  return (
+    Object.prototype.hasOwnProperty.call(obj, '__proto__') ||
+    Object.prototype.hasOwnProperty.call(obj, 'constructor') ||
+    Object.prototype.hasOwnProperty.call(obj, 'prototype')
+  );
+}
 
 interface NetTelemetryPacket {
   v: 1;
@@ -122,6 +155,8 @@ export class NetSyncProvider {
   private pingTimer: NodeJS.Timeout | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private reconnectDelayMs = 2000;
+  private connectionOwner: 'host' | 'plugin' | null = null;
+  private owningPluginId: string | null = null;
 
   constructor(
     private engine: ChaseEngine,
@@ -169,10 +204,24 @@ export class NetSyncProvider {
     };
   }
 
+  public getConnectionOwner(): { owner: 'host' | 'plugin' | null; pluginId: string | null } {
+    return { owner: this.connectionOwner, pluginId: this.owningPluginId };
+  }
+
+  public disconnectIfOwnedByPlugin(pluginId: string): boolean {
+    if (this.connectionOwner === 'plugin' && this.owningPluginId === pluginId) {
+      this.disconnect();
+      return true;
+    }
+    return false;
+  }
+
   public connect(options: {
     roomCode: string;
     role?: NetSyncRole;
     brokerUrl?: string | null;
+    owner?: 'host' | 'plugin';
+    pluginId?: string | null;
   }): NetSyncStatus {
     const cleanRoom = options.roomCode
       .trim()
@@ -182,6 +231,17 @@ export class NetSyncProvider {
     if (!cleanRoom) {
       this.disconnect();
       return this.getStatus();
+    }
+
+    const reqOwner: 'host' | 'plugin' = options.owner === 'plugin' ? 'plugin' : 'host';
+    if (
+      reqOwner === 'plugin' &&
+      this.connectionOwner === 'host' &&
+      (this.connected || this.connecting) &&
+      this.roomCode &&
+      this.roomCode !== cleanRoom
+    ) {
+      throw new Error('Cannot override active host Settings Hub Direct Connect room');
     }
 
     const nextRole: NetSyncRole = options.role ?? this.role ?? 'squad';
@@ -195,6 +255,8 @@ export class NetSyncProvider {
     this.role = nextRole;
     this.roomCode = cleanRoom;
     this.customBrokerUrl = nextBroker;
+    this.connectionOwner = reqOwner;
+    this.owningPluginId = reqOwner === 'plugin' ? options.pluginId ?? null : null;
     this.engine.setSquadRoom(cleanRoom);
     this.engine.setNetSyncStatus(this.getStatus());
 
@@ -235,6 +297,8 @@ export class NetSyncProvider {
   public disconnect() {
     this.intentionalDisconnect = true;
     this.roomCode = null;
+    this.connectionOwner = null;
+    this.owningPluginId = null;
     this.connected = false;
     this.connecting = false;
     this.latencyMs = null;
@@ -313,6 +377,11 @@ export class NetSyncProvider {
         : Array.isArray(data)
           ? Buffer.concat(data)
           : Buffer.from(data as ArrayBuffer);
+      if (this.rxBuf.length + chunk.length > MAX_NETSYNC_RX_BUFFER_BYTES) {
+        this.rxBuf = Buffer.alloc(0);
+        this.lastError = 'Relay receive buffer limit exceeded; frame dropped';
+        return;
+      }
       this.rxBuf = Buffer.concat([this.rxBuf, chunk]);
       this.drainMqttPackets();
     });
@@ -389,6 +458,11 @@ export class NetSyncProvider {
         }
       }
       if (!completeLength) return;
+      if (remainingLength > MAX_NETSYNC_PACKET_BYTES) {
+        this.rxBuf = Buffer.alloc(0);
+        this.lastError = 'Oversized MQTT packet rejected';
+        return;
+      }
       const totalPacketLen = offset + remainingLength;
       if (this.rxBuf.length < totalPacketLen) return;
 
@@ -465,38 +539,49 @@ export class NetSyncProvider {
       const qos = (headerByte >> 1) & 0x03;
       if (qos > 0) pos += 2; // skip packet identifier if QoS > 0
       if (pos > body.length) return;
-      const payloadStr = body.subarray(pos).toString('utf8');
-      this.handleIncomingPayload(payloadStr);
+      const payloadBuf = body.subarray(pos);
+      if (payloadBuf.length > MAX_NETSYNC_PAYLOAD_BYTES) return;
+      this.handleIncomingPayload(payloadBuf.toString('utf8'));
     }
   }
 
   private handleIncomingPayload(payloadStr: string) {
+    if (Buffer.byteLength(payloadStr, 'utf8') > MAX_NETSYNC_PAYLOAD_BYTES) return;
     try {
-      const pkt = JSON.parse(payloadStr) as Partial<NetTelemetryPacket>;
-      if (!pkt || pkt.v !== 1 || !pkt.id || pkt.id === this.clientId) return;
+      const parsed = JSON.parse(payloadStr) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || hasForbiddenKeys(parsed)) {
+        return;
+      }
+      const pkt = parsed as Partial<NetTelemetryPacket>;
+      if (pkt.v !== 1 || typeof pkt.id !== 'string' || !pkt.id.trim() || pkt.id === this.clientId) {
+        return;
+      }
       if (!this.roomCode || pkt.room !== this.roomCode) return;
+
+      const peerId = sanitizeNetText(pkt.id, 48);
+      if (!peerId) return;
 
       const peer: TrackedNetPeer = {
         v: 1,
-        id: String(pkt.id),
+        id: peerId,
         room: this.roomCode,
         role:
           pkt.role === 'target' || pkt.role === 'chaser' || pkt.role === 'observer'
             ? pkt.role
             : 'squad',
-        name: String(pkt.name || 'FS Rider').slice(0, 40),
-        pen: String(pkt.pen || ''),
-        distanceM: Math.max(0, Number(pkt.distanceM) || 0),
-        speedKmh: Math.max(0, Number(pkt.speedKmh) || 0),
-        powerW: Math.max(0, Math.round(Number(pkt.powerW) || 0)),
-        wkg: Math.max(0, Number(pkt.wkg) || 0),
-        wPrimePct: Math.max(0, Math.min(100, Number(pkt.wPrimePct ?? 100))),
-        heartrate: Math.max(0, Math.round(Number(pkt.heartrate) || 0)),
-        cadence: Math.max(0, Math.round(Number(pkt.cadence) || 0)),
-        elapsedSec: Math.max(0, Math.round(Number(pkt.elapsedSec) || 0)),
-        powerUp: pkt.powerUp ? String(pkt.powerUp) : null,
-        callout: pkt.callout ? String(pkt.callout).slice(0, 60) : null,
-        ts: Number(pkt.ts) || Date.now(),
+        name: sanitizeNetText(pkt.name, 40) || 'FS Rider',
+        pen: sanitizeNetText(pkt.pen, 12),
+        distanceM: Number.isFinite(Number(pkt.distanceM)) ? Math.max(0, Number(pkt.distanceM)) : 0,
+        speedKmh: Number.isFinite(Number(pkt.speedKmh)) ? Math.max(0, Math.min(120, Number(pkt.speedKmh))) : 0,
+        powerW: Number.isFinite(Number(pkt.powerW)) ? Math.max(0, Math.min(2500, Math.round(Number(pkt.powerW)))) : 0,
+        wkg: Number.isFinite(Number(pkt.wkg)) ? Math.max(0, Math.min(15, Number(pkt.wkg))) : 0,
+        wPrimePct: Number.isFinite(Number(pkt.wPrimePct)) ? Math.max(0, Math.min(100, Number(pkt.wPrimePct))) : 100,
+        heartrate: Number.isFinite(Number(pkt.heartrate)) ? Math.max(0, Math.min(240, Math.round(Number(pkt.heartrate)))) : 0,
+        cadence: Number.isFinite(Number(pkt.cadence)) ? Math.max(0, Math.min(220, Math.round(Number(pkt.cadence)))) : 0,
+        elapsedSec: Number.isFinite(Number(pkt.elapsedSec)) ? Math.max(0, Math.round(Number(pkt.elapsedSec))) : 0,
+        powerUp: pkt.powerUp ? sanitizeNetText(pkt.powerUp, 24) || null : null,
+        callout: pkt.callout ? sanitizeNetText(pkt.callout, 60) || null : null,
+        ts: Number.isFinite(Number(pkt.ts)) ? Number(pkt.ts) : Date.now(),
         receivedAtMs: Date.now(),
       };
 

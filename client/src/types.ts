@@ -12,6 +12,9 @@ export interface ChaseConfig {
   courseKm: number;
   courseTotalKm: number;
   courseKmLocked?: boolean;
+  detectedRouteKm?: number | null;
+  catchMarginKm?: number;
+  manualPenLeaders?: Record<string, number | null>;
   speedKmh: number;
   powerW: number;
   riderWeightKg: number | null;
@@ -19,6 +22,10 @@ export interface ChaseConfig {
   autoStartEnabled: boolean;
   targetStartIso: string | null;
   chaserStartIso: string | null;
+  manualPenTimesLocked?: boolean;
+  pacedChaseMode?: boolean;
+  fenceDropped?: boolean;
+  fenceDropRemainingKm?: number | null;
   elapsedSec: number;
   paused: boolean;
   draftFactor: number;
@@ -84,6 +91,13 @@ export interface FsNearbyRider {
   avatarUrl?: string | null;
   activePowerUp?: ActivePowerUpInfo | null;
   isWatching?: boolean;
+  isStale?: boolean;
+  freshnessMs?: number;
+  racingScore?: number | null;
+  category?: string | null;
+  zFtp?: number | null;
+  ftp?: number | null;
+  profileFetchedAtMs?: number | null;
 }
 
 export interface PelotonRadarDot {
@@ -124,6 +138,8 @@ export interface PelotonSummary {
   groups: PelotonGroup[];
   radarDots: PelotonRadarDot[];
   trail: Array<{ dxM: number; dzM: number }>;
+  /** Unified live-rider feed (up to 80 evaluated nearby riders + watched rider), deduped & ordered ahead-to-behind. */
+  liveRiders?: FsNearbyRider[];
 }
 
 export interface RouteSegmentInfo {
@@ -254,11 +270,18 @@ export interface RouteTelemetry {
 
 export interface TacticalAlert {
   id: string;
-  kind: 'attack' | 'split' | 'climb' | 'sprint' | 'ttt_rotate' | 'ttt_drop';
+  kind: 'attack' | 'split' | 'climb' | 'sprint' | 'ttt_rotate' | 'ttt_drop' | 'plugin_intel';
   severity: 'info' | 'warn' | 'danger';
   title: string;
   detail: string;
   ts: number;
+  priority?: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+  category?: string;
+  riderName?: string;
+  confidence?: number;
+  expiresAt?: number;
+  sourcePluginId?: string;
+  dedupKey?: string;
 }
 
 export interface TacticalTelemetry {
@@ -345,6 +368,65 @@ export interface SquadMember {
   updatedAt: number;
 }
 
+export interface PenLeaderSummary {
+  pen: string;
+  role: 'target' | 'chaser' | 'other';
+  riderId: number | null;
+  riderName: string;
+  selectionMode: 'auto' | 'manual';
+  powerW: number | null;
+  wkg: number | null;
+  speedKmh: number | null;
+  distanceM: number | null;
+  status: string;
+  gapToTargetSec: number | null;
+}
+
+export interface UniversalEventSubgroup {
+  subgroupId: number;
+  pen: string;
+  name: string;
+  startIso: string | null;
+  delayFromEventSec: number | null;
+  routeId: number | null;
+  distanceKm: number | null;
+  laps: number | null;
+  entrantCount: number | null;
+}
+
+export interface UniversalEventContext {
+  eventId: number;
+  name: string;
+  rawEventType: string | null;
+  inferredFormat:
+    | 'chase'
+    | 'scratch_crit'
+    | 'points_sprint'
+    | 'hill_climb'
+    | 'elimination'
+    | 'itt'
+    | 'ttt'
+    | 'ladder'
+    | 'group_ride';
+  formatConfidence: 'HIGH' | 'MEDIUM' | 'LOW';
+  classificationEvidence: string;
+  uncertaintyReason: string | null;
+  scheduledStartIso: string | null;
+  selectedPen: string | null;
+  routeId: number | null;
+  routeName: string | null;
+  distanceKm: number | null;
+  laps: number | null;
+  subgroups: UniversalEventSubgroup[];
+  entrantsImportedCount: number;
+  dataAvailability: {
+    hasSubgroupStartTimes: boolean;
+    hasDistance: boolean;
+    hasEntrants: boolean;
+    hasTeamStructure: false;
+  };
+}
+
 export interface ChaseTelemetry {
   timestamp: number;
   source: TelemetrySource;
@@ -381,6 +463,10 @@ export interface ChaseTelemetry {
     weightKg: number | null;
     ftp?: number | null;
     pen: string;
+    isWatchingSelf?: boolean | null;
+    isSpectating?: boolean | null;
+    isPacePartner?: boolean | null;
+    identityResolution?: 'self' | 'spectating_rider' | 'pace_partner' | 'unresolved';
     state: {
       power: number;
       speed: number;
@@ -399,6 +485,8 @@ export interface ChaseTelemetry {
   route: RouteTelemetry;
   roster: RosterRider[];
   matchup: MatchupState;
+  penLeaders?: PenLeaderSummary[];
+  activeEvent?: UniversalEventContext | null;
   tactical?: TacticalTelemetry;
   ttt?: TttState;
   squad?: {

@@ -20,6 +20,7 @@ import {
   Mic,
   Minus,
   Power,
+  Puzzle,
   Radar,
   RefreshCw,
   RotateCw,
@@ -31,6 +32,7 @@ import {
   VolumeX,
   Zap,
 } from 'lucide-react';
+import { formatSpeedKmh } from '../utils/units';
 import {
   getReadableTextShadow,
   hexToRgba,
@@ -70,6 +72,17 @@ interface FudgingSlackersDockProps {
   onPanelsMenuChange?: (open: boolean) => void;
   onProfileMenuChange?: (open: boolean) => void;
   onStyleDrawerChange?: (open: boolean) => void;
+  runtimePluginPanels?: Array<{
+    id: string;
+    pluginId: string;
+    panelSlug: string;
+    title: string;
+    dockLabel?: string;
+    category?: string;
+  }>;
+  openPluginPanels?: Record<string, boolean>;
+  onTogglePluginPanel?: (panelId: string) => void;
+  onRefreshPluginPanels?: () => void;
 }
 
 export const FsLogoMark: React.FC<{ size?: 'sm' | 'md' }> = ({ size = 'md' }) => {
@@ -115,6 +128,10 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
   availableUpdateVersion,
   onPanelsMenuChange,
   onProfileMenuChange,
+  runtimePluginPanels = [],
+  openPluginPanels = {},
+  onTogglePluginPanel,
+  onRefreshPluginPanels,
 }) => {
   useWindowDrag(isElectron, true);
   const [panelsOpen, setPanelsOpen] = useState(false);
@@ -176,10 +193,16 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
 
   const isWaiting = statusText.includes('start riding in Zwift to stream live data');
   const isOffline = /disconnected|offline|error/i.test(statusText);
-  const statusLabel = isWaiting ? 'WAITING FOR ZWIFT' : statusText;
+  const rawStatusLabel = isWaiting ? 'WAITING FOR ZWIFT' : statusText;
+  const statusLabel =
+    prefs.units === 'imperial'
+      ? rawStatusLabel.replace(/(\d+(?:\.\d+)?)\s*km\/h/gi, (_m, n) =>
+          formatSpeedKmh(Number(n), 'imperial', 0)
+        )
+      : rawStatusLabel;
   const statusDotColor = isOffline ? '#ef4444' : isWaiting ? '#f97316' : '#22c55e';
 
-  const { theme } = usePanelTheme('maindock', {
+  const { theme, fontScale } = usePanelTheme('maindock', {
     bgColor: '#0e1015',
     bgOpacity: 94,
     borderColor: '#ff1f8e',
@@ -235,9 +258,9 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
   const DOCK_ICON_MAP: Partial<Record<ModPanelId, { icon: React.FC<{ className?: string }>; color: string }>> = {
     livedata: { icon: Activity, color: 'text-pink-400' },
     powerzones: { icon: BarChart3, color: 'text-orange-400' },
+    ridemetrics: { icon: Gauge, color: 'text-pink-400' },
     packradar: { icon: Radar, color: 'text-pink-300' },
     nearby: { icon: Users, color: 'text-orange-300' },
-    routecard: { icon: Flag, color: 'text-orange-400' },
     route: { icon: MapIcon, color: 'text-pink-400' },
     groups: { icon: Layers, color: 'text-orange-300' },
     map: { icon: Compass, color: 'text-pink-300' },
@@ -258,24 +281,41 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
     'workout-interval-power': workoutModActive,
   };
   const panelItems: Array<{
-    id: ModPanelId;
+    id: string;
     label: string;
     category: PanelCategory;
     icon: React.FC<{ className?: string }>;
     color: string;
-  }> = PANEL_REGISTRY.filter(
-    (p): p is (typeof PANEL_REGISTRY)[number] & { id: ModPanelId } =>
-      p.id !== 'settings' && p.includeInDockMenu && (!p.modId || Boolean(modDockActive[p.modId]))
-  ).map((p) => {
-    const meta = DOCK_ICON_MAP[p.id] ?? { icon: LayoutGrid, color: 'text-zinc-300' };
-    return {
-      id: p.id,
-      label: p.dockLabel,
-      category: p.category,
-      icon: meta.icon,
-      color: meta.color,
-    };
-  });
+    isPlugin?: boolean;
+  }> = [
+    ...PANEL_REGISTRY.filter(
+      (p): p is (typeof PANEL_REGISTRY)[number] & { id: ModPanelId } =>
+        p.id !== 'settings' && p.includeInDockMenu && (!p.modId || Boolean(modDockActive[p.modId]))
+    ).map((p) => {
+      const meta = DOCK_ICON_MAP[p.id] ?? { icon: LayoutGrid, color: 'text-zinc-300' };
+      return {
+        id: p.id,
+        label: p.dockLabel,
+        category: p.category,
+        icon: meta.icon,
+        color: meta.color,
+      };
+    }),
+    ...runtimePluginPanels.map((p) => {
+      const cat = (p.category as PanelCategory) || 'Team';
+      const validCat: PanelCategory = DOCK_GROUP_ORDER.some((g) => g.categories.includes(cat))
+        ? cat
+        : 'Team';
+      return {
+        id: p.id,
+        label: p.dockLabel || p.title,
+        category: validCat,
+        icon: Puzzle,
+        color: 'text-amber-300',
+        isPlugin: true,
+      };
+    }),
+  ];
 
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
   const noBg = theme.bgOpacity <= 1;
@@ -284,7 +324,10 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
 
   return (
     <div
-      style={{ opacity: theme.windowOpacity }}
+      style={{
+        opacity: theme.windowOpacity,
+        ...(fontScale === 1 ? undefined : { zoom: fontScale }),
+      }}
       className="group relative z-30 space-y-2"
     >
       <div
@@ -334,7 +377,11 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
           <div className="relative" ref={menuRef}>
             <button
               type="button"
-              onClick={() => setMenuOpen(!panelsOpen)}
+              onClick={() => {
+                const nextOpen = !panelsOpen;
+                if (nextOpen) onRefreshPluginPanels?.();
+                setMenuOpen(nextOpen);
+              }}
               className={`cursor-pointer inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition ${
                 panelsOpen
                   ? 'border-pink-500/60 bg-pink-500/15 text-pink-100'
@@ -358,13 +405,19 @@ export const FudgingSlackersDock: React.FC<FudgingSlackersDockProps> = ({
                       </div>
                       {items.map((item) => {
                         const Icon = item.icon;
-                        const isOpen = openPanels[item.id];
+                        const isOpen = item.isPlugin
+                          ? Boolean(openPluginPanels[item.id])
+                          : Boolean(openPanels[item.id as ModPanelId]);
                         return (
                           <button
                             key={item.id}
                             type="button"
                             onClick={() => {
-                              onTogglePanel(item.id, false);
+                              if (item.isPlugin) {
+                                onTogglePluginPanel?.(item.id);
+                              } else {
+                                onTogglePanel(item.id as ModPanelId, false);
+                              }
                               setMenuOpen(false);
                             }}
                             className="cursor-pointer flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.06] transition"

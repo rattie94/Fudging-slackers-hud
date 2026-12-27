@@ -1,5 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pin, PinOff, RefreshCw, Settings, X } from 'lucide-react';
+import type { RefreshDataType } from '../utils/refreshConfig';
+import type { WindowRefreshController } from '../utils/refreshManager';
+import { RefreshControlBar } from './RefreshControlBar';
+import type { HudFontSize } from '../utils/panelTheme';
 
 export function useWindowDrag(enabled = true, dragRegionOnly = false) {
   useEffect(() => {
@@ -23,7 +27,19 @@ export function useWindowDrag(enabled = true, dragRegionOnly = false) {
     const onMouseDown = (e: MouseEvent) => {
       if (e.button !== 0) return;
       const target = e.target as HTMLElement | null;
-      if (target?.closest('button, input, select, textarea, label, a, [role="button"], [data-resize-grip="1"], [data-hud-settings="1"], .no-drag')) {
+      if (
+        target?.closest(
+          'button, input, select, textarea, label, a, option, summary, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="slider"], [contenteditable="true"], [data-resize-grip="1"], [data-hud-settings="1"], .no-drag'
+        )
+      ) {
+        return;
+      }
+      // Do not initiate window drag when clicking native scrollbars on scrollable regions
+      if (
+        target &&
+        ((target.scrollHeight > target.clientHeight && e.offsetX > target.clientWidth) ||
+          (target.scrollWidth > target.clientWidth && e.offsetY > target.clientHeight))
+      ) {
         return;
       }
       if (dragRegionOnly && !target?.closest('.drag-region')) return;
@@ -134,6 +150,33 @@ export function useRightClickBar(keepOpen = false) {
 
   return { barOpen, setBarOpen, onContextMenu, onWindowClick };
 }
+export const HudInfoTopBar: React.FC<{
+  title: string;
+  info?: string;
+  visible: boolean;
+  borderColor?: string;
+}> = ({ title, info, visible, borderColor = '#ff1f8e' }) => {
+  if (!visible) return null;
+  return (
+    <div
+      style={{ borderColor: `${borderColor}33` }}
+      className="flex shrink-0 items-center justify-between gap-2 border-b bg-black/45 px-2.5 py-1 text-[10px] select-none"
+    >
+      <div className="flex items-center gap-1.5 min-w-0">
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#ff1f8e]" />
+        <span className="truncate font-extrabold uppercase tracking-wider text-[#f97316]">
+          {title}
+        </span>
+      </div>
+      {info && (
+        <span className="shrink-0 font-mono-tabular text-[9.5px] font-semibold text-zinc-300">
+          {info}
+        </span>
+      )}
+    </div>
+  );
+};
+
 export interface HudWindowToolbarProps {
   title: string;
   subtitle?: string;
@@ -147,6 +190,8 @@ export interface HudWindowToolbarProps {
   floating?: boolean;
   borderColor?: string;
   accentColor?: string;
+  refreshController?: WindowRefreshController;
+  refreshDataType?: RefreshDataType;
 }
 
 /**
@@ -167,6 +212,8 @@ export const HudWindowToolbar: React.FC<HudWindowToolbarProps> = ({
   floating = false,
   borderColor = '#ff1f8e',
   accentColor = '#f97316',
+  refreshController,
+  refreshDataType = 'telemetry',
 }) => {
   const isElectron = Boolean(window.electronOverlay?.isElectron);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
@@ -261,7 +308,11 @@ export const HudWindowToolbar: React.FC<HudWindowToolbarProps> = ({
           <span>Settings</span>
         </button>
 
-        {onRefresh && (
+        {refreshController && (
+          <RefreshControlBar controller={refreshController} dataType={refreshDataType} compact />
+        )}
+
+        {onRefresh && !refreshController && (
           <button
             type="button"
             onClick={() => void onRefresh()}
@@ -358,16 +409,20 @@ export const CornerResizeGrip: React.FC<{
     };
 
     const onUp = () => {
+      document.body.classList.remove('fs-resizing');
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', onUp);
       if (rafId) {
         window.cancelAnimationFrame(rafId);
         flush();
       }
     };
 
+    document.body.classList.add('fs-resizing');
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', onUp);
   };
 
   return (
@@ -428,3 +483,26 @@ export const CornerResizeGrip: React.FC<{
     </>
   );
 };
+
+export const FontSizeOverrideSelect: React.FC<{
+  value: HudFontSize | 'inherit' | undefined;
+  onChange: (next: HudFontSize | 'inherit') => void;
+  labelClassName?: string;
+}> = ({ value, onChange, labelClassName = 'uppercase tracking-wider text-zinc-300 font-bold text-[10px]' }) => (
+  <label className="inline-flex items-center gap-1.5">
+    <span className={labelClassName}>Font Size:</span>
+    <select
+      aria-label="Window Font Size"
+      data-testid="panel-font-size-select"
+      value={value ?? 'inherit'}
+      onChange={(e) => onChange(e.target.value as HudFontSize | 'inherit')}
+      className="rounded border border-white/15 bg-black/50 px-1.5 py-0.5 text-[10px] font-semibold text-white cursor-pointer"
+    >
+      <option value="inherit">Global Default</option>
+      <option value="small">Small</option>
+      <option value="normal">Normal</option>
+      <option value="large">Large</option>
+      <option value="xlarge">Extra Large</option>
+    </select>
+  </label>
+);

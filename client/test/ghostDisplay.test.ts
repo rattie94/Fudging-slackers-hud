@@ -6,6 +6,7 @@ import {
   buildCompletedSegmentViewModel,
   formatGhostDeltaMs,
   formatGhostDurationMs,
+  isPersonalTelemetryAllowed,
   selectActiveGhostEffort,
   shouldTriggerPbCelebration,
 } from '../src/utils/ghostDisplay.ts';
@@ -226,4 +227,24 @@ test('shouldTriggerPbCelebration fires once per new PB attemptId and does not re
   assert.equal(shouldTriggerPbCelebration('att-pb-1', pb2), true);
   assert.equal(shouldTriggerPbCelebration('att-pb-2', nonPb), false);
   assert.equal(shouldTriggerPbCelebration(null, null), false);
+});
+
+test('Phase 6N.2.3: spectator, Pace Partner, and unresolved identity suppress personal Ghost and PB', () => {
+  assert.equal(isPersonalTelemetryAllowed({ isWatchingSelf: true }), true);
+  assert.equal(isPersonalTelemetryAllowed({ isWatchingSelf: false }), false);
+  assert.equal(isPersonalTelemetryAllowed({ isWatchingSelf: null }), false);
+  assert.equal(isPersonalTelemetryAllowed(undefined), false);
+
+  const cocoEffort = makeEffort({ riderId: 5147285, state: 'IN_SEGMENT' });
+  const cocoCompleted = makeCompleted({ riderId: 5147285, isPb: true });
+
+  // Suppressed when spectating (isWatchingSelf = false) or unresolved (null)
+  assert.equal(selectActiveGhostEffort([cocoEffort], 5147285, null, false), null);
+  assert.equal(selectActiveGhostEffort([cocoEffort], 5147285, null, null), null);
+  assert.equal(buildCompletedSegmentViewModel(cocoCompleted, 5147285, false), null);
+  assert.equal(buildCompletedSegmentViewModel(cocoCompleted, 5147285, null), null);
+
+  // Allowed when watching own rider (isWatchingSelf = true)
+  assert.ok(selectActiveGhostEffort([cocoEffort], 5147285, null, true));
+  assert.ok(buildCompletedSegmentViewModel(cocoCompleted, 5147285, true));
 });

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,23 +11,28 @@ import {
   PANEL_DEFAULTS,
   getPanelDefinition,
   isValidPluginPanelId,
+  resolveLegacyPanelId,
   type AnyPanelId,
   type PanelDefaults,
   type PanelId,
 } from './panelRegistry.js';
 import {
   loadOrInitProfileStore,
+  migrateLegacyBoundsMap,
+  migrateLegacyProfile,
   writeProfileStoreFile,
   type HudProfile,
   type ProfileStore,
   type SavedBounds,
 } from './profileStore.js';
 import { clampBoundsToWorkArea, snapBoundsToEdges } from './windowBounds.js';
+import { activateExistingPanelWindow } from './panelLifecycle.js';
 import {
   MAX_DIAGNOSTICS_JSON_BYTES,
   sanitizeDiagnosticsFileName,
   saveDiagnosticsJsonAtomically,
 } from './diagnosticsSave.js';
+import { BeaconShortcutManager, type BeaconShortcutEntry } from './beaconShortcuts.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
@@ -70,7 +76,14 @@ function loadAllBounds(): Record<string, SavedBounds> {
   try {
     const file = getBoundsFile();
     if (fs.existsSync(file)) {
-      return JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, SavedBounds>;
+    if (fs.existsSync(file)) {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, SavedBounds>;
+      const migrated = migrateLegacyBoundsMap(parsed);
+      if (migrated.changed) {
+        saveAllBounds(migrated.bounds);
+      }
+      return migrated.bounds;
+    }
     }
   } catch {
     // ignore
@@ -141,13 +154,32 @@ function syncActiveProfileSnapshot() {
 let mainWindow: BrowserWindow | null = null;
 const panelWindows = new Map<AnyPanelId, BrowserWindow>();
 
+function isMultiInstancePelotonPanel(panelId: string): boolean {
+  return /^packradar:[a-z0-9_-]{1,24}$/i.test(panelId);
+}
+
+function isMultiInstanceRideMetricsPanel(panelId: string): boolean {
+  return /^ridemetrics:[a-z0-9_-]{1,24}$/i.test(panelId);
+}
+
 function isSupportedPanelId(panelId: string): panelId is AnyPanelId {
-  return ALL_PANEL_IDS.includes(panelId as PanelId) || isValidPluginPanelId(panelId);
+  return (
+    ALL_PANEL_IDS.includes(panelId as PanelId) ||
+    isMultiInstancePelotonPanel(panelId) ||
+    isMultiInstanceRideMetricsPanel(panelId) ||
+    isValidPluginPanelId(panelId)
+  );
 }
 
 function getPanelDefaultsForId(panelId: AnyPanelId): PanelDefaults {
   if (ALL_PANEL_IDS.includes(panelId as PanelId)) {
     return PANEL_DEFAULTS[panelId as PanelId];
+  }
+  if (isMultiInstancePelotonPanel(String(panelId))) {
+    return PANEL_DEFAULTS['packradar'];
+  }
+  if (isMultiInstanceRideMetricsPanel(String(panelId))) {
+    return PANEL_DEFAULTS['ridemetrics'];
   }
   const registered = getPanelDefinition(panelId);
   if (registered) return registered.defaults;
@@ -159,6 +191,41 @@ function getPanelDefaultsForId(panelId: AnyPanelId): PanelDefaults {
     minH: 180,
     transparent: true,
   };
+}
+
+async function resolvePanelDefaults(panelId: AnyPanelId): Promise<PanelDefaults | null> {
+  if (ALL_PANEL_IDS.includes(panelId as PanelId)) {
+    return PANEL_DEFAULTS[panelId as PanelId];
+  }
+  if (!isValidPluginPanelId(panelId)) {
+    return null;
+  }
+  const hostToken = serverHandle?.security?.hostToken;
+  if (hostToken) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${activePort}/api/plugins/runtime/panels`, {
+        headers: { 'X-FS-Host-Token': hostToken },
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          panels?: Array<{ id?: string; defaults?: PanelDefaults }>;
+        };
+        const match = Array.isArray(data.panels)
+          ? data.panels.find((p) => p.id === panelId)
+          : undefined;
+        if (!match) {
+          return null;
+        }
+        if (match.defaults) {
+          return match.defaults;
+        }
+      }
+    } catch {
+      // Fall back to main-process registry if local API is momentarily unreachable
+    }
+  }
+  const registered = getPanelDefinition(panelId);
+  return registered ? registered.defaults : null;
 }
 let activePort = 1080;
 let serverHandle: {
@@ -234,13 +301,17 @@ function ensureWindowsDesktopShortcut() {
     const isUpdatedLaunch = process.argv.includes('--updated');
     const lastVer = fs.existsSync(markerFile) ? fs.readFileSync(markerFile, 'utf8').trim() : '';
 
+    if (process.execPath.toLowerCase().includes(path.sep + 'release' + path.sep + 'win-unpacked' + path.sep)) {
+      return;
+    }
+
     if (isUpdatedLaunch || lastVer !== currentVer || !fs.existsSync(shortcutPath)) {
       const icoCandidate = path.join(process.resourcesPath, 'fs-app-icon.ico');
       const icon = fs.existsSync(icoCandidate) ? icoCandidate : process.execPath;
       shell.writeShortcutLink(shortcutPath, 'create', {
         target: process.execPath,
         cwd: path.dirname(process.execPath),
-        description: 'Fudging Slacker Hud ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â Standalone Zwift Tactical & Chase Overlay',
+        description: 'Fudging Slacker Hud - Standalone Zwift Tactical & Chase Overlay',
         icon,
         iconIndex: 0,
       });
@@ -487,6 +558,13 @@ async function openPanelWindow(
   overrideBounds?: SavedBounds
 ): Promise<boolean> {
   const existing = panelWindows.get(panelId);
+  const def = await resolvePanelDefaults(panelId);
+  if (!def) {
+    if (existing && !existing.isDestroyed()) {
+      existing.close();
+    }
+    return false;
+  }
   if (existing && !existing.isDestroyed()) {
     if (overrideBounds) {
       existing.setBounds(overrideBounds);
@@ -500,14 +578,15 @@ async function openPanelWindow(
         existing.setSize(panelId === 'route' ? 860 : 760, 560, false);
       }
     }
-    existing.show();
-    existing.focus();
+    activateExistingPanelWindow(existing);
     return true;
   }
 
-  const def = getPanelDefaultsForId(panelId);
   const saved = overrideBounds ?? loadAllBounds()[panelId];
   const { iconPath } = getAppPaths();
+  const isPluginPanel = isValidPluginPanelId(panelId);
+  const effectiveMinW = isPluginPanel ? Math.min(def.minW, 160) : def.minW;
+  const effectiveMinH = isPluginPanel ? Math.min(def.minH, 120) : def.minH;
   const isTransparent = def.transparent !== false;
   const lockThis = panelId !== 'settings' && positionsLocked;
   const targetWidth = openSettings
@@ -527,8 +606,8 @@ async function openPanelWindow(
       ? clampBoundsToWorkArea(
           { x: saved.x, y: saved.y, width: targetWidth, height: targetHeight },
           screen.getDisplayMatching({ x: saved.x, y: saved.y, width: targetWidth, height: targetHeight }).workArea,
-          def.minW,
-          def.minH
+          effectiveMinW,
+          effectiveMinH
         )
       : null;
 
@@ -542,8 +621,8 @@ async function openPanelWindow(
       : panelId === 'settings'
         ? { center: true }
         : {}),
-    minWidth: def.minW,
-    minHeight: def.minH,
+    minWidth: effectiveMinW,
+    minHeight: effectiveMinH,
     show: false,
     frame: false,
     thickFrame: !isTransparent,
@@ -591,7 +670,7 @@ async function openPanelWindow(
       callback(kickr.deviceId);
     }
   });
-  win.webContents.setAudioMuted(globalAudioMuted);
+  win.webContents.setAudioMuted(String(panelId).startsWith('plugin:') ? false : globalAudioMuted);
   win.setAlwaysOnTop(true, 'screen-saver');
   win.once('ready-to-show', () => {
     if (!win.isDestroyed()) {
@@ -614,9 +693,24 @@ async function openPanelWindow(
   const query =
     panelId === 'settings'
       ? '?panel=settings&tab=about'
-      : openSettings
-        ? `?panel=${panelId}&settings=1`
-        : `?panel=${panelId}`;
+      : isMultiInstancePelotonPanel(String(panelId))
+        ? `?panel=packradar&instance=${encodeURIComponent(String(panelId).slice('packradar:'.length))}${openSettings ? '&settings=1' : ''}`
+        : isMultiInstanceRideMetricsPanel(String(panelId))
+          ? `?panel=ridemetrics&instance=${encodeURIComponent(String(panelId).slice('ridemetrics:'.length))}${openSettings ? '&settings=1' : ''}`
+          : openSettings
+          ? `?panel=${panelId}&settings=1`
+          : `?panel=${panelId}`;
+  win.webContents.on('render-process-gone', () => {
+    if (!String(panelId).startsWith('plugin:')) return;
+    const hostToken = serverHandle?.security?.hostToken;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (hostToken) headers['X-FS-Host-Token'] = hostToken;
+    void fetch(`${getBaseUrl()}/api/plugins/runtime/sandbox/${encodeURIComponent(String(panelId))}/cleanup`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ reason: 'render-process-gone' }),
+    }).catch(() => {});
+  });
   await win.loadURL(`${getBaseUrl()}/${query}`);
   if (!win.isDestroyed() && !win.isVisible()) {
     if (isTransparent) win.showInactive();
@@ -628,6 +722,19 @@ async function openPanelWindow(
 
   win.on('closed', () => {
     panelWindows.delete(panelId);
+    if (panelId === 'voice') {
+      beaconShortcutManager.unregisterAll();
+    }
+    if (String(panelId).startsWith('plugin:')) {
+      const hostToken = serverHandle?.security?.hostToken;
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (hostToken) headers['X-FS-Host-Token'] = hostToken;
+      void fetch(`${getBaseUrl()}/api/plugins/runtime/sandbox/${encodeURIComponent(String(panelId))}/cleanup`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ reason: 'window-closed' }),
+      }).catch(() => {});
+    }
     broadcastAll('overlay:panelClosed', panelId);
     if (panelId !== 'settings') {
       syncActiveProfileSnapshot();
@@ -643,6 +750,9 @@ async function openPanelWindow(
 async function openOrTogglePanelWindow(panelId: AnyPanelId, openSettings = false): Promise<boolean> {
   const existing = panelWindows.get(panelId);
   if (existing && !existing.isDestroyed()) {
+    if (existing.isMinimized()) {
+      return openPanelWindow(panelId, openSettings);
+    }
     if (openSettings && (panelId === 'livedata' || panelId === 'route' || panelId === 'chasehud')) {
       return openPanelWindow(panelId, true);
     }
@@ -690,22 +800,25 @@ ipcMain.handle('overlay:setHidePanels', (_evt, hidden: boolean) => {
 });
 
 ipcMain.handle('overlay:togglePanel', async (_evt, panel: string, openSettings?: boolean) => {
-  if (isSupportedPanelId(panel)) {
-    return openOrTogglePanelWindow(panel, Boolean(openSettings));
+  const resolved = resolveLegacyPanelId(panel);
+  if (isSupportedPanelId(resolved)) {
+    return openOrTogglePanelWindow(resolved, Boolean(openSettings));
   }
   return false;
 });
 
 ipcMain.handle('overlay:openPanel', async (_evt, panel: string, openSettings?: boolean) => {
-  if (isSupportedPanelId(panel)) {
-    return openPanelWindow(panel, Boolean(openSettings));
+  const resolved = resolveLegacyPanelId(panel);
+  if (isSupportedPanelId(resolved)) {
+    return openPanelWindow(resolved, Boolean(openSettings));
   }
   return false;
 });
 
 ipcMain.handle('overlay:closePanel', (_evt, panel: string) => {
-  if (!isSupportedPanelId(panel)) return false;
-  const win = panelWindows.get(panel);
+  const resolved = resolveLegacyPanelId(panel);
+  if (!isSupportedPanelId(resolved)) return false;
+  const win = panelWindows.get(resolved);
   if (win && !win.isDestroyed()) {
     win.close();
     return true;
@@ -728,13 +841,14 @@ ipcMain.handle('overlay:setLockPositions', (_evt, locked: boolean) => {
 ipcMain.handle('overlay:getLockPositions', () => positionsLocked);
 
 ipcMain.handle('overlay:resetPanelBounds', (_evt, panel: string) => {
-  if (!isSupportedPanelId(panel)) return false;
+  const resolved = resolveLegacyPanelId(panel);
+  if (!isSupportedPanelId(resolved)) return false;
   const all = loadAllBounds();
-  delete all[panel];
+  delete all[resolved];
   saveAllBounds(all);
-  const win = panelWindows.get(panel);
+  const win = panelWindows.get(resolved);
   if (win && !win.isDestroyed()) {
-    const def = getPanelDefaultsForId(panel);
+    const def = getPanelDefaultsForId(resolved);
     win.setSize(def.width, def.height, false);
     win.center();
   }
@@ -835,16 +949,20 @@ ipcMain.handle('overlay:deleteProfile', (_evt, profileId: string) => {
 ipcMain.handle('overlay:importProfile', (_evt, rawJson: string) => {
   const store = loadProfileStore();
   const parsed = JSON.parse(rawJson) as Partial<HudProfile>;
-  const openPanels = Array.isArray(parsed.openPanels)
-    ? parsed.openPanels.filter((p): p is PanelId => HUD_PANEL_IDS.includes(p as PanelId))
+  const openPanelsRaw = Array.isArray(parsed.openPanels)
+    ? parsed.openPanels.map((p) => resolveLegacyPanelId(String(p)))
     : (['livedata', 'nearby', 'route'] as PanelId[]);
-  const imported: HudProfile = {
+  const openPanels = Array.from(
+    new Set(openPanelsRaw.filter((p): p is PanelId => HUD_PANEL_IDS.includes(p as PanelId)))
+  );
+  const migratedImported = migrateLegacyProfile({
     id: `prof-${Date.now()}`,
     name: `${(parsed.name || 'Imported').trim()} [IMPORTED]`,
     openPanels,
     bounds: parsed.bounds && typeof parsed.bounds === 'object' ? parsed.bounds : {},
     updatedAt: Date.now(),
-  };
+  }).profile;
+  const imported: HudProfile = migratedImported;
   store.profiles.unshift(imported);
   saveProfileStore(store);
   broadcastAll('overlay:profilesUpdated');
@@ -858,14 +976,17 @@ ipcMain.handle('overlay:broadcastThemeUpdated', () => {
 
 ipcMain.handle('overlay:setAudioMuted', (_evt, muted: boolean) => {
   globalAudioMuted = Boolean(muted);
-  const allWindows: BrowserWindow[] = [
-    ...(mainWindow ? [mainWindow] : []),
-    ...Array.from(panelWindows.values()),
-  ];
-  for (const win of allWindows) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.webContents.setAudioMuted(globalAudioMuted);
+    } catch {
+      // ignore
+    }
+  }
+  for (const [pid, win] of panelWindows.entries()) {
     if (!win.isDestroyed()) {
       try {
-        win.webContents.setAudioMuted(globalAudioMuted);
+        win.webContents.setAudioMuted(String(pid).startsWith('plugin:') ? false : globalAudioMuted);
       } catch {
         // ignore
       }
@@ -1017,6 +1138,8 @@ ipcMain.handle(
   }
 );
 
+
+
 const MAX_PLUGIN_ZIP_BYTES = 10 * 1024 * 1024;
 
 ipcMain.handle('overlay:selectPluginZip', async (evt) => {
@@ -1056,8 +1179,18 @@ ipcMain.handle('overlay:selectPluginZip', async (evt) => {
     if (!fstat.isFile()) {
       return { canceled: false, error: 'Selected item is not a regular file.' };
     }
-    if (lstat.ino !== 0 && (fstat.ino !== lstat.ino || fstat.dev !== lstat.dev)) {
-      return { canceled: false, error: 'Selected file changed during validation.' };
+    if (
+      process.platform !== 'win32' &&
+      lstat.ino !== 0 &&
+      (fstat.ino !== lstat.ino || fstat.dev !== lstat.dev)
+    ) {
+      return { canceled: false, error: 'Selected file inode changed before reading.' };
+    }
+    if (fstat.size !== lstat.size || Math.abs(fstat.mtimeMs - lstat.mtimeMs) > 1) {
+      return {
+        canceled: false,
+        error: `Selected file changed before reading (size ${lstat.size} -> ${fstat.size}).`,
+      };
     }
     if (fstat.size <= 0) {
       return { canceled: false, error: 'Selected ZIP file is empty.' };
@@ -1085,15 +1218,34 @@ ipcMain.handle('overlay:selectPluginZip', async (evt) => {
         error: `Selected ZIP file exceeds the ${MAX_PLUGIN_ZIP_BYTES} byte limit.`,
       };
     }
+    const fstatAfter = fs.fstatSync(fd);
+    const lstatAfter = fs.lstatSync(selectedPath);
+    if (
+      fstatAfter.size !== totalRead ||
+      Math.abs(fstatAfter.mtimeMs - fstat.mtimeMs) > 1 ||
+      lstatAfter.isSymbolicLink() ||
+      !lstatAfter.isFile() ||
+      lstatAfter.size !== totalRead
+    ) {
+      return {
+        canceled: false,
+        error: `Selected file was modified while reading (expected ${fstat.size} bytes, read ${totalRead} bytes).`,
+      };
+    }
     const buf = scratch.subarray(0, totalRead);
+    const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
     return {
       canceled: false,
       fileName: path.basename(selectedPath),
       sizeBytes: buf.length,
+      sha256,
       zipBase64: buf.toString('base64'),
     };
-  } catch {
-    return { canceled: false, error: 'Unable to read the selected ZIP file.' };
+  } catch (err) {
+    return {
+      canceled: false,
+      error: `Unable to read the selected ZIP file: ${err instanceof Error ? err.message : String(err)}`,
+    };
   } finally {
     if (fd !== null) {
       try {
@@ -1182,6 +1334,31 @@ ipcMain.handle(
     return { ok: res.ok, status: res.status, data };
   }
 );
+
+const beaconShortcutManager = new BeaconShortcutManager({
+  register: (acc, cb) => globalShortcut.register(acc, cb),
+  unregister: (acc) => globalShortcut.unregister(acc),
+});
+
+ipcMain.handle('overlay:registerBeaconShortcuts', (evt, entries: BeaconShortcutEntry[]) => {
+  const senderWc = evt.sender;
+  const results = beaconShortcutManager.sync(Array.isArray(entries) ? entries : [], (commandId) => {
+    const voiceWin = panelWindows.get('voice');
+    if (voiceWin && !voiceWin.isDestroyed()) {
+      voiceWin.webContents.send('overlay:beaconShortcutTriggered', commandId);
+      return;
+    }
+    if (!senderWc.isDestroyed()) {
+      senderWc.send('overlay:beaconShortcutTriggered', commandId);
+    }
+  });
+  return { results };
+});
+
+ipcMain.handle('overlay:unregisterBeaconShortcuts', () => {
+  beaconShortcutManager.unregisterAll();
+  return true;
+});
 
 ipcMain.handle('overlay:sendZwiftChat', async (evt, text: string, openChatKey = 'm') => {
   const msg = String(text || '').trim();

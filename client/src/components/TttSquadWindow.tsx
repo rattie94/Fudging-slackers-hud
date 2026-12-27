@@ -35,6 +35,7 @@ import {
   useGlobalHudPrefs,
   usePanelTheme,
 } from '../utils/panelTheme';
+import { formatDistanceKm, formatSpeedKmh } from '../utils/units';
 
 interface TttSquadWindowProps {
   telemetry: ChaseTelemetry;
@@ -73,7 +74,7 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
   const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(styleOpen);
   const base = (apiBase || window.location.origin).replace(/\/$/, '');
 
-  const { theme, updateTheme, resetTheme } = usePanelTheme('ttt', {
+  const { theme, updateTheme, resetTheme, fontScale } = usePanelTheme('ttt', {
     bgColor: '#120616',
     bgOpacity: 78,
     borderColor: '#ff1f8e',
@@ -166,6 +167,7 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
       onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
+        ...(fontScale === 1 ? undefined : { zoom: fontScale }),
         backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
         borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent',
         boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)',
@@ -200,7 +202,7 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
             title={audioCue ? 'Voice & Rotate Beeps: ON (Click to Mute)' : 'Voice & Rotate Beeps: MUTED (Click to Unmute)'}
             className={`cursor-pointer rounded border p-1 transition ${
               audioCue
-                ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-300'
+                ? 'border-[#ff1f8e]/60 bg-[#ff1f8e]/20 text-pink-200'
                 : 'border-pink-500/40 bg-[#1b0924] text-zinc-400 hover:text-white'
             }`}
           >
@@ -212,7 +214,7 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
             title="Export Fudging Slackers Discord Race Debrief PNG Card"
             className={`cursor-pointer inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold transition ${
               cardSaved
-                ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
+                ? 'border-[#f97316] bg-[#f97316]/20 text-orange-200'
                 : 'border-amber-400/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
             }`}
           >
@@ -316,7 +318,7 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
             </div>
 
             <div className="mt-1.5 flex items-center justify-between rounded-lg border border-pink-500/20 bg-black/35 px-2 py-1 text-[10px] font-mono-tabular">
-              <span className="text-emerald-300 font-bold truncate">#2 ON DECK: {nextUpRider ? nextUpRider.name : '—'}</span>
+              <span className="text-[#f97316] font-bold truncate">#2 ON DECK: {nextUpRider ? nextUpRider.name : '—'}</span>
               <span className="text-zinc-300 shrink-0">
                 Draft: <strong className="text-white">{ttt?.draftAvgWkg !== null && ttt?.draftAvgWkg !== undefined ? ttt.draftAvgWkg.toFixed(1) : '—'}</strong> w/kg
               </span>
@@ -353,7 +355,7 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
                   <button
                     type="button"
                     onClick={() => void postTtt({ active: !ttt?.active })}
-                    className={`cursor-pointer inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-black uppercase border ${ttt?.active ? 'border-red-400/70 bg-red-500/20 text-red-200' : 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'}`}
+                    className={`cursor-pointer inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-black uppercase border ${ttt?.active ? 'border-red-400/70 bg-red-500/20 text-red-200' : 'border-[#f97316]/70 bg-[#f97316]/20 text-orange-200'}`}
                   >
                     {ttt?.active ? <Square className="h-3 w-3" /> : <Play className="h-3 w-3" />}
                     {ttt?.active ? 'Stop' : 'Start'}
@@ -645,9 +647,11 @@ export const TttSquadWindow: React.FC<TttSquadWindowProps> = ({
                       )}
                     </div>
                     <div className="flex items-center gap-2 text-[10px] font-mono-tabular text-zinc-400">
-                      {m.distanceKm !== undefined && <span>{m.distanceKm.toFixed(2)}km</span>}
+                      {m.distanceKm !== undefined && (
+                        <span>{formatDistanceKm(m.distanceKm, prefs.units, 2, true)}</span>
+                      )}
                       {m.speedKmh !== undefined && m.speedKmh > 0 && (
-                        <span>{m.speedKmh.toFixed(1)}kph</span>
+                        <span>{formatSpeedKmh(m.speedKmh, prefs.units, 1, true)}</span>
                       )}
                       {m.id.startsWith('net:') && (
                         <span className={m.gapSec > 0 ? 'text-emerald-300' : 'text-pink-300'}>

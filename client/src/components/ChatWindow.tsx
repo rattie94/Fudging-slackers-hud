@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { MessageSquare, Palette, Pin, PinOff, RefreshCw, Settings, X } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
-import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
+import { CornerResizeGrip, HudInfoTopBar, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
 import {
   getReadableTextShadow,
   hexToRgba,
@@ -68,7 +68,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const isObs = isObsBroadcastMode();
   const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
 
-  const { theme, updateTheme, resetTheme } = usePanelTheme('chat', {
+  const { theme, updateTheme, resetTheme, fontScale } = usePanelTheme('chat', {
     bgColor: '#120616',
     bgOpacity: 0,
     borderColor: '#ff1f8e',
@@ -126,6 +126,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
+        ...(fontScale === 1 ? undefined : { zoom: fontScale }),
         backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
         borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent',
         boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)',
@@ -134,6 +135,16 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         standaloneWindow ? 'h-screen flex flex-col' : 'flex flex-col'
       }`}
     >
+      <HudInfoTopBar
+        title="Live Chat"
+        info={
+          chatSettings.onlyNewMessages && chatSettings.messageLifetimeSec > 0
+            ? `${chatSettings.messageLifetimeSec}s fade`
+            : undefined
+        }
+        visible={!isObs && !showBar && theme.showTopBar !== false}
+        borderColor={theme.borderColor}
+      />
       <HudWindowToolbar
         title="Live Chat"
         subtitle={

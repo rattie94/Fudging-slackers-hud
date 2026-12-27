@@ -434,6 +434,7 @@ export function toFsNearbyRider(
     avatarUrl,
     activePowerUp,
     isWatching: false,
+    ...(entry.isStale ? { isStale: true } : {}),
   };
 }
 

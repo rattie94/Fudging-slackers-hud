@@ -617,6 +617,16 @@ export const PERMISSION_DESCRIPTIONS: Record<string, string> = {
     'Read current route, world, lap, and route-progress telemetry.',
   'telemetry:segments':
     'Read active and completed Sprint/KOM segment efforts and ghost deltas.',
+  'telemetry:event':
+    'Read a sanitised, read-only summary of the currently selected Zwift event (format, schedule, route, and pen counts without personal entrant lists).',
+  'telemetry:pen_entrants':
+    'Read the sanitised registered entrant list for the active event pen (Zwift ID, display name, pen, and weight when available).',
+  'telemetry:groups':
+    'Read sanitised live peloton/group telemetry (group size, average W/kg, speed, and gaps).',
+  'telemetry:race_history':
+    'Read-only access to your completed personal race history summaries (duration, distance, average/normalised power, peak power, and segment completions).',
+  'squad:sync':
+    'Join or leave a Direct Connect team room, view connected teammates, and send bounded tactical callouts via the host NetSync relay.',
   'storage:plugin':
     "Store and read this plugin's own isolated key-value data and settings.",
   'alerts:emit':
@@ -627,6 +637,8 @@ export const PERMISSION_DESCRIPTIONS: Record<string, string> = {
     'Subscribe to approved live WebSocket telemetry events.',
   'hardware:desktop':
     'Access approved desktop hardware integrations (when running on desktop).',
+  'audio:control':
+    'Query Windows audio capabilities, temporarily duck or restore eligible music sessions during voice announcements, and trigger bounded media play/pause when permitted.',
 };
 
 export function getPermissionDescription(permission: string): string {
@@ -1396,6 +1408,105 @@ export async function uninstallPlugin(
     return {
       ok: false,
       errorMessage: 'Cannot reach the Plugin Manager API.',
+    };
+  }
+}
+
+
+export interface ActiveRuntimePanelSummary {
+  id: string;
+  pluginId: string;
+  panelSlug: string;
+  tier: 'declarative' | 'sandboxed-ui';
+  title: string;
+  dockLabel: string;
+  category?: string;
+}
+
+const VALID_PANEL_SEGMENT_RE = /^[a-z0-9._-]+$/i;
+
+export function buildRuntimePluginPanelId(pluginId: string, panelSlug: string): string | null {
+  const pid = typeof pluginId === 'string' ? pluginId.trim() : '';
+  const slug = typeof panelSlug === 'string' ? panelSlug.trim() : '';
+  if (!pid || !slug || !VALID_PANEL_SEGMENT_RE.test(pid) || !VALID_PANEL_SEGMENT_RE.test(slug)) {
+    return null;
+  }
+  return `plugin:${pid}:${slug}`;
+}
+
+export async function fetchActiveRuntimePanels(
+  apiBase: string,
+  fetchImpl: FetchLike = apiFetch
+): Promise<{ ok: boolean; panels: ActiveRuntimePanelSummary[]; errorMessage: string | null }> {
+  const base = apiBase.replace(/\/+$/, '');
+  try {
+    const res = await fetchImpl(`${base}/api/plugins/runtime/panels`);
+    if (!res.ok) {
+      return {
+        ok: false,
+        panels: [],
+        errorMessage: `Unable to load active plugin panels (HTTP ${res.status}).`,
+      };
+    }
+    const payload = (await res.json()) as { panels?: ActiveRuntimePanelSummary[] };
+    const panels = Array.isArray(payload?.panels) ? payload.panels : [];
+    return { ok: true, panels, errorMessage: null };
+  } catch {
+    return {
+      ok: false,
+      panels: [],
+      errorMessage: 'Cannot reach the Plugin Manager API.',
+    };
+  }
+}
+
+export async function openRuntimePluginPanel(opts: {
+  pluginId: string;
+  panelSlug: string;
+  isElectron: boolean;
+  electronOverlay?: { openPanel?: (panel: string, openSettings?: boolean) => Promise<boolean> };
+  openBrowserWindow?: (url: string) => unknown;
+}): Promise<{ ok: boolean; errorMessage: string | null }> {
+  const fullPanelId = buildRuntimePluginPanelId(opts.pluginId, opts.panelSlug);
+  if (!fullPanelId) {
+    return { ok: false, errorMessage: 'Invalid plugin panel identifier.' };
+  }
+  if (opts.isElectron) {
+    const openFn = opts.electronOverlay?.openPanel;
+    if (!openFn) {
+      return { ok: false, errorMessage: 'Desktop panel launcher is unavailable.' };
+    }
+    try {
+      const opened = await openFn(fullPanelId, false);
+      if (!opened) {
+        return {
+          ok: false,
+          errorMessage: 'Panel could not be opened. Ensure the plugin is enabled and registered.',
+        };
+      }
+      return { ok: true, errorMessage: null };
+    } catch (err) {
+      return {
+        ok: false,
+        errorMessage:
+          err instanceof Error && err.message
+            ? `Failed to open plugin panel: ${err.message}`
+            : 'Failed to open plugin panel.',
+      };
+    }
+  }
+  const url = `/?panel=${encodeURIComponent(fullPanelId)}`;
+  try {
+    const opener = opts.openBrowserWindow ?? ((u: string) => window.open(u, '_blank', 'noopener,noreferrer'));
+    opener(url);
+    return { ok: true, errorMessage: null };
+  } catch (err) {
+    return {
+      ok: false,
+      errorMessage:
+        err instanceof Error && err.message
+          ? `Failed to open plugin panel: ${err.message}`
+          : 'Failed to open plugin panel.',
     };
   }
 }

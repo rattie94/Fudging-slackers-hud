@@ -93,3 +93,53 @@ test('SandboxBridgeGuard validates event.source, opaque origin, sessionId, schem
   });
   assert.equal(afterDestroy.ok, false);
 });
+
+import { SANDBOX_BRIDGE_CAPABILITIES } from '../../shared/sandboxedPanel.ts';
+
+test('SandboxBridgeGuard accepts every capability in SANDBOX_BRIDGE_CAPABILITIES and rejects unsupported capabilities', () => {
+  const iframeWin = { id: 'iframe-caps' };
+  const guard = new SandboxBridgeGuard('sess-caps');
+
+  SANDBOX_BRIDGE_CAPABILITIES.forEach((cap, idx) => {
+    const res = guard.validateEvent(
+      iframeWin,
+      iframeWin,
+      'null',
+      {
+        type: 'fs-plugin:request',
+        sessionId: 'sess-caps',
+        requestId: `req-${idx}`,
+        capability: cap,
+        payload: {},
+      },
+      1_700_000_000_000 + idx * 100
+    );
+    assert.equal(res.ok, true, `Expected ${cap} to be accepted, got: ${res.error}`);
+  });
+
+  const unsupported = guard.validateEvent(
+    iframeWin,
+    iframeWin,
+    'null',
+    {
+      type: 'fs-plugin:request',
+      sessionId: 'sess-caps',
+      requestId: 'req-bad',
+      capability: 'shell:exec',
+      payload: {},
+    },
+    1_700_000_010_000
+  );
+  assert.equal(unsupported.ok, false);
+  assert.match(unsupported.error || '', /Unsupported bridge capability/);
+});
+
+import { shouldCancelSpeechOnLegacySync } from '../src/utils/panelTheme.ts';
+
+test('Host legacy voiceCallouts sync never cancels shared Chromium speechSynthesis for standalone plugins', () => {
+  assert.equal(
+    shouldCancelSpeechOnLegacySync(false, 'plugin:org.fshud.universal-race-assistant:universal-race-assistant'),
+    false
+  );
+  assert.equal(shouldCancelSpeechOnLegacySync(false, 'chasehud'), false);
+});

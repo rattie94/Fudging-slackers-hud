@@ -3,6 +3,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Download,
+  ExternalLink,
   FileArchive,
   Lock,
   Power,
@@ -21,6 +22,7 @@ import {
   arePluginSettingsDirty,
   buildInitialSettingsDraft,
   buildPluginPermissionRows,
+  buildRuntimePluginPanelId,
   canAccessPluginManagerUi,
   canInstallValidatedPackage,
   computeUnapprovedPermissions,
@@ -28,6 +30,7 @@ import {
   disablePlugin,
   enablePlugin,
   exportPluginDiagnosticsReport,
+  fetchActiveRuntimePanels,
   fetchInstalledPlugins,
   fetchPluginDetail,
   formatApiCompatibilityLabel,
@@ -36,6 +39,7 @@ import {
   getPermissionDescription,
   installOrUpdatePluginPackage,
   MAX_DISPLAYED_PLUGIN_LOGS,
+  openRuntimePluginPanel,
   rollbackPlugin,
   savePluginSettings,
   uninstallPlugin,
@@ -165,6 +169,8 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
   const [runningLifecycleAction, setRunningLifecycleAction] = useState<
     'enable' | 'disable' | 'rollback' | 'uninstall' | null
   >(null);
+  const [activeRuntimePanelIds, setActiveRuntimePanelIds] = useState<Set<string>>(() => new Set());
+  const [openingPanelId, setOpeningPanelId] = useState<string | null>(null);
   const operationLockRef = useRef(false);
   const mountedRef = useRef(true);
   const lifecycleSeqRef = useRef(0);
@@ -188,6 +194,14 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
     setLoadState(res.state);
     setPlugins(res.plugins);
     setErrorMessage(res.errorMessage);
+    const runtimeRes = await fetchActiveRuntimePanels(apiBase, fetchImpl);
+    if (!mountedRef.current) return;
+    if (runtimeRes.ok) {
+      setActiveRuntimePanelIds(new Set(runtimeRes.panels.map((p) => p.id)));
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('fs-plugins-changed'));
+    }
     if (res.plugins.length === 0) {
       setSelectedId(null);
       setSelectedDetail(null);
@@ -409,6 +423,14 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
       setValidatingZip(true);
       const valRes = await validatePluginPackage(apiBase, checked.zipBase64, fetchImpl);
       setValidationResult(valRes);
+    } catch (err) {
+      setPendingZip(null);
+      setValidationResult(null);
+      setSelectionError(
+        err instanceof Error && err.message
+          ? `Unable to select plugin ZIP: ${err.message}`
+          : 'Unable to select plugin ZIP.'
+      );
     } finally {
       setValidatingZip(false);
       operationLockRef.current = false;
@@ -1446,20 +1468,66 @@ export const PluginsManagerSection: React.FC<PluginsManagerSectionProps> = ({
                     Declared Panels ({activeDetail.panels.length})
                   </div>
                   <div className="space-y-1">
-                    {activeDetail.panels.map((panel) => (
-                      <div
-                        key={panel.id}
-                        className="flex items-center justify-between text-[11px] text-zinc-200"
-                      >
-                        <span>
-                          {panel.title}{' '}
-                          <span className="text-zinc-400 font-mono-tabular">({panel.id})</span>
-                        </span>
-                        <span className="text-[10px] font-mono-tabular text-zinc-400">
-                          {panel.defaults.width}×{panel.defaults.height}
-                        </span>
-                      </div>
-                    ))}
+                    {activeDetail.panels.map((panel) => {
+                      const fullPanelId = buildRuntimePluginPanelId(activeDetail.id, panel.id);
+                      const isPanelEnabled =
+                        activeDetail.enabled &&
+                        activeDetail.status === 'enabled' &&
+                        Boolean(fullPanelId && activeRuntimePanelIds.has(fullPanelId));
+                      const isOpeningThis = Boolean(fullPanelId && openingPanelId === fullPanelId);
+                      return (
+                        <div
+                          key={panel.id}
+                          className="flex items-center justify-between gap-2 text-[11px] text-zinc-200"
+                        >
+                          <span className="truncate">
+                            {panel.title}{' '}
+                            <span className="text-zinc-400 font-mono-tabular">({panel.id})</span>
+                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-[10px] font-mono-tabular text-zinc-400">
+                              {panel.defaults.width}×{panel.defaults.height}
+                            </span>
+                            <button
+                              type="button"
+                              data-testid={`plugin-open-panel-btn-${panel.id}`}
+                              disabled={!isPanelEnabled || isOpeningThis}
+                              onClick={async () => {
+                                if (!fullPanelId) return;
+                                setOpeningPanelId(fullPanelId);
+                                setActionFeedback(null);
+                                try {
+                                  const openRes = await openRuntimePluginPanel({
+                                    pluginId: activeDetail.id,
+                                    panelSlug: panel.id,
+                                    isElectron,
+                                    electronOverlay: window.electronOverlay,
+                                  });
+                                  if (!mountedRef.current) return;
+                                  if (!openRes.ok) {
+                                    setActionFeedback({
+                                      ok: false,
+                                      message: openRes.errorMessage || 'Unable to open plugin panel.',
+                                    });
+                                  }
+                                } finally {
+                                  if (mountedRef.current) setOpeningPanelId(null);
+                                }
+                              }}
+                              title={
+                                isPanelEnabled
+                                  ? `Open ${panel.title}`
+                                  : 'Enable the plugin to open this panel'
+                              }
+                              className="inline-flex cursor-pointer items-center gap-1 rounded border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-200 hover:bg-amber-500/35 disabled:cursor-not-allowed disabled:opacity-40 transition"
+                            >
+                              <ExternalLink className="h-3 w-3" />
+                              {isOpeningThis ? 'Opening...' : 'Open'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}

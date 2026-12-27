@@ -48,11 +48,19 @@ export function formatGhostDeltaMs(deltaMs: number): string {
   return `${sign}${Math.abs(roundedTenths).toFixed(1)}s`;
 }
 
+export function isPersonalTelemetryAllowed(
+  watching: { isWatchingSelf?: boolean | null } | null | undefined
+): boolean {
+  return watching?.isWatchingSelf === true;
+}
+
 export function selectActiveGhostEffort(
   activeEfforts: ActiveSegmentEffort[] | undefined,
   watchingRiderId: number | null | undefined,
-  preferredSegmentName?: string | null
+  preferredSegmentName?: string | null,
+  isWatchingSelf?: boolean | null
 ): ActiveSegmentEffort | null {
+  if (isWatchingSelf !== undefined && isWatchingSelf !== true) return null;
   if (!activeEfforts || activeEfforts.length === 0) return null;
   const riderMatches = activeEfforts.filter(
     (e) => e.state === 'IN_SEGMENT' && (watchingRiderId == null || e.riderId === watchingRiderId)
@@ -108,8 +116,10 @@ export function buildActiveGhostDisplay(
 
 export function buildCompletedSegmentViewModel(
   completed: CompletedSegmentResult | null | undefined,
-  watchingRiderId: number | null | undefined
+  watchingRiderId: number | null | undefined,
+  isWatchingSelf?: boolean | null
 ): CompletedSegmentViewModel | null {
+  if (isWatchingSelf !== undefined && isWatchingSelf !== true) return null;
   if (!completed || completed.status !== 'COMPLETED') return null;
   if (watchingRiderId != null && completed.riderId !== watchingRiderId) return null;
   return {

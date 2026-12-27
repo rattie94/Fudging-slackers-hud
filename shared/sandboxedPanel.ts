@@ -29,10 +29,24 @@ export const FORBIDDEN_SANDBOX_EXTENSIONS = new Set([
 
 export const SANDBOX_BRIDGE_CAPABILITIES = [
   'telemetry:get',
+  'telemetry:pen_entrants',
+  'telemetry:groups',
+  'telemetry:race_history',
+  'telemetry:intelligence',
+  'intelligence:setLadder',
   'storage:get',
   'storage:set',
   'storage:delete',
   'alert:emit',
+  'squad:get',
+  'squad:generateCode',
+  'squad:join',
+  'squad:leave',
+  'squad:callout',
+  'audio:getCapabilities',
+  'audio:duck',
+  'audio:restore',
+  'audio:mediaPlayPause',
   'network:fetch',
 ] as const;
 

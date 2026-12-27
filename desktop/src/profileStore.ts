@@ -60,14 +60,14 @@ export function getDefaultProfileStore(): ProfileStore {
       {
         id: 'ttt-captain',
         name: 'TTT Captain',
-        openPanels: ['ttt', 'livedata', 'packradar', 'route', 'nearby'],
+        openPanels: ['livedata', 'packradar', 'route', 'nearby'],
         bounds: {},
         updatedAt: now,
       },
       {
         id: 'climber',
         name: 'Climber',
-        openPanels: ['livedata', 'route', 'routecard', 'groups'],
+        openPanels: ['livedata', 'route', 'raceoverview', 'groups'],
         bounds: {},
         updatedAt: now,
       },
@@ -105,6 +105,67 @@ function createUniqueBackupPath(filePath: string): string {
   throw new Error(`Unable to allocate a unique backup path for ${filePath}`);
 }
 
+export function migrateLegacyBoundsMap(
+  bounds: Record<string, SavedBounds> | undefined | null
+): { bounds: Record<string, SavedBounds>; changed: boolean } {
+  const next: Record<string, SavedBounds> = { ...(bounds ?? {}) };
+  let changed = false;
+  if (next.routecard) {
+    if (!next.raceoverview) {
+      next.raceoverview = { ...next.routecard };
+    }
+    delete next.routecard;
+    changed = true;
+  }
+  return { bounds: next, changed };
+}
+
+export function migrateLegacyProfile(profile: HudProfile): {
+  profile: HudProfile;
+  changed: boolean;
+} {
+  let changed = false;
+  const seen = new Set<PanelId>();
+  const openPanels: PanelId[] = [];
+  for (const rawId of profile.openPanels ?? []) {
+    const mapped = (rawId === ('routecard' as string) ? 'raceoverview' : rawId) as PanelId;
+    if (mapped !== rawId) changed = true;
+    if (!seen.has(mapped)) {
+      seen.add(mapped);
+      openPanels.push(mapped);
+    } else if (mapped !== rawId) {
+      changed = true;
+    }
+  }
+  const { bounds, changed: boundsChanged } = migrateLegacyBoundsMap(profile.bounds);
+  if (boundsChanged) changed = true;
+  if (!changed) return { profile, changed: false };
+  return {
+    profile: {
+      ...profile,
+      openPanels,
+      bounds,
+    },
+    changed: true,
+  };
+}
+
+export function migrateLegacyProfileStore(store: ProfileStore): {
+  store: ProfileStore;
+  changed: boolean;
+} {
+  let changed = false;
+  const profiles = store.profiles.map((p) => {
+    const res = migrateLegacyProfile(p);
+    if (res.changed) changed = true;
+    return res.profile;
+  });
+  return {
+    store: changed ? { ...store, profiles } : store,
+    changed,
+  };
+}
+
 export function loadOrInitProfileStore(
   filePath: string
 ): { store: ProfileStore; initialized: boolean; backupPath?: string } {
@@ -123,7 +184,11 @@ export function loadOrInitProfileStore(
   }
 
   if (parsed && Array.isArray(parsed.profiles) && parsed.profiles.length > 0) {
-    return { store: parsed, initialized: false };
+    const migrated = migrateLegacyProfileStore(parsed);
+    if (migrated.changed) {
+      writeProfileStoreFile(filePath, migrated.store);
+    }
+    return { store: migrated.store, initialized: false };
   }
 
   // Existing file is empty, invalid JSON, or has an empty profiles array.

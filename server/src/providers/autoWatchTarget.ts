@@ -1,4 +1,4 @@
-const SELF_CONFIRMATIONS_REQUIRED = 3;
+const SELF_CONFIRMATIONS_REQUIRED = 1;
 
 export interface AutoWatchTargetState {
   targetRiderId: number;

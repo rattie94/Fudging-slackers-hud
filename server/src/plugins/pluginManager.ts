@@ -1428,6 +1428,13 @@ export class PluginManager {
       html = `${cspMeta}\n${html}`;
     }
 
+    const dragForwardScript = `<script nonce="${nonce}">(function(){var sid=null;var dragging=false;window.addEventListener('message',function(ev){if(ev.source===window.parent&&ev.data&&ev.data.type==='fs-host:hello'&&typeof ev.data.sessionId==='string'){sid=ev.data.sessionId;}});window.addEventListener('mousedown',function(e){if(e.button!==0||!sid)return;var t=e.target;if(t&&t.closest&&t.closest('button,input,select,textarea,label,a,option,summary,[role="button"],[role="tab"],[role="menuitem"],[role="option"],[role="slider"],[contenteditable="true"],[data-no-drag="1"],.no-drag'))return;if(t&&((t.scrollHeight>t.clientHeight&&e.offsetX>t.clientWidth)||(t.scrollWidth>t.clientWidth&&e.offsetY>t.clientHeight)))return;dragging=true;window.parent.postMessage({type:'fs-plugin:drag-start',sessionId:sid,screenX:e.screenX,screenY:e.screenY},'*');},true);window.addEventListener('mousemove',function(e){if(!dragging||!sid)return;window.parent.postMessage({type:'fs-plugin:drag-move',sessionId:sid,screenX:e.screenX,screenY:e.screenY,altKey:!!e.altKey,shiftKey:!!e.shiftKey},'*');},true);var stop=function(){if(!dragging)return;dragging=false;if(sid)window.parent.postMessage({type:'fs-plugin:drag-end',sessionId:sid},'*');};window.addEventListener('mouseup',stop,true);window.addEventListener('blur',stop,true);})();</script>`;
+    if (/<\/body>/i.test(html)) {
+      html = html.replace(/<\/body>/i, `${dragForwardScript}</body>`);
+    } else {
+      html = `${html}\n${dragForwardScript}`;
+    }
+
     if (Buffer.byteLength(html, 'utf8') > MAX_SANDBOX_TOTAL_BYTES) {
       return null;
     }
@@ -1581,6 +1588,7 @@ export class PluginManager {
     tier: 'declarative' | 'sandboxed-ui';
     title: string;
     dockLabel: string;
+    category?: string;
     defaults: PluginManifestV2['panels'][number]['defaults'];
     definition?: DeclarativePanelDefinition;
     settingsSchema: PluginSettingDefinition[];
@@ -1594,6 +1602,7 @@ export class PluginManager {
       tier: 'declarative' | 'sandboxed-ui';
       title: string;
       dockLabel: string;
+      category?: string;
       defaults: PluginManifestV2['panels'][number]['defaults'];
       definition?: DeclarativePanelDefinition;
       settingsSchema: PluginSettingDefinition[];
@@ -1616,6 +1625,7 @@ export class PluginManager {
             tier: 'declarative',
             title: p.title,
             dockLabel: p.dockLabel,
+            category: p.category,
             defaults: p.defaults,
             definition: loaded.definition,
             settingsSchema: manifest.settings,
@@ -1632,6 +1642,7 @@ export class PluginManager {
             tier: 'sandboxed-ui',
             title: p.title,
             dockLabel: p.dockLabel,
+            category: p.category,
             defaults: p.defaults,
             settingsSchema: manifest.settings,
             settings: this.resolvePluginSettings(manifest.id),

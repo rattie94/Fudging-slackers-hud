@@ -149,22 +149,22 @@ export const TttTacticalPanel: React.FC<{ telemetry: ChaseTelemetry; apiBase: st
     return () => window.removeEventListener('keydown', onKey);
   }, [postTtt, speak, myName, broadcastSync, order]);
 
-  let bannerCls = 'border-emerald-400/70 bg-emerald-500/20 text-emerald-100';
+  let bannerCls = 'border-[#ff1f8e]/70 bg-[#ff1f8e]/20 text-pink-100';
   let bannerTxt = myPos === 1 ? `1ST WHEEL (FRONT) — HOLD ${effWkg.toFixed(1)} W/KG (${remSec}s)` : `${wheelLabel(myPos, true)} — IN DRAFT (${myDraft}W)`;
   if (gateSec !== null && gateSec >= -1 && gateSec <= 15) { bannerCls = gateSec <= 5 ? 'border-red-300 bg-red-600/85 text-white animate-pulse' : 'border-amber-300 bg-amber-500/30 text-amber-100'; bannerTxt = gateSec <= 0 ? 'GO! LAUNCH — SMOOTH ACCELERATION!' : `WTRL START GATE IN ${gateSec}s — GET READY!`; }
   else if (isHot) { bannerCls = 'border-red-300 bg-red-600/85 text-white animate-pulse'; bannerTxt = `TOO HOT — EASE ${(myWkg - effWkg).toFixed(1)} W/KG NOW!`; }
-  else if (isClimb) { bannerCls = 'border-sky-400 bg-sky-500/25 text-sky-100'; bannerTxt = `CLIMB BLOB (${grade.toFixed(1)}%) — HOLD STEADY W/KG TOGETHER`; }
+  else if (isClimb) { bannerCls = 'border-[#f97316] bg-[#f97316]/25 text-orange-100'; bannerTxt = `CLIMB BLOB (${grade.toFixed(1)}%) — HOLD STEADY W/KG TOGETHER`; }
   else if (myPos === 1 && (remSec <= 3 || isDue)) { bannerCls = 'border-amber-300 bg-amber-500/30 text-amber-100'; bannerTxt = `EASE -0.6 W/KG — LET ${nextWheel} THROUGH`; }
   else if ((myPos === 2 || myPos === 3) && isPre) { bannerCls = 'border-amber-300 bg-amber-500/30 text-amber-100'; bannerTxt = `${wheelLabel(myPos, true)} — SMOOTH TAKEOVER: HOLD ${effWkg.toFixed(1)} W/KG (NO SURGE!)`; }
   else if (isLast && myDraft < 18 && myW > 80) { bannerCls = 'border-red-300 bg-red-600/85 text-white animate-pulse'; bannerTxt = 'SWEEP — DRAFT DROPPING, CLOSE 2M NOW!'; }
-  else if (sitIn[myName]) { bannerCls = 'border-sky-400 bg-sky-500/25 text-sky-100'; bannerTxt = 'SITTING IN — RECOVER IN DRAFT (CTRL+SHIFT+S)'; }
+  else if (sitIn[myName]) { bannerCls = 'border-[#f97316] bg-[#f97316]/25 text-orange-100'; bannerTxt = 'SITTING IN — RECOVER IN DRAFT (CTRL+SHIFT+S)'; }
 
   const avgSpd = ttt?.blobSpeedKmh || telemetry.watching.state.speed || 0;
   const remKm = telemetry.route?.remainingKm ?? telemetry.config.courseKm ?? 0;
   const etaSec = avgSpd > 5 ? (telemetry.watching.state.elapsedSec ?? 0) + (remKm / avgSpd) * 3600 : null;
   const deltaSec = etaSec !== null ? Math.round(etaSec - targetMin * 60) : null;
   const meterPct = Math.min(100, Math.max(6, Math.round((myWkg / Math.max(1, effWkg)) * 75)));
-  const meterCol = isHot ? 'bg-red-500' : Math.abs(myWkg - effWkg) > 0.25 ? 'bg-amber-400' : 'bg-emerald-400';
+  const meterCol = isHot ? 'bg-red-500' : Math.abs(myWkg - effWkg) > 0.25 ? 'bg-[#f97316]' : 'bg-[#ff1f8e]';
 
   return e('div', { className: 'px-2.5 pt-2 space-y-1.5 no-drag' },
     e('div', { className: `rounded-xl border px-2.5 py-1.5 text-center text-[11px] font-black uppercase tracking-wider ${bannerCls}` }, bannerTxt),
@@ -173,13 +173,13 @@ export const TttTacticalPanel: React.FC<{ telemetry: ChaseTelemetry; apiBase: st
         e('span', { className: 'text-zinc-300' }, `PACE: ${myWkg.toFixed(2)} / ${effWkg.toFixed(2)} w/kg`),
         e('div', { className: 'flex items-center gap-1.5' },
           e('span', { className: 'text-pink-300' }, `${nextWheel}: ${nextRider ? nextRider.name.split(' ').at(0) : '—'}`),
-          e('button', { type: 'button', onClick: () => updatePrefs({ voiceCallouts: !voiceOn }), title: voiceOn ? 'Mute Voice Callouts' : 'Enable Voice Callouts', className: `cursor-pointer rounded border px-1.5 py-0.5 text-[9px] font-black ${voiceOn ? 'border-emerald-400/80 bg-emerald-500/20 text-emerald-200' : 'border-zinc-600 bg-black/50 text-zinc-400'}` }, voiceOn ? 'VOICE ON' : 'MUTED'),
+          e('button', { type: 'button', onClick: () => updatePrefs({ voiceCallouts: !voiceOn }), title: voiceOn ? 'Mute Voice Callouts' : 'Enable Voice Callouts', className: `cursor-pointer rounded border px-1.5 py-0.5 text-[9px] font-black ${voiceOn ? 'border-[#ff1f8e]/80 bg-[#ff1f8e]/20 text-pink-200' : 'border-zinc-600 bg-black/50 text-zinc-400'}` }, voiceOn ? 'VOICE ON' : 'MUTED'),
           e('button', { type: 'button', onClick: () => setOpenCfg((o) => !o), className: 'cursor-pointer rounded border border-amber-400/70 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black text-amber-200' }, openCfg ? 'HIDE TTT' : 'TTT CFG')
         )
       ),
       e('div', { className: 'h-2 w-full rounded-full bg-black/70 overflow-hidden border border-white/10' }, e('div', { className: `h-full rounded-full transition-all duration-200 ${meterCol}`, style: { width: `${meterPct}%` } })),
       e('div', { className: 'grid grid-cols-2 gap-1.5 text-[10px] font-mono-tabular' },
-        e('div', { className: `rounded-lg border px-2 py-1 ${scLoss ? 'border-red-400 bg-red-950/70 text-red-100 animate-pulse' : 'border-emerald-400/35 bg-emerald-950/25 text-emerald-200'}` }, e('div', { className: 'text-[8.5px] font-black uppercase' }, `${scLabel} (SCORING)`), e('div', { className: 'font-bold truncate' }, scRider ? `${scRider.name.split(' ').at(0)} · -${scRider.gapFromFrontM}m` : 'Waiting')),
+        e('div', { className: `rounded-lg border px-2 py-1 ${scLoss ? 'border-red-400 bg-red-950/70 text-red-100 animate-pulse' : 'border-[#f97316]/45 bg-[#f97316]/15 text-orange-100'}` }, e('div', { className: 'text-[8.5px] font-black uppercase' }, `${scLabel} (SCORING)`), e('div', { className: 'font-bold truncate' }, scRider ? `${scRider.name.split(' ').at(0)} · -${scRider.gapFromFrontM}m` : 'Waiting')),
         e('div', { className: 'rounded-lg border border-pink-500/25 bg-black/35 px-2 py-1 text-white' }, e('div', { className: 'text-[8.5px] font-black uppercase text-pink-300' }, `ETA VS ${targetMin}M TGT`), e('div', { className: 'font-bold' }, etaSec !== null ? `${fmtMMSS(etaSec)} (${deltaSec !== null && deltaSec > 0 ? `+${deltaSec}s` : `${deltaSec}s`})` : '--:--'))
       ),
       openCfg ? e('div', { className: 'pt-1.5 border-t border-pink-500/25 grid grid-cols-2 gap-1.5 text-[10px]' },
@@ -190,10 +190,10 @@ export const TttTacticalPanel: React.FC<{ telemetry: ChaseTelemetry; apiBase: st
         e('label', { className: 'flex flex-col text-zinc-300 font-bold' }, 'TARGET MIN', e('input', { type: 'number', value: targetMin, onChange: (ev: React.ChangeEvent<HTMLInputElement>) => setTargetMin(Number(ev.target.value) || 35), className: 'rounded border border-pink-500/35 bg-black/60 px-1.5 py-0.5 text-white' })),
         e('label', { className: 'flex flex-col text-zinc-300 font-bold' }, 'GATE (HH:MM:SS)', e('input', { value: gateTime, placeholder: '19:34:00', onChange: (ev: React.ChangeEvent<HTMLInputElement>) => setGateTime(ev.target.value), className: 'rounded border border-pink-500/35 bg-black/60 px-1.5 py-0.5 text-white' })),
         e('div', { className: 'col-span-2 flex gap-1.5 pt-1' },
-          e('button', { type: 'button', onClick: () => setGradeScale((g) => !g), className: `flex-1 cursor-pointer rounded border py-1 font-black ${gradeScale ? 'border-sky-400 bg-sky-500/20 text-sky-200' : 'border-zinc-600 text-zinc-400'}` }, `Grade Scale: ${gradeScale ? 'ON' : 'OFF'}`),
-          e('button', { type: 'button', onClick: () => updatePrefs({ voiceCallouts: !voiceOn }), className: `flex-1 cursor-pointer rounded border py-1 font-black ${voiceOn ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200' : 'border-zinc-600 text-zinc-400'}` }, `Voice: ${voiceOn ? 'ON' : 'OFF'}`)
+          e('button', { type: 'button', onClick: () => setGradeScale((g) => !g), className: `flex-1 cursor-pointer rounded border py-1 font-black ${gradeScale ? 'border-[#f97316] bg-[#f97316]/20 text-orange-200' : 'border-zinc-600 text-zinc-400'}` }, `Grade Scale: ${gradeScale ? 'ON' : 'OFF'}`),
+          e('button', { type: 'button', onClick: () => updatePrefs({ voiceCallouts: !voiceOn }), className: `flex-1 cursor-pointer rounded border py-1 font-black ${voiceOn ? 'border-[#ff1f8e] bg-[#ff1f8e]/20 text-pink-200' : 'border-zinc-600 text-zinc-400'}` }, `Voice: ${voiceOn ? 'ON' : 'OFF'}`)
         ),
-        e('div', { className: 'col-span-2 flex flex-wrap gap-1 pt-1' }, ...paceline.map((r, i) => e('button', { key: r.name, type: 'button', onClick: () => { const next = { ...sitIn, [r.name]: !sitIn[r.name] }; setSitIn(next); void broadcastSync(order, next); }, onContextMenu: (ev: React.MouseEvent) => { ev.preventDefault(); setExcluded((p) => ({ ...p, [r.name]: true })); }, className: `cursor-pointer rounded border px-1.5 py-0.5 text-[9px] font-bold ${sitIn[r.name] ? 'border-sky-400 bg-sky-500/25 text-sky-200' : 'border-pink-500/30 bg-black/50 text-white'}` }, `${i + 1}. ${r.name.split(' ').at(0)} ${sitIn[r.name] ? '(SIT)' : ''}`)))
+        e('div', { className: 'col-span-2 flex flex-wrap gap-1 pt-1' }, ...paceline.map((r, i) => e('button', { key: r.name, type: 'button', onClick: () => { const next = { ...sitIn, [r.name]: !sitIn[r.name] }; setSitIn(next); void broadcastSync(order, next); }, onContextMenu: (ev: React.MouseEvent) => { ev.preventDefault(); setExcluded((p) => ({ ...p, [r.name]: true })); }, className: `cursor-pointer rounded border px-1.5 py-0.5 text-[9px] font-bold ${sitIn[r.name] ? 'border-[#f97316] bg-[#f97316]/25 text-orange-200' : 'border-pink-500/30 bg-black/50 text-white'}` }, `${i + 1}. ${r.name.split(' ').at(0)} ${sitIn[r.name] ? '(SIT)' : ''}`)))
       ) : null
     )
   );

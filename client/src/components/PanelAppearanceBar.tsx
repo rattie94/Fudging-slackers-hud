@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Pin, PinOff, RotateCcw } from 'lucide-react';
 import { THEME_PRESETS, type PanelTheme } from '../utils/panelTheme';
+import { FontSizeOverrideSelect } from './WindowContextMenu';
 
 export const FS_COLOR_SWATCHES = [
   '#0e1015', // FS Charcoal
@@ -70,6 +71,7 @@ interface PanelAppearanceBarProps {
   accentLabel?: string;
   showAutoHideToggle?: boolean;
   showBordersToggle?: boolean;
+  showTopBarToggle?: boolean;
   alwaysOnTop?: boolean;
   onTogglePin?: () => void;
 }
@@ -82,6 +84,7 @@ export const PanelAppearanceBar: React.FC<PanelAppearanceBarProps> = ({
   accentLabel = 'Accent',
   showAutoHideToggle = false,
   showBordersToggle = true,
+  showTopBarToggle = true,
   alwaysOnTop,
   onTogglePin,
 }) => {
@@ -202,6 +205,11 @@ export const PanelAppearanceBar: React.FC<PanelAppearanceBarProps> = ({
             className="w-24 accent-pink-500 cursor-pointer"
           />
         </label>
+
+        <FontSizeOverrideSelect
+          value={theme.fontSize}
+          onChange={(fontSize) => onChange({ fontSize })}
+        />
       </div>
 
       {/* Row 3: Selectable Color Target + Native Pickers + 16-Swatch Palette Bar */}
@@ -230,6 +238,17 @@ export const PanelAppearanceBar: React.FC<PanelAppearanceBarProps> = ({
           </div>
 
           <div className="flex items-center gap-3">
+            {showTopBarToggle && (
+              <label className="inline-flex items-center gap-1 cursor-pointer text-[10px] font-semibold uppercase text-zinc-200">
+                <input
+                  type="checkbox"
+                  checked={theme.showTopBar !== false}
+                  onChange={(e) => onChange({ showTopBar: e.target.checked })}
+                  className="accent-pink-500 cursor-pointer"
+                />
+                Show Top Bar
+              </label>
+            )}
             {showBordersToggle && (
               <label className="inline-flex items-center gap-1 cursor-pointer text-[10px] font-semibold uppercase text-zinc-200">
                 <input

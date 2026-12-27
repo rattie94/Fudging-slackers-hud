@@ -10,6 +10,11 @@ import { NetSyncProvider } from './providers/netSync.js';
 import { LocalStore } from './storage/store.js';
 import { SegmentStore } from './storage/segmentStore.js';
 import { SegmentReadClient } from './storage/segmentReadWorker.js';
+import { RaceIntelStore } from './storage/raceIntelStore.js';
+import { RideHistoryStore } from './storage/rideHistoryStore.js';
+import { RaceIntelEngine } from './chase/raceIntelEngine.js';
+import { createRaceIntelRouter } from './routes/raceIntel.js';
+import { createRideHistoryRouter } from './routes/rideHistory.js';
 import { PluginStore } from './plugins/pluginStore.js';
 import { PluginManager } from './plugins/pluginManager.js';
 import { HostCapabilityBroker } from './plugins/capabilityBroker.js';
@@ -43,6 +48,9 @@ export async function startApiServer(options?: {
   const store = new LocalStore(options?.dataDir);
   const segmentStore = new SegmentStore(options?.dataDir);
   const segmentReadClient = new SegmentReadClient(segmentStore.dbPath);
+  const raceStore = new RaceIntelStore(options?.dataDir);
+  const rideHistoryStore = new RideHistoryStore(options?.dataDir);
+  const raceIntel = new RaceIntelEngine(raceStore, store);
   const pluginStore = new PluginStore(options?.dataDir);
   const pluginManager = new PluginManager(pluginStore, options?.dataDir);
   pluginManager.discover();
@@ -65,6 +73,9 @@ export async function startApiServer(options?: {
   const zwiftProvider = new ZwiftApiProvider(engine, broadcast);
   const fsBridge = new FudgingSlackersBridgeProvider(engine, broadcast);
   const netSync = new NetSyncProvider(engine, broadcast);
+  capabilityBroker.setNetSyncProvider(netSync);
+  capabilityBroker.setRaceIntelStore(raceStore);
+  capabilityBroker.setPenEntrantsProvider(zwiftProvider);
   const savedLogPath = store.getState().preferences?.customLogPath;
   const zwiftLogWatcher = new ZwiftLogWatcher(engine, broadcast, savedLogPath);
   zwiftLogWatcher.start();
@@ -93,6 +104,18 @@ export async function startApiServer(options?: {
     createPluginsRouter(pluginManager, pluginStore, capabilityBroker, wasmRuntime)
   );
 
+  app.use(
+    '/api/race-intel',
+    security.apiAuthMiddleware,
+    createRaceIntelRouter(engine, raceIntel, raceStore)
+  );
+
+  app.use(
+    '/api/ride-history',
+    security.apiAuthMiddleware,
+    createRideHistoryRouter(rideHistoryStore)
+  );
+
   app.get('/health', (_req, res) => {
     res.json({ ok: true, port: PORT, ts: Date.now() });
   });
@@ -106,6 +129,7 @@ export async function startApiServer(options?: {
 
   const tickInterval = setInterval(() => {
     engine.tick(1);
+    raceIntel.processTelemetry(engine.getTelemetry());
     wsHub.broadcast();
   }, 1000);
 
@@ -158,7 +182,14 @@ export async function startApiServer(options?: {
             fsBridge.disconnect(false);
             netSync.disconnect();
             wsHub.close();
-            void Promise.all([segmentReadClient.close(), wasmRuntime.terminateAll()]).finally(() => {
+            void Promise.all([
+              segmentReadClient.close(),
+              wasmRuntime.terminateAll(),
+              capabilityBroker.shutdownAudio(),
+            ]).finally(() => {
+              raceIntel.finalizeActiveSession();
+              raceStore.close();
+              rideHistoryStore.close();
               segmentStore.close();
               pluginStore.close();
               httpServer.close(() => res());

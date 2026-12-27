@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Palette, Pin, PinOff, RefreshCw, Settings, Users, X } from 'lucide-react';
 import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
-import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
+import { CornerResizeGrip, HudInfoTopBar, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
+import { useWindowRefreshController } from '../utils/refreshManager';
 import { formatMinSecSigned } from '../utils/format';
 import {
   getReadableTextShadow,
@@ -59,7 +60,7 @@ export const GroupsWindow: React.FC<GroupsWindowProps> = ({
   const { prefs } = useGlobalHudPrefs();
   const isImp = prefs.units === 'imperial';
 
-  const { theme, updateTheme, resetTheme } = usePanelTheme('groups', {
+  const { theme, updateTheme, resetTheme, fontScale } = usePanelTheme('groups', {
     bgColor: '#120616',
     bgOpacity: 0,
     borderColor: '#ff1f8e',
@@ -77,6 +78,14 @@ export const GroupsWindow: React.FC<GroupsWindowProps> = ({
     }
   }, [groupsSettings]);
 
+  const refreshCtrl = useWindowRefreshController({
+    windowKey: 'groups',
+    dataType: 'telemetry',
+    externalTimestampMs: typeof telemetry.timestamp === 'number' ? telemetry.timestamp : Date.parse(String(telemetry.timestamp || '')) || Date.now(),
+    wsConnected: telemetry.connected,
+    onRefresh: onRefresh ?? (async () => {}),
+  });
+
   const handleRefresh = async () => {
     if (!onRefresh || refreshing) return;
     setRefreshing(true);
@@ -86,6 +95,21 @@ export const GroupsWindow: React.FC<GroupsWindowProps> = ({
       setTimeout(() => setRefreshing(false), 350);
     }
   };
+
+  const preSettingsHeightRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!standaloneWindow || !isElectron) return;
+    if (settingsOpen) {
+      if (preSettingsHeightRef.current === null) {
+        preSettingsHeightRef.current = window.innerHeight || 290;
+      }
+      void window.electronOverlay?.resizeSelf(null, Math.max(preSettingsHeightRef.current, 480));
+    } else if (preSettingsHeightRef.current !== null) {
+      const restoreH = preSettingsHeightRef.current;
+      preSettingsHeightRef.current = null;
+      void window.electronOverlay?.resizeSelf(null, restoreH);
+    }
+  }, [settingsOpen, standaloneWindow, isElectron]);
 
   const groups = (telemetry.peloton?.groups ?? []).slice(0, groupsSettings.maxGroups);
   const noBg = theme.bgOpacity <= 1;
@@ -98,6 +122,7 @@ export const GroupsWindow: React.FC<GroupsWindowProps> = ({
       onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
+        ...(fontScale === 1 ? undefined : { zoom: fontScale }),
         backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
         borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent',
         boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)',
@@ -106,6 +131,12 @@ export const GroupsWindow: React.FC<GroupsWindowProps> = ({
         standaloneWindow ? 'h-screen flex flex-col' : 'flex flex-col'
       }`}
     >
+      <HudInfoTopBar
+        title="Groups"
+        info={`${groups.length} groups`}
+        visible={!isObs && !showBar && theme.showTopBar !== false}
+        borderColor={theme.borderColor}
+      />
       <HudWindowToolbar
         title="Groups"
         subtitle={`${groups.length}`}
@@ -114,6 +145,8 @@ export const GroupsWindow: React.FC<GroupsWindowProps> = ({
         onToggleSettings={() => setSettingsOpen((o) => !o)}
         onRefresh={onRefresh ? handleRefresh : undefined}
         refreshing={refreshing}
+        refreshController={refreshCtrl}
+        refreshDataType="telemetry"
         onClose={onClose}
         standaloneWindow={standaloneWindow}
         borderColor={theme.borderColor}
@@ -124,7 +157,7 @@ export const GroupsWindow: React.FC<GroupsWindowProps> = ({
       {settingsOpen && !isObs && (
         <div
           data-hud-settings="1"
-          className="no-drag border-b border-pink-500/35 bg-[#14061b]/96 p-2.5 text-[11px] text-zinc-100 space-y-2"
+          className="no-drag max-h-[340px] shrink-0 overflow-y-auto border-b border-pink-500/35 bg-[#14061b]/96 p-2.5 text-[11px] text-zinc-100 space-y-2"
         >
           <div className="grid grid-cols-2 gap-2">
             <label className="flex items-center justify-between gap-2 rounded border border-pink-500/20 bg-black/35 px-2 py-1 cursor-pointer">

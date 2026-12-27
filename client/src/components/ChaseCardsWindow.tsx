@@ -9,9 +9,11 @@ import {
   formatMinSec,
   formatMinSecSigned,
 } from '../utils/format';
+import { formatDistanceKm } from '../utils/units';
 import {
   getReadableTextShadow,
   hexToRgba,
+  useGlobalHudPrefs,
   usePanelTheme,
 } from '../utils/panelTheme';
 
@@ -19,6 +21,7 @@ const SCALE_STORAGE_KEY = 'fs-chase-cards-scale-v1';
 
 interface ChaseCardsWindowProps {
   telemetry: ChaseTelemetry;
+  apiBase?: string;
   standaloneWindow?: boolean;
   onSendAction?: (
     action: 'nudge' | 'pause' | 'resume' | 'togglePause' | 'reset',
@@ -49,7 +52,10 @@ export const ChaseCardsWindow: React.FC<ChaseCardsWindowProps> = ({
     }
   });
 
-  const { theme, updateTheme, resetTheme } = usePanelTheme('chasecards', {
+  const { prefs } = useGlobalHudPrefs();
+  const isImp = prefs.units === 'imperial';
+
+  const { theme, updateTheme, resetTheme, fontScale } = usePanelTheme('chasecards', {
     bgColor: '#14121d',
     bgOpacity: 0,
     borderColor: '#ec4899',
@@ -146,7 +152,10 @@ export const ChaseCardsWindow: React.FC<ChaseCardsWindowProps> = ({
     <div
       onClickCapture={onWindowClick}
       onContextMenu={onContextMenu}
-      style={{ opacity: theme.windowOpacity }}
+      style={{
+        opacity: theme.windowOpacity,
+        ...(fontScale === 1 ? undefined : { zoom: fontScale }),
+      }}
       className={`group relative w-full select-none ${
         standaloneWindow ? 'min-h-screen flex flex-col justify-center px-2 py-2 bg-transparent' : 'py-0.5'
       }`}
@@ -196,6 +205,7 @@ export const ChaseCardsWindow: React.FC<ChaseCardsWindowProps> = ({
             onReset={resetTheme}
             borderLabel="Timer Line"
             accentLabel="Gap Line"
+            showTopBarToggle={false}
             alwaysOnTop={standaloneWindow && isElectron ? alwaysOnTop : undefined}
             onTogglePin={
               standaloneWindow && isElectron
@@ -306,19 +316,19 @@ export const ChaseCardsWindow: React.FC<ChaseCardsWindowProps> = ({
               style={{ fontSize: `${statValuePx}px`, color: theme.textColor, textShadow }}
             >
               {derived.gapDistanceM !== null
-                ? formatDistanceGap(derived.gapDistanceM)
+                ? formatDistanceGap(derived.gapDistanceM, isImp)
                 : config.courseKm > 0
-                  ? `${config.courseKm.toFixed(2)} km`
-                  : '-- m'}
+                  ? formatDistanceKm(config.courseKm, isImp, 2)
+                  : isImp ? '-- ft' : '-- m'}
             </div>
             <div
               className="mt-0.5 font-mono-tabular text-zinc-300/85"
               style={{ fontSize: `${statSubPx}px`, textShadow }}
             >
               {derived.liveGapSource === 'net'
-                ? `🌐 NET LIVE · ${config.courseKm > 0 ? `${config.courseKm.toFixed(1)}KM LEFT` : '1Hz SYNC'}`
+                ? `🌐 NET LIVE · ${config.courseKm > 0 ? `${formatDistanceKm(config.courseKm, isImp, 1).toUpperCase()} LEFT` : '1Hz SYNC'}`
                 : config.courseKm > 0
-                  ? `${config.courseKm.toFixed(1)}KM LEFT`
+                  ? `${formatDistanceKm(config.courseKm, isImp, 1).toUpperCase()} LEFT`
                   : derived.liveGapSource === 'road'
                     ? 'LIVE ROAD GAP'
                     : ''}
@@ -359,7 +369,7 @@ export const ChaseCardsWindow: React.FC<ChaseCardsWindowProps> = ({
                   ? `${derived.gapStatus}${derived.powerNeededW !== null ? ` · ${derived.powerNeededW}W REQ` : ''}`
                   : `${derived.powerNeededW !== null ? `${derived.powerNeededW}W REQ` : ''}${
                       derived.kmToSpare !== null && derived.kmToSpare >= 0
-                        ? ` · ${derived.kmToSpare.toFixed(1)}KM SPARE`
+                        ? ` · ${formatDistanceKm(derived.kmToSpare, isImp, 1).toUpperCase()} SPARE`
                         : ''
                     }`}
             </div>

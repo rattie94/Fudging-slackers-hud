@@ -1,7 +1,27 @@
 import { useEffect, useState } from 'react';
-import { ALL_THEME_PANEL_KEYS } from '../../../shared/panelRegistry';
+import { ALL_THEME_PANEL_KEYS } from '../../../shared/panelRegistry.ts';
 
 export { ALL_THEME_PANEL_KEYS };
+
+export type HudFontSize = 'small' | 'normal' | 'large' | 'xlarge';
+
+export const HUD_FONT_SCALE: Record<HudFontSize, number> = {
+  small: 0.9,
+  normal: 1,
+  large: 1.12,
+  xlarge: 1.24,
+};
+
+export function resolveFontScale(
+  globalFontSize: HudFontSize | undefined,
+  windowOverride?: HudFontSize | 'inherit'
+): number {
+  const effective =
+    windowOverride && windowOverride !== 'inherit'
+      ? windowOverride
+      : globalFontSize ?? 'normal';
+  return HUD_FONT_SCALE[effective] ?? 1;
+}
 
 export interface PanelTheme {
   bgColor: string;
@@ -11,11 +31,14 @@ export interface PanelTheme {
   textColor: string;
   showBorders: boolean;
   autoHideHeader: boolean;
+  showTopBar?: boolean;
   windowOpacity: number; // 0.35..1 (CSS opacity, keeps Windows alpha intact)
+  fontSize?: HudFontSize | 'inherit';
 }
 
 export interface GlobalHudPrefs {
   units: 'metric' | 'imperial';
+  fontSize: HudFontSize;
   powerZones: 'coggan7' | 'polarized5';
   sweetSpot: 'disabled' | 'enabled';
   autoResetEvents: boolean;
@@ -104,10 +127,12 @@ export const DEFAULT_PANEL_THEME: PanelTheme = {
   showBorders: true,
   autoHideHeader: true,
   windowOpacity: 1,
+  fontSize: 'inherit',
 };
 
 export const DEFAULT_GLOBAL_PREFS: GlobalHudPrefs = {
   units: 'metric',
+  fontSize: 'normal',
   powerZones: 'coggan7',
   sweetSpot: 'disabled',
   autoResetEvents: true,
@@ -210,7 +235,10 @@ export function saveGlobalHudPrefs(patch: Partial<GlobalHudPrefs>): GlobalHudPre
     // ignore
   }
   if (patch.voiceCallouts !== undefined) {
-    if (!next.voiceCallouts) {
+    const isPluginWindow =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('panel')?.startsWith('plugin:');
+    if (!next.voiceCallouts && !isPluginWindow) {
       try {
         window.speechSynthesis?.cancel();
       } catch {
@@ -227,6 +255,17 @@ export function saveGlobalHudPrefs(patch: Partial<GlobalHudPrefs>): GlobalHudPre
   return next;
 }
 
+export function shouldCancelSpeechOnLegacySync(
+  voiceCallouts: boolean,
+  panelParam: string | null | undefined
+): boolean {
+  void voiceCallouts;
+  void panelParam;
+  // Never cancel shared Chromium speechSynthesis on background theme/mute syncs;
+  // legacy voice callers check readGlobalHudPrefs().voiceCallouts before speaking.
+  return false;
+}
+
 export function useGlobalHudPrefs(): {
   prefs: GlobalHudPrefs;
   updatePrefs: (patch: Partial<GlobalHudPrefs>) => void;
@@ -238,30 +277,15 @@ export function useGlobalHudPrefs(): {
     const initial = readGlobalHudPrefs();
     try {
       void window.electronOverlay?.setAudioMuted?.(!initial.voiceCallouts);
-      if (!initial.voiceCallouts) window.speechSynthesis?.cancel();
     } catch {
       // ignore
     }
     const sync = () => {
       const latest = readGlobalHudPrefs();
-      if (!latest.voiceCallouts) {
-        try {
-          window.speechSynthesis?.cancel();
-        } catch {
-          // ignore
-        }
-      }
       setPrefs(latest);
     };
     const offElectron = window.electronOverlay?.onThemeUpdated?.(sync);
-    const offAudio = window.electronOverlay?.onAudioMutedChanged?.((muted) => {
-      if (muted) {
-        try {
-          window.speechSynthesis?.cancel();
-        } catch {
-          // ignore
-        }
-      }
+    const offAudio = window.electronOverlay?.onAudioMutedChanged?.(() => {
       sync();
     });
     window.addEventListener('fs-theme-updated', sync);
@@ -285,6 +309,10 @@ export function useGlobalHudPrefs(): {
   return { prefs, updatePrefs, resetPrefs };
 }
 
+export function fontZoomStyle(fontScale: number): { zoom: number } | undefined {
+  return fontScale === 1 ? undefined : { zoom: fontScale };
+}
+
 export function usePanelTheme(
   panelKey: string,
   overrides?: Partial<PanelTheme>
@@ -292,6 +320,7 @@ export function usePanelTheme(
   theme: PanelTheme;
   updateTheme: (patch: Partial<PanelTheme>) => void;
   resetTheme: () => void;
+  fontScale: number;
 } {
   const storageKey = `fs-panel-theme-v1-${panelKey}`;
   const defaultsJson = JSON.stringify({ ...DEFAULT_PANEL_THEME, ...overrides });
@@ -308,13 +337,19 @@ export function usePanelTheme(
   };
 
   const [theme, setTheme] = useState<PanelTheme>(() => readStored());
+  const [globalFontSize, setGlobalFontSize] = useState<HudFontSize>(
+    () => readGlobalHudPrefs().fontSize
+  );
 
   useEffect(() => {
-    const sync = () => setTheme(readStored());
+    const sync = () => {
+      setTheme(readStored());
+      setGlobalFontSize(readGlobalHudPrefs().fontSize);
+    };
     const offElectron = window.electronOverlay?.onThemeUpdated?.(sync);
     window.addEventListener('fs-theme-updated', sync);
     const onStorage = (e: StorageEvent) => {
-      if (!e.key || e.key === storageKey) sync();
+      if (!e.key || e.key === storageKey || e.key === GLOBAL_PREFS_KEY) sync();
     };
     window.addEventListener('storage', onStorage);
     return () => {
@@ -346,5 +381,6 @@ export function usePanelTheme(
     }
   };
 
-  return { theme, updateTheme, resetTheme };
+  const fontScale = resolveFontScale(globalFontSize, theme.fontSize);
+  return { theme, updateTheme, resetTheme, fontScale };
 }

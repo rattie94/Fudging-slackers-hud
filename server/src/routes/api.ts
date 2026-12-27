@@ -245,7 +245,10 @@ export function createApiRouter(
 
   router.get('/zwift/events', async (_req, res) => {
     try {
-      const events = await zwift.listEvents();
+      const { deduplicatedServerFetch } = await import('../utils/sharedRefreshCache.js');
+      const events = await deduplicatedServerFetch('zwift:events', () => zwift.listEvents(), {
+        ttlMs: 10000,
+      });
       res.json({ success: true, events });
     } catch (err) {
       res.status(400).json({
@@ -484,7 +487,12 @@ export function createApiRouter(
   router.post('/roster/import-event', async (req, res) => {
     const { eventId } = (req.body ?? {}) as { eventId?: number };
     try {
-      const imported = await zwift.importEventEntrants(eventId);
+      const { deduplicatedServerFetch } = await import('../utils/sharedRefreshCache.js');
+      const imported = await deduplicatedServerFetch(
+        `zwift:import-event:${eventId ?? 'active'}`,
+        () => zwift.importEventEntrants(eventId),
+        { ttlMs: 10000 }
+      );
       res.json({ success: true, count: imported.length, telemetry: engine.getTelemetry() });
     } catch (err) {
       res.status(400).json({
@@ -492,6 +500,58 @@ export function createApiRouter(
         error: err instanceof Error ? err.message : 'Unable to import event entrants',
       });
     }
+  });
+
+  router.patch('/chase/pen-leader', (req, res) => {
+    const { pen, riderId } = (req.body ?? {}) as { pen?: string; riderId?: number | null };
+    if (typeof pen !== 'string' || !pen.trim()) {
+      res.status(400).json({ error: 'pen is required' });
+      return;
+    }
+    const parsedId =
+      riderId === null || riderId === undefined
+        ? null
+        : Number.isInteger(Number(riderId)) && Number(riderId) > 0
+          ? Number(riderId)
+          : null;
+    const telemetry = engine.setPenLeader(pen, parsedId);
+    onBroadcast();
+    res.json(telemetry);
+  });
+
+  router.post('/chase/banner-alert', (req, res) => {
+    const body = (req.body ?? {}) as {
+      id?: string;
+      title?: string;
+      detail?: string;
+      priority?: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+      severity?: 'danger' | 'warn' | 'info';
+      category?: string;
+      durationMs?: number;
+      dedupKey?: string;
+    };
+    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 80) : '';
+    const detail = typeof body.detail === 'string' ? body.detail.trim().slice(0, 140) : '';
+    if (!title || !detail) {
+      res.status(400).json({ error: 'title and detail are required' });
+      return;
+    }
+    const now = Date.now();
+    const durationMs = Math.max(2000, Math.min(30000, Number(body.durationMs) || 4500));
+    const accepted = engine.pushExternalAlert({
+      id: typeof body.id === 'string' && body.id.trim() ? body.id.trim().slice(0, 64) : `ro-${now}`,
+      severity: body.severity === 'danger' || body.severity === 'warn' || body.severity === 'info' ? body.severity : 'info',
+      priority: body.priority === 'CRITICAL' || body.priority === 'HIGH' || body.priority === 'MEDIUM' || body.priority === 'LOW' ? body.priority : 'HIGH',
+      title,
+      detail,
+      ts: now,
+      expiresAt: now + durationMs,
+      category: typeof body.category === 'string' ? body.category.slice(0, 32) : 'segment_pb',
+      sourcePluginId: 'raceoverview',
+      dedupKey: typeof body.dedupKey === 'string' ? body.dedupKey.slice(0, 96) : undefined,
+    });
+    if (accepted) onBroadcast();
+    res.json({ ok: true, accepted });
   });
 
   router.patch('/chase/matchup', (req, res) => {

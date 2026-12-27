@@ -33,10 +33,14 @@ export interface SegmentEvaluationInput extends RoadGraphSegmentEvaluation {
 }
 
 export interface SegmentTimingConfig {
-  /** Maximum gap between consecutive fresh samples before an active effort is aborted (ms). */
+  /** Maximum gap between consecutive fresh samples before interpolating/recovering (ms). */
   maxDropoutMs: number;
+  /** Maximum telemetry-stall gap allowed for plausible segment recovery (ms). */
+  maxRecoveryDropoutMs: number;
   /** Maximum single-tick along-route jump before treating as a teleport/discontinuity (m). */
   maxJumpM: number;
+  /** Maximum along-route jump allowed when recovering from a telemetry stall (m). */
+  maxRecoveryJumpM: number;
   /** Maximum plausible cycling speed before rejecting as invalid telemetry (km/h). */
   maxValidSpeedKmh: number;
   /** Maximum backward movement inside a segment before aborting as reverse travel (m). */
@@ -55,7 +59,9 @@ export interface SegmentTimingConfig {
 
 export const DEFAULT_SEGMENT_TIMING_CONFIG: SegmentTimingConfig = {
   maxDropoutMs: 8_000,
+  maxRecoveryDropoutMs: 120_000,
   maxJumpM: 250,
+  maxRecoveryJumpM: 2_500,
   maxValidSpeedKmh: 130,
   maxReverseGainM: 25,
   maxExitRemainingM: 80,
@@ -165,6 +171,8 @@ export class SegmentTimingEngine {
 
   constructor(config?: Partial<SegmentTimingConfig>) {
     this.config = { ...DEFAULT_SEGMENT_TIMING_CONFIG, ...config };
+    this.config.maxRecoveryDropoutMs = Math.max(this.config.maxRecoveryDropoutMs, this.config.maxDropoutMs);
+    this.config.maxRecoveryJumpM = Math.max(this.config.maxRecoveryJumpM, this.config.maxJumpM);
   }
 
   /**
@@ -235,7 +243,8 @@ export class SegmentTimingEngine {
     const abortedThisTick = new Set<string>();
     for (const [segKey, active] of [...this.activeEfforts.entries()]) {
       const dtMs = monoMs - active.lastMonotonicMs;
-      if (dtMs > this.config.maxDropoutMs) {
+      const isRecoveryGap = dtMs > this.config.maxDropoutMs;
+      if (dtMs > this.config.maxRecoveryDropoutMs) {
         newlyFinished.push(this.finalizeAbort(active, 'TELEMETRY_DROPOUT', wallMs, monoMs));
         this.activeEfforts.delete(segKey);
         abortedThisTick.add(segKey);
@@ -260,7 +269,8 @@ export class SegmentTimingEngine {
 
       const lapWrapped = evalRes.lapNumber === active.lapNumber + 1 && evalRes.riderOffsetFromLapStartM < active.lastOffsetM;
       const rawDeltaOffsetM = evalRes.riderOffsetFromLapStartM - active.lastOffsetM;
-      if (!lapWrapped && Math.abs(rawDeltaOffsetM) > this.config.maxJumpM) {
+      const allowedJumpM = isRecoveryGap ? this.config.maxRecoveryJumpM : this.config.maxJumpM;
+      if (!lapWrapped && Math.abs(rawDeltaOffsetM) > allowedJumpM) {
         newlyFinished.push(this.finalizeAbort(active, 'TELEMETRY_JUMP', wallMs, monoMs));
         this.activeEfforts.delete(segKey);
         abortedThisTick.add(segKey);
@@ -286,6 +296,21 @@ export class SegmentTimingEngine {
           this.activeEfforts.delete(segKey);
           abortedThisTick.add(segKey);
           continue;
+        }
+        if (isRecoveryGap && dtMs > 0) {
+          const deltaCoveredM =
+            currRemM !== null && active.lastRemainingM !== null
+              ? active.lastRemainingM - currRemM
+              : !lapWrapped && rawDeltaOffsetM > 0
+                ? rawDeltaOffsetM
+                : 0;
+          const impliedSpeedKmh = (Math.max(0, deltaCoveredM) / (dtMs / 1000)) * 3.6;
+          if (impliedSpeedKmh > this.config.maxValidSpeedKmh) {
+            newlyFinished.push(this.finalizeAbort(active, 'TELEMETRY_JUMP', wallMs, monoMs));
+            this.activeEfforts.delete(segKey);
+            abortedThisTick.add(segKey);
+            continue;
+          }
         }
 
         this.accumulateSample(active, obs.countdown, evalRes.riderOffsetFromLapStartM, sample, wallMs, monoMs);
@@ -620,23 +645,38 @@ export class SegmentTimingEngine {
     monoMs: number
   ): CompletedSegmentResult | null {
     const dtMs = monoMs - active.lastMonotonicMs;
+    const isRecoveryGap = dtMs > this.config.maxDropoutMs;
     const prevRemM = active.lastRemainingM ?? 0;
 
     // Estimate forward distance travelled since the last in-segment sample.
     const currSpeedKmh = sample.speedKmh ?? active.lastSpeedKmh;
     const avgSpeedMps = Math.max(0, ((active.lastSpeedKmh + currSpeedKmh) / 2) / 3.6);
     const speedDistM = dtMs > 0 ? avgSpeedMps * (dtMs / 1000) : 0;
-    const travelledM =
-      !lapWrapped && rawDeltaOffsetM > 0 && rawDeltaOffsetM <= this.config.maxJumpM
-        ? rawDeltaOffsetM
-        : speedDistM;
+    const maxAllowedJumpM = isRecoveryGap ? this.config.maxRecoveryJumpM : this.config.maxJumpM;
+    const hasReliablePostGapOffset = !lapWrapped && rawDeltaOffsetM > 0 && rawDeltaOffsetM <= maxAllowedJumpM;
+    const travelledM = hasReliablePostGapOffset ? rawDeltaOffsetM : speedDistM;
 
     if (!lapWrapped && rawDeltaOffsetM < -this.config.maxReverseGainM) {
       return this.finalizeAbort(active, 'REVERSED_DIRECTION', wallMs, monoMs);
     }
 
+    if (isRecoveryGap) {
+      if (active.joinedMidSegment || active.sampleCount < 1 || active.lastRemainingM === null) {
+        return this.finalizeAbort(active, 'TELEMETRY_DROPOUT', wallMs, monoMs);
+      }
+      if (!hasReliablePostGapOffset || rawDeltaOffsetM < prevRemM) {
+        return this.finalizeAbort(active, 'UNVERIFIED_TIMING_GAP', wallMs, monoMs);
+      }
+      const impliedGapSpeedKmh = dtMs > 0 ? (rawDeltaOffsetM / (dtMs / 1000)) * 3.6 : Infinity;
+      if (!Number.isFinite(impliedGapSpeedKmh) || impliedGapSpeedKmh > this.config.maxValidSpeedKmh) {
+        return this.finalizeAbort(active, 'TELEMETRY_JUMP', wallMs, monoMs);
+      }
+    }
+
     const maxAllowedExitRemM = Math.max(this.config.maxExitRemainingM, active.lengthM * 0.25);
-    const reachedFinish = prevRemM <= maxAllowedExitRemM || (travelledM > 0 && travelledM >= prevRemM * 0.85);
+    const reachedFinish =
+      prevRemM <= maxAllowedExitRemM ||
+      (travelledM > 0 && travelledM >= prevRemM * 0.85);
     if (!reachedFinish) {
       return this.finalizeAbort(active, 'LEFT_SEGMENT_EARLY', wallMs, monoMs);
     }
@@ -658,7 +698,12 @@ export class SegmentTimingEngine {
       finishMonotonicMs = active.lastMonotonicMs;
       finishWallMs = active.lastWallMs;
       finishPrecision = 'sample';
-    } else if (dtMs > 0 && dtMs <= this.config.maxDropoutMs && travelledM >= prevRemM && travelledM > 0) {
+    } else if (
+      dtMs > 0 &&
+      dtMs <= this.config.maxRecoveryDropoutMs &&
+      travelledM >= prevRemM &&
+      travelledM > 0
+    ) {
       const alpha = clamp(prevRemM / travelledM, 0, 1);
       finishMonotonicMs = active.lastMonotonicMs + alpha * dtMs;
       finishWallMs = active.lastWallMs + alpha * (wallMs - active.lastWallMs);
@@ -668,6 +713,10 @@ export class SegmentTimingEngine {
     const elapsedMs = Math.round(finishMonotonicMs - active.startMonotonicMs);
     if (elapsedMs < this.config.minElapsedMs) {
       return this.finalizeAbort(active, 'DURATION_TOO_SHORT', wallMs, monoMs);
+    }
+    const segmentAvgSpeedKmh = elapsedMs > 0 ? (active.lengthM / (elapsedMs / 1000)) * 3.6 : Infinity;
+    if (!Number.isFinite(segmentAvgSpeedKmh) || segmentAvgSpeedKmh > this.config.maxValidSpeedKmh) {
+      return this.finalizeAbort(active, 'INVALID_SPEED', wallMs, monoMs);
     }
 
     const dedupKey = `${active.riderId}:${active.segmentKey}:${active.lapNumber}:${Math.round(active.startMonotonicMs)}`;

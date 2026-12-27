@@ -3,6 +3,7 @@ import { installModFromManifest, isModEnabled, isModInDockPanel, loadInstalledMo
 import { canAccessPluginManagerUi } from '../utils/pluginManagerClient';
 import { PluginsManagerSection } from './PluginsManagerSection';
 import React, { useEffect, useRef, useState } from 'react';
+import clientPkg from '../../package.json';
 import { apiFetch } from '../utils/apiClient';
 import {
   AlertCircle,
@@ -725,7 +726,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono-tabular text-white font-semibold">
-                      v{updateInfo?.currentVersion || '1.1.6'}
+                      v{updateInfo?.currentVersion || clientPkg.version}
                     </span>
                     <button
                       type="button"
@@ -1814,17 +1815,60 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
                 />
               </label>
 
-              <label className="grid grid-cols-[175px_1fr] items-center gap-2 cursor-pointer">
-                <span className="text-white/85">Imperial units (mph / mi):</span>
-                <input
-                  type="checkbox"
-                  checked={prefs.units === 'imperial'}
-                  onChange={(e) =>
-                    updatePrefs({ units: e.target.checked ? 'imperial' : 'metric' })
-                  }
-                  className="h-4 w-4 accent-pink-500"
-                />
-              </label>
+              <div className="grid grid-cols-[175px_1fr] items-center gap-2">
+                <span className="text-white/85">Units:</span>
+                <div className="inline-flex items-center gap-1">
+                  {(['metric', 'imperial'] as const).map((mode) => {
+                    const active = prefs.units === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        data-testid={`global-units-${mode}`}
+                        onClick={() => updatePrefs({ units: mode })}
+                        className={`px-2.5 py-1 rounded text-[11px] font-semibold uppercase tracking-wide border transition ${
+                          active
+                            ? 'bg-pink-500/20 border-pink-500 text-pink-200'
+                            : 'bg-black/30 border-white/15 text-white/65 hover:text-white'
+                        }`}
+                      >
+                        {mode === 'metric' ? 'Metric (km / m / km/h)' : 'Imperial (mi / ft / mph)'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-[175px_1fr] items-center gap-2">
+                <span className="text-white/85">Global Font Size:</span>
+                <div className="inline-flex flex-wrap items-center gap-1">
+                  {(
+                    [
+                      ['small', 'Small'],
+                      ['normal', 'Normal'],
+                      ['large', 'Large'],
+                      ['xlarge', 'Extra Large'],
+                    ] as const
+                  ).map(([val, lbl]) => {
+                    const active = (prefs.fontSize ?? 'normal') === val;
+                    return (
+                      <button
+                        key={val}
+                        type="button"
+                        data-testid={`global-fontsize-${val}`}
+                        onClick={() => updatePrefs({ fontSize: val })}
+                        className={`px-2.5 py-1 rounded text-[11px] font-semibold uppercase tracking-wide border transition ${
+                          active
+                            ? 'bg-pink-500/20 border-pink-500 text-pink-200'
+                            : 'bg-black/30 border-white/15 text-white/65 hover:text-white'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
               <label className="grid grid-cols-[175px_1fr] items-center gap-2 cursor-pointer">
                 <span className="text-white/85">Auto-hide window headers:</span>
@@ -2473,7 +2517,7 @@ export const SettingsHubWindow: React.FC<SettingsHubWindowProps> = ({
 
       {/* Clean Brand Footer */}
       <div className="border-t border-white/10 bg-black/35 px-4 py-2 text-center text-[10px] text-white/60 tracking-wide">
-        Fudging Slacker Hud v{updateInfo?.currentVersion || '1.1.6'} &nbsp;·&nbsp; Standalone Zwift Telemetry &amp; Chase Overlay
+        Fudging Slacker Hud v{updateInfo?.currentVersion || clientPkg.version} &nbsp;·&nbsp; Standalone Zwift Telemetry &amp; Chase Overlay
       </div>
     </div>
   );

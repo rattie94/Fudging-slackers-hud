@@ -14,7 +14,7 @@ import type { ChaseTelemetry } from '../types';
 import { FsLogoMark } from './FudgingSlackersDock';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
 import { HudInstructionsButton, HudTooltip } from './HudTooltip';
-import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
+import { CornerResizeGrip, HudInfoTopBar, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
 import {
   getReadableTextShadow,
   hexToRgba,
@@ -33,21 +33,21 @@ export interface PowerZoneDef {
 }
 
 export const ZWIFT_5_ZONES: PowerZoneDef[] = [
-  { id: 1, short: 'Z1', name: 'RECOVERY', minPct: 0, maxPct: 59, color: '#94a3b8', glow: 'rgba(148,163,184,0.55)' },
-  { id: 2, short: 'Z2', name: 'ENDURANCE', minPct: 60, maxPct: 75, color: '#38bdf8', glow: 'rgba(56,189,248,0.65)' },
-  { id: 3, short: 'Z3', name: 'TEMPO', minPct: 76, maxPct: 89, color: '#22c55e', glow: 'rgba(34,197,94,0.65)' },
-  { id: 4, short: 'Z4', name: 'THRESHOLD', minPct: 90, maxPct: 104, color: '#facc15', glow: 'rgba(250,204,21,0.7)' },
-  { id: 5, short: 'Z5', name: 'VO2 MAX+', minPct: 105, maxPct: Infinity, color: '#f43f5e', glow: 'rgba(244,63,94,0.75)' },
+  { id: 1, short: 'Z1', name: 'RECOVERY', minPct: 0, maxPct: 59, color: '#71717a', glow: 'rgba(113,113,122,0.55)' },
+  { id: 2, short: 'Z2', name: 'ENDURANCE', minPct: 60, maxPct: 75, color: '#a1a1aa', glow: 'rgba(161,161,170,0.65)' },
+  { id: 3, short: 'Z3', name: 'TEMPO', minPct: 76, maxPct: 89, color: '#f59e0b', glow: 'rgba(245,158,11,0.65)' },
+  { id: 4, short: 'Z4', name: 'THRESHOLD', minPct: 90, maxPct: 104, color: '#f97316', glow: 'rgba(249,115,22,0.75)' },
+  { id: 5, short: 'Z5', name: 'VO2 MAX+', minPct: 105, maxPct: Infinity, color: '#ff1f8e', glow: 'rgba(255,31,142,0.8)' },
 ];
 
 export const POWER_ZONES: PowerZoneDef[] = [
-  { id: 1, short: 'Z1', name: 'RECOVERY', minPct: 0, maxPct: 59, color: '#94a3b8', glow: 'rgba(148,163,184,0.55)' },
-  { id: 2, short: 'Z2', name: 'ENDURANCE', minPct: 60, maxPct: 75, color: '#38bdf8', glow: 'rgba(56,189,248,0.65)' },
-  { id: 3, short: 'Z3', name: 'TEMPO', minPct: 76, maxPct: 89, color: '#22c55e', glow: 'rgba(34,197,94,0.65)' },
-  { id: 4, short: 'Z4', name: 'THRESHOLD', minPct: 90, maxPct: 104, color: '#facc15', glow: 'rgba(250,204,21,0.7)' },
-  { id: 5, short: 'Z5', name: 'VO2 MAX', minPct: 105, maxPct: 118, color: '#fb923c', glow: 'rgba(251,146,60,0.7)' },
-  { id: 6, short: 'Z6', name: 'ANAEROBIC', minPct: 119, maxPct: 150, color: '#f43f5e', glow: 'rgba(244,63,94,0.75)' },
-  { id: 7, short: 'Z7', name: 'NEUROMUSCULAR', minPct: 151, maxPct: Infinity, color: '#c084fc', glow: 'rgba(192,132,252,0.8)' },
+  { id: 1, short: 'Z1', name: 'RECOVERY', minPct: 0, maxPct: 59, color: '#71717a', glow: 'rgba(113,113,122,0.55)' },
+  { id: 2, short: 'Z2', name: 'ENDURANCE', minPct: 60, maxPct: 75, color: '#a1a1aa', glow: 'rgba(161,161,170,0.65)' },
+  { id: 3, short: 'Z3', name: 'TEMPO', minPct: 76, maxPct: 89, color: '#f59e0b', glow: 'rgba(245,158,11,0.65)' },
+  { id: 4, short: 'Z4', name: 'THRESHOLD', minPct: 90, maxPct: 104, color: '#f97316', glow: 'rgba(249,115,22,0.75)' },
+  { id: 5, short: 'Z5', name: 'VO2 MAX', minPct: 105, maxPct: 118, color: '#ff1f8e', glow: 'rgba(255,31,142,0.8)' },
+  { id: 6, short: 'Z6', name: 'ANAEROBIC', minPct: 119, maxPct: 150, color: '#e11d48', glow: 'rgba(225,29,72,0.8)' },
+  { id: 7, short: 'Z7', name: 'NEUROMUSCULAR', minPct: 151, maxPct: Infinity, color: '#fb7185', glow: 'rgba(251,113,133,0.8)' },
 ];
 
 export interface PowerZonesSettings {
@@ -143,7 +143,7 @@ export const PowerZonesWindow: React.FC<PowerZonesWindowProps> = ({
   const isObs = isObsBroadcastMode();
   const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
 
-  const { theme, updateTheme, resetTheme } = usePanelTheme('powerzones', {
+  const { theme, updateTheme, resetTheme, fontScale } = usePanelTheme('powerzones', {
     bgColor: '#120616',
     bgOpacity: 82,
     borderColor: '#ff1f8e',
@@ -320,6 +320,7 @@ export const PowerZonesWindow: React.FC<PowerZonesWindowProps> = ({
       onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
+        ...(fontScale === 1 ? undefined : { zoom: fontScale }),
         backgroundColor: containerBg,
         borderColor: theme.showBorders && !noBg ? `${theme.borderColor}55` : 'transparent',
         boxShadow:
@@ -333,6 +334,12 @@ export const PowerZonesWindow: React.FC<PowerZonesWindowProps> = ({
         standaloneWindow ? 'min-h-screen flex flex-col' : ''
       }`}
     >
+      <HudInfoTopBar
+        title="Power Zones"
+        info={settings.zoneSystem === 'zwift5' ? '5-Zone' : '7-Zone'}
+        visible={!isObs && !showBar && theme.showTopBar !== false}
+        borderColor={theme.borderColor}
+      />
       <HudWindowToolbar
         title="Power Zones"
         visible={showBar}
@@ -500,7 +507,7 @@ export const PowerZonesWindow: React.FC<PowerZonesWindowProps> = ({
               {visibleZones.map((zone) => {
                 const sec = zoneSeconds[zone.id - 1] ?? 0;
                 const pctOfRide = totalRideZoneSec > 0 ? Math.round((sec / totalRideZoneSec) * 100) : 0;
-                const barH = sec > 0 ? Math.max(12, Math.round((sec / maxZoneSec) * 44)) : 4;
+                const barH = sec > 0 ? Math.max(8, Math.round((sec / maxZoneSec) * 26)) : 3;
                 const isCurrent = currentZone?.id === zone.id;
                 return (
                   <div key={zone.id} className="flex flex-col items-center gap-0.5 min-w-0">
@@ -510,10 +517,10 @@ export const PowerZonesWindow: React.FC<PowerZonesWindowProps> = ({
                     >
                       {pctOfRide > 0 ? `${pctOfRide}%` : '—'}
                     </span>
-                    <div className="w-full h-[46px] flex items-end justify-center rounded bg-black/35 border border-white/10 px-1 py-0.5">
+                    <div className="w-full h-[22px] flex items-end justify-center rounded bg-black/35 border border-white/10 px-1 py-0.5">
                       <div
                         style={{
-                          height: `${barH}px`,
+                          height: `${sec > 0 ? Math.max(6, Math.round((sec / maxZoneSec) * 18)) : 3}px`,
                           backgroundColor: zone.color,
                           boxShadow: isCurrent ? `0 0 10px ${zone.glow}` : 'none',
                           opacity: isCurrent ? 1 : sec > 0 ? 0.82 : 0.25,

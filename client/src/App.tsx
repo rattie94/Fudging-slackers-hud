@@ -24,6 +24,11 @@ const LiveDataWindow = lazy(() =>
 const PowerZonesWindow = lazy(() =>
   import('./components/PowerZonesWindow').then((module) => ({ default: module.PowerZonesWindow }))
 );
+const AdvancedRideMetricsWindow = lazy(() =>
+  import('./components/AdvancedRideMetricsWindow').then((module) => ({
+    default: module.AdvancedRideMetricsWindow,
+  }))
+);
 const VsMatchupPill = lazy(() =>
   import('./components/VsMatchupPill').then((module) => ({ default: module.VsMatchupPill }))
 );
@@ -36,9 +41,7 @@ const NearbyRidersWindow = lazy(() =>
 const PelotonRadarWindow = lazy(() =>
   import('./components/PelotonRadarWindow').then((module) => ({ default: module.PelotonRadarWindow }))
 );
-const RouteSidebarWindow = lazy(() =>
-  import('./components/RouteSidebarWindow').then((module) => ({ default: module.RouteSidebarWindow }))
-);
+// RouteSidebarWindow retired in Phase 6N.3; routecard resolves to RaceOverviewWindow
 const GroupsWindow = lazy(() =>
   import('./components/GroupsWindow').then((module) => ({ default: module.GroupsWindow }))
 );
@@ -50,6 +53,9 @@ const ChatWindow = lazy(() =>
 );
 const TttSquadWindow = lazy(() =>
   import('./components/TttSquadWindow').then((module) => ({ default: module.TttSquadWindow }))
+);
+const RaceOverviewWindow = lazy(() =>
+  import('./components/RaceOverviewWindow').then((module) => ({ default: module.RaceOverviewWindow }))
 );
 const VoiceAttackWindow = lazy(() =>
   import('./components/VoiceAttackWindow').then((module) => ({ default: module.VoiceAttackWindow }))
@@ -139,7 +145,24 @@ interface ElectronOverlayBridge {
   onAudioMutedChanged?: (cb: (muted: boolean) => void) => () => void;
   onPanelOpened?: (cb: (panel: string) => void) => () => void;
   onPanelClosed: (cb: (panel: string) => void) => () => void;
-  sendZwiftChat?: (text: string, openChatKey?: string) => Promise<{ ok: boolean; error?: string }>;
+  sendZwiftChat?: (
+    text: string,
+    openChatKey?: string
+  ) => Promise<{ ok: boolean; copiedOnly?: boolean; error?: string }>;
+  registerBeaconShortcuts?: (
+    entries: Array<{ id: string; shortcut: string }>
+  ) => Promise<{
+    results: Array<{
+      id: string;
+      shortcut: string;
+      accelerator: string | null;
+      displayLabel: string;
+      registered: boolean;
+      reason?: string;
+    }>;
+  }>;
+  unregisterBeaconShortcuts?: () => Promise<boolean>;
+  onBeaconShortcutTriggered?: (cb: (commandId: string) => void) => () => void;
   getWsTicket?: () => Promise<string | null>;
   selectPluginZip?: () => Promise<{
     canceled: boolean;
@@ -223,7 +246,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [openPanels, setOpenPanels] = useState<Record<ModPanelId, boolean>>(createInitialOpenPanels);
   const [inlineSettingsPanel, setInlineSettingsPanel] = useState<ModPanelId | null>(null);
-  const { panels: runtimePluginPanels } = useDeclarativeRuntimePanels(apiBase);
+  const { panels: runtimePluginPanels, refreshPanels: refreshRuntimePanels } = useDeclarativeRuntimePanels(apiBase);
   const [openPluginPanels, setOpenPluginPanels] = useState<Record<string, boolean>>({});
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const [clickThrough, setClickThrough] = useState(false);
@@ -242,6 +265,13 @@ export function App() {
         }
         return next;
       });
+      setOpenPluginPanels((prev) => {
+        const next = { ...prev };
+        for (const id of ids) {
+          if (id.startsWith('plugin:')) next[id] = true;
+        }
+        return next;
+      });
       if (ids.includes('settings')) setSettingsOpen(true);
     });
 
@@ -252,12 +282,16 @@ export function App() {
       if (panel === 'settings') setSettingsOpen(true);
       if (isModPanelId(panel)) {
         setOpenPanels((prev) => ({ ...prev, [panel]: true }));
+      } else if (panel.startsWith('plugin:')) {
+        setOpenPluginPanels((prev) => ({ ...prev, [panel]: true }));
       }
     });
     const offPanel = window.electronOverlay.onPanelClosed((panel) => {
       if (panel === 'settings') setSettingsOpen(false);
       if (isModPanelId(panel)) {
         setOpenPanels((prev) => ({ ...prev, [panel]: false }));
+      } else if (panel.startsWith('plugin:')) {
+        setOpenPluginPanels((prev) => ({ ...prev, [panel]: false }));
       }
     });
     return () => {
@@ -404,6 +438,7 @@ export function App() {
       <PanelLoadBoundary standalone>
         <ChaseCardsWindow
           telemetry={telemetry}
+          apiBase={apiBase || window.location.origin}
           standaloneWindow
           onSendAction={sendAction}
           onRefresh={forceRefresh}
@@ -480,13 +515,12 @@ export function App() {
     );
   }
 
-  if (panelParam === 'packradar') {
+  if (panelParam === 'ridemetrics') {
     return (
       <PanelLoadBoundary standalone>
-        <PelotonRadarWindow
+        <AdvancedRideMetricsWindow
           telemetry={telemetry}
           standaloneWindow
-          onWatchRider={(target) => void setWatchTarget(target)}
           onRefresh={forceRefresh}
           onClose={() => window.electronOverlay?.closeApp()}
         />
@@ -494,12 +528,13 @@ export function App() {
     );
   }
 
-  if (panelParam === 'routecard') {
+  if (panelParam === 'packradar') {
     return (
       <PanelLoadBoundary standalone>
-        <RouteSidebarWindow
+        <PelotonRadarWindow
           telemetry={telemetry}
           standaloneWindow
+          onWatchRider={(target) => void setWatchTarget(target)}
           onRefresh={forceRefresh}
           onClose={() => window.electronOverlay?.closeApp()}
         />
@@ -615,6 +650,28 @@ export function App() {
     );
   }
 
+  if (panelParam === 'raceoverview' || panelParam === 'routecard') {
+    return (
+      <PanelLoadBoundary standalone>
+        <RaceOverviewWindow
+          telemetry={telemetry}
+          apiBase={apiBase || window.location.origin}
+          isObsMode={new URLSearchParams(window.location.search).get('obs') === '1'}
+          standaloneWindow
+          onOpenChasePopout={() => void window.electronOverlay?.openPanel?.('chasecards', false)}
+          onSendAction={sendAction}
+          onUpdateConfig={updateConfig}
+          onUpdateMatchup={updateMatchup}
+          onAddRosterRider={addRosterRider}
+          onUpdateRosterPen={updateRosterPen}
+          onRemoveRosterRider={removeRosterRider}
+          onSetWatchTarget={setWatchTarget}
+          onClose={() => window.electronOverlay?.closeApp()}
+        />
+      </PanelLoadBoundary>
+    );
+  }
+
   if (panelParam === 'vs') {
     return (
       <PanelLoadBoundary standalone>
@@ -637,6 +694,7 @@ export function App() {
           apiBase={apiBase}
           standaloneWindow
           initialSettingsOpen={openSettingsParam}
+          onWatchRider={(target) => void setWatchTarget(target)}
           onRefresh={forceRefresh}
           onClose={() => window.electronOverlay?.closeApp()}
         />
@@ -673,16 +731,29 @@ export function App() {
 
   const handleTogglePanel = async (panel: ModPanelId, openSettings = false) => {
     if (isElectron && window.electronOverlay) {
-      const isOpen = await window.electronOverlay.togglePanel(panel, openSettings);
+      const isOpen = window.electronOverlay.openPanel
+        ? await window.electronOverlay.openPanel(panel, openSettings)
+        : await window.electronOverlay.togglePanel(panel, openSettings);
       setOpenPanels((prev) => ({ ...prev, [panel]: isOpen }));
     } else {
       if (openSettings) {
         setOpenPanels((prev) => ({ ...prev, [panel]: true }));
         setInlineSettingsPanel(panel);
       } else {
-        setOpenPanels((prev) => ({ ...prev, [panel]: !prev[panel] }));
+        setOpenPanels((prev) => ({ ...prev, [panel]: true }));
         if (inlineSettingsPanel === panel) setInlineSettingsPanel(null);
       }
+    }
+  };
+
+  const handleTogglePluginPanel = async (panelId: string) => {
+    if (isElectron && window.electronOverlay) {
+      const isOpen = window.electronOverlay.openPanel
+        ? await window.electronOverlay.openPanel(panelId, false)
+        : await window.electronOverlay.togglePanel(panelId, false);
+      setOpenPluginPanels((prev) => ({ ...prev, [panelId]: isOpen }));
+    } else {
+      setOpenPluginPanels((prev) => ({ ...prev, [panelId]: true }));
     }
   };
 
@@ -738,6 +809,10 @@ export function App() {
           onPanelsMenuChange={setPanelsMenuOpen}
           onProfileMenuChange={setProfileMenuOpen}
           onStyleDrawerChange={setDockStyleOpen}
+          runtimePluginPanels={runtimePluginPanels}
+          openPluginPanels={openPluginPanels}
+          onTogglePluginPanel={(panelId) => void handleTogglePluginPanel(panelId)}
+          onRefreshPluginPanels={() => void refreshRuntimePanels()}
         />
 
         {/* Android / Mobile Handlebar Remote Bar (large sweat/glove-friendly FS controls when on mobile/browser) */}
@@ -835,6 +910,16 @@ export function App() {
         {/* Inline Panel Previews when running in a web browser (non-Electron) */}
         {!isElectron && !panelsHidden && (
           <div className="space-y-3">
+            {openPanels.ridemetrics && (
+              <PanelLoadBoundary>
+                <AdvancedRideMetricsWindow
+                  telemetry={telemetry}
+                  onRefresh={forceRefresh}
+                  onClose={() => setOpenPanels((p) => ({ ...p, ridemetrics: false }))}
+                />
+              </PanelLoadBoundary>
+            )}
+
             {openPanels.packradar && (
               <PanelLoadBoundary>
                 <PelotonRadarWindow
@@ -842,16 +927,6 @@ export function App() {
                   onWatchRider={(target) => void setWatchTarget(target)}
                   onRefresh={forceRefresh}
                   onClose={() => setOpenPanels((p) => ({ ...p, packradar: false }))}
-                />
-              </PanelLoadBoundary>
-            )}
-
-            {openPanels.routecard && (
-              <PanelLoadBoundary>
-                <RouteSidebarWindow
-                  telemetry={telemetry}
-                  onRefresh={forceRefresh}
-                  onClose={() => setOpenPanels((p) => ({ ...p, routecard: false }))}
                 />
               </PanelLoadBoundary>
             )}
@@ -900,6 +975,7 @@ export function App() {
               <PanelLoadBoundary>
                 <ChaseCardsWindow
                   telemetry={telemetry}
+                  apiBase={apiBase}
                   onSendAction={sendAction}
                   onRefresh={forceRefresh}
                   onClose={() => setOpenPanels((p) => ({ ...p, chasecards: false }))}
@@ -1015,12 +1091,32 @@ export function App() {
               </PanelLoadBoundary>
             )}
 
+            {openPanels.raceoverview && (
+              <PanelLoadBoundary>
+                <RaceOverviewWindow
+                  telemetry={telemetry}
+                  apiBase={apiBase}
+                  isObsMode={new URLSearchParams(window.location.search).get('obs') === '1'}
+                  onOpenChasePopout={() => void handleTogglePanel('chasecards', false)}
+                  onSendAction={sendAction}
+                  onUpdateConfig={updateConfig}
+                  onUpdateMatchup={updateMatchup}
+                  onAddRosterRider={addRosterRider}
+                  onUpdateRosterPen={updateRosterPen}
+                  onRemoveRosterRider={removeRosterRider}
+                  onSetWatchTarget={setWatchTarget}
+                  onClose={() => setOpenPanels((p) => ({ ...p, raceoverview: false }))}
+                />
+              </PanelLoadBoundary>
+            )}
+
             {openPanels.route && (
               <PanelLoadBoundary>
                 <RouteInfoWindow
                   telemetry={telemetry}
                   apiBase={apiBase}
                   initialSettingsOpen={inlineSettingsPanel === 'route'}
+                  onWatchRider={(target) => void setWatchTarget(target)}
                   onRefresh={forceRefresh}
                   onClose={() => {
                     setOpenPanels((p) => ({ ...p, route: false }));

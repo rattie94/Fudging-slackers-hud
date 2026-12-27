@@ -39,7 +39,7 @@ export const WorkoutIntervalPowerWindow: React.FC<WorkoutIntervalPowerWindowProp
   const [settingsOpen, setSettingsOpen] = useState(false);
   const isObs = isObsBroadcastMode();
   const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
-  const { theme, updateTheme, resetTheme } = usePanelTheme('workout', {
+  const { theme, updateTheme, resetTheme, fontScale } = usePanelTheme('workout', {
     bgColor: '#0f172a',
     bgOpacity: 94,
     borderColor: '#8b5cf6',
@@ -140,6 +140,7 @@ export const WorkoutIntervalPowerWindow: React.FC<WorkoutIntervalPowerWindowProp
       onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
+        ...(fontScale === 1 ? undefined : { zoom: fontScale }),
         backgroundColor: noBg ? 'rgba(15, 23, 42, 0.02)' : hexToRgba(theme.bgColor, theme.bgOpacity),
         borderColor: theme.showBorders && !noBg ? `${theme.borderColor}55` : 'transparent',
         boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)',
@@ -172,7 +173,7 @@ export const WorkoutIntervalPowerWindow: React.FC<WorkoutIntervalPowerWindowProp
             showBar ? 'hidden' : ''
           }`}
         >
-          <Zap className="h-4 w-4 text-violet-300" />
+          <Zap className="h-4 w-4 text-[#ff1f8e]" />
           Workout Interval &amp; Power Announcer
         </div>
         <button
@@ -180,7 +181,7 @@ export const WorkoutIntervalPowerWindow: React.FC<WorkoutIntervalPowerWindowProp
           onClick={() => updatePrefs({ voiceCallouts: !voiceOn })}
           className={`cursor-pointer rounded border px-2 py-1 text-xs font-bold uppercase ${
             voiceOn
-              ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+              ? 'border-[#ff1f8e] bg-[#ff1f8e]/20 text-pink-200'
               : 'border-zinc-600 bg-black/40 text-zinc-400'
           }`}
         >
@@ -206,7 +207,7 @@ export const WorkoutIntervalPowerWindow: React.FC<WorkoutIntervalPowerWindowProp
             onReset={resetTheme}
           />
         )}
-        <div className="flex items-center justify-between rounded-lg border border-violet-400/35 bg-black/35 px-3 py-2">
+        <div className="flex items-center justify-between rounded-lg border border-[#ff1f8e]/35 bg-black/45 px-3 py-2">
           <div>
             <div className="text-[10px] font-bold uppercase tracking-wide text-zinc-400">Ride mode</div>
             <div className="text-sm font-bold text-white">
@@ -221,8 +222,8 @@ export const WorkoutIntervalPowerWindow: React.FC<WorkoutIntervalPowerWindowProp
           </div>
         </div>
 
-        <section className="rounded-lg border border-zinc-700/70 bg-black/35 p-3">
-          <div className="mb-2 flex items-center gap-2 text-sm font-bold text-violet-200">
+        <section className="rounded-lg border border-zinc-700/70 bg-black/45 p-3">
+          <div className="mb-2 flex items-center gap-2 text-sm font-bold text-[#f97316]">
             <Timer className="h-4 w-4" />
             Interval callout
           </div>
@@ -280,7 +281,7 @@ export const WorkoutIntervalPowerWindow: React.FC<WorkoutIntervalPowerWindowProp
                 type="button"
                 onClick={startInterval}
                 disabled={!validInterval}
-                className="cursor-pointer rounded bg-violet-500/25 px-3 py-1.5 text-xs font-black text-violet-100 hover:bg-violet-500/40 disabled:cursor-not-allowed disabled:opacity-40"
+                className="cursor-pointer rounded border border-[#ff1f8e]/60 bg-[#ff1f8e]/25 px-3 py-1.5 text-xs font-black text-pink-100 hover:bg-[#ff1f8e]/40 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 Start interval
               </button>
@@ -291,10 +292,10 @@ export const WorkoutIntervalPowerWindow: React.FC<WorkoutIntervalPowerWindowProp
           </div>
         </section>
 
-        <section className="rounded-lg border border-cyan-400/30 bg-black/35 p-3">
+        <section className="rounded-lg border border-[#f97316]/35 bg-black/45 p-3">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <div className="flex items-center gap-2 text-sm font-bold text-cyan-200">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#f97316]">
                 <CalendarDays className="h-4 w-4" />
                 Zwift events
               </div>
@@ -306,7 +307,7 @@ export const WorkoutIntervalPowerWindow: React.FC<WorkoutIntervalPowerWindowProp
               type="button"
               onClick={() => void handleLoadEvents()}
               disabled={eventsLoading}
-              className="inline-flex cursor-pointer items-center gap-1 rounded border border-cyan-400/50 bg-cyan-500/15 px-2 py-1 text-[10px] font-bold text-cyan-100 hover:bg-cyan-500/25 disabled:opacity-50"
+              className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#f97316]/50 bg-[#f97316]/15 px-2 py-1 text-[10px] font-bold text-orange-200 hover:bg-[#f97316]/25 disabled:opacity-50"
             >
               <RefreshCw className={`h-3 w-3 ${eventsLoading ? 'animate-spin' : ''}`} />
               {eventsOpen && events.length > 0 ? 'Refresh' : 'Pull events'}
@@ -342,7 +343,7 @@ export const WorkoutIntervalPowerWindow: React.FC<WorkoutIntervalPowerWindowProp
                       href={`https://www.zwift.com/events/view/${event.id}`}
                       target="_blank"
                       rel="noreferrer"
-                      className="flex items-center justify-between gap-2 rounded border border-white/10 bg-white/5 px-2 py-1.5 text-xs hover:border-cyan-400/50"
+                      className="flex items-center justify-between gap-2 rounded border border-white/10 bg-white/5 px-2 py-1.5 text-xs hover:border-[#ff1f8e]/60"
                     >
                       <span className="min-w-0 truncate font-semibold text-white">{event.name}</span>
                       <span className="inline-flex shrink-0 items-center gap-1 text-[10px] text-zinc-300">

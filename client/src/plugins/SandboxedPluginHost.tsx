@@ -39,6 +39,21 @@ export const SandboxedPluginHost: React.FC<SandboxedPluginHostProps> = ({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const bridgeGuardRef = useRef<SandboxBridgeGuard | null>(null);
+  const iframeDragRef = useRef<{
+    requestId: number;
+    pointerDown: boolean;
+    dragging: boolean;
+    startMouseX: number;
+    startMouseY: number;
+    startBounds: { x: number; y: number; width: number; height: number } | null;
+  }>({
+    requestId: 0,
+    pointerDown: false,
+    dragging: false,
+    startMouseX: 0,
+    startMouseY: 0,
+    startBounds: null,
+  });
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -89,6 +104,10 @@ export const SandboxedPluginHost: React.FC<SandboxedPluginHostProps> = ({
     bridgeGuardRef.current?.destroy();
     bridgeGuardRef.current = null;
     sessionIdRef.current = null;
+    iframeDragRef.current.requestId += 1;
+    iframeDragRef.current.pointerDown = false;
+    iframeDragRef.current.dragging = false;
+    iframeDragRef.current.startBounds = null;
     setHtmlDoc(null);
     setPluginReady(false);
   }, [base, isObs, panelId, postToSandbox]);
@@ -179,13 +198,101 @@ export const SandboxedPluginHost: React.FC<SandboxedPluginHostProps> = ({
       const guard = bridgeGuardRef.current;
       const sid = sessionIdRef.current;
       if (!guard || !sid) return;
+
+      // Safe UI-only drag forwarding from the sandboxed iframe's non-interactive background.
+      // Strictly bound to event.source, opaque origin 'null', and server-issued sessionId;
+      // does not grant the iframe any host/capability privileges or bypass SandboxBridgeGuard.
+      const rawMsg = event.data as Record<string, unknown> | null;
+      if (
+        event.source === iframeRef.current?.contentWindow &&
+        event.origin === 'null' &&
+        rawMsg &&
+        typeof rawMsg === 'object' &&
+        rawMsg.sessionId === sid &&
+        (rawMsg.type === 'fs-plugin:drag-start' ||
+          rawMsg.type === 'fs-plugin:drag-move' ||
+          rawMsg.type === 'fs-plugin:drag-end')
+      ) {
+        const drag = iframeDragRef.current;
+        if (!standaloneWindow || !window.electronOverlay?.getSelfBounds || !window.electronOverlay?.setSelfBounds) {
+          return;
+        }
+        if (rawMsg.type === 'fs-plugin:drag-end') {
+          drag.requestId += 1;
+          drag.pointerDown = false;
+          drag.dragging = false;
+          drag.startBounds = null;
+          return;
+        }
+        const sx = rawMsg.screenX;
+        const sy = rawMsg.screenY;
+        if (typeof sx !== 'number' || !Number.isFinite(sx) || typeof sy !== 'number' || !Number.isFinite(sy)) {
+          return;
+        }
+        if (rawMsg.type === 'fs-plugin:drag-start') {
+          drag.pointerDown = true;
+          drag.dragging = false;
+          drag.startMouseX = sx;
+          drag.startMouseY = sy;
+          drag.startBounds = null;
+          const reqId = ++drag.requestId;
+          const locked = await window.electronOverlay.getLockPositions?.();
+          if (locked) {
+            if (reqId === drag.requestId) drag.pointerDown = false;
+            return;
+          }
+          const bounds = await window.electronOverlay.getSelfBounds();
+          if (!drag.pointerDown || reqId !== drag.requestId || !bounds) return;
+          drag.startBounds = bounds;
+          drag.dragging = true;
+          return;
+        }
+        if (rawMsg.type === 'fs-plugin:drag-move' && drag.dragging && drag.startBounds) {
+          const totalDx = sx - drag.startMouseX;
+          const totalDy = sy - drag.startMouseY;
+          if (Math.abs(totalDx) + Math.abs(totalDy) < 4) return;
+          void window.electronOverlay.setSelfBounds(
+            {
+              x: Math.round(drag.startBounds.x + totalDx),
+              y: Math.round(drag.startBounds.y + totalDy),
+              width: drag.startBounds.width,
+              height: drag.startBounds.height,
+            },
+            { snap: !rawMsg.altKey && !rawMsg.shiftKey }
+          );
+          return;
+        }
+        return;
+      }
+
       const check = guard.validateEvent(
         event.source,
         iframeRef.current?.contentWindow ?? null,
         event.origin,
         event.data
       );
-      if (!check.ok || !check.message) return;
+      if (!check.ok || !check.message) {
+        const raw = event.data as Record<string, unknown> | null;
+        if (
+          event.source === iframeRef.current?.contentWindow &&
+          event.origin === 'null' &&
+          raw &&
+          typeof raw === 'object' &&
+          raw.type === 'fs-plugin:request' &&
+          raw.sessionId === sid &&
+          typeof raw.requestId === 'string' &&
+          raw.requestId.length > 0 &&
+          raw.requestId.length <= 128
+        ) {
+          postToSandbox({
+            type: 'fs-host:response',
+            requestId: raw.requestId,
+            ok: false,
+            error: check.error || 'Rejected bridge request',
+          });
+        }
+        return;
+      }
 
       const msg = check.message;
       if (msg.type === 'fs-plugin:ready') {
@@ -269,6 +376,7 @@ export const SandboxedPluginHost: React.FC<SandboxedPluginHostProps> = ({
     panelId,
     postToSandbox,
     settings,
+    standaloneWindow,
     teardownBridge,
     theme.accentColor,
     theme.bgColor,
@@ -344,7 +452,7 @@ export const SandboxedPluginHost: React.FC<SandboxedPluginHostProps> = ({
       onContextMenu={onContextMenu}
       onClick={onWindowClick}
       className={`relative flex flex-col rounded-2xl border backdrop-blur-md text-white select-none overflow-hidden ${
-        standaloneWindow ? 'h-full w-full' : 'w-full min-h-[220px]'
+        standaloneWindow ? 'h-screen w-full' : 'w-full min-h-[220px]'
       }`}
       style={{
         backgroundColor: hexToRgba(theme.bgColor, theme.bgOpacity / 100),
@@ -444,7 +552,7 @@ export const SandboxedPluginHost: React.FC<SandboxedPluginHostProps> = ({
         />
       )}
 
-      <div className="flex-1 relative min-h-[180px]">
+      <div className="flex-1 relative min-h-0">
         {permissionDenied ? (
           <div className="m-3 flex items-center gap-2 rounded-lg border border-amber-400/40 bg-amber-500/15 p-3 text-xs text-amber-200">
             <Lock className="h-4 w-4 shrink-0" />
@@ -479,12 +587,14 @@ export const SandboxedPluginHost: React.FC<SandboxedPluginHostProps> = ({
                 },
               });
             }}
-            className="h-full w-full min-h-[180px] border-0 bg-transparent"
+            className="h-full w-full border-0 bg-transparent"
           />
         )}
       </div>
 
-      {standaloneWindow && !isObs && <CornerResizeGrip standaloneWindow={standaloneWindow} />}
+      {standaloneWindow && !isObs && (
+        <CornerResizeGrip standaloneWindow={standaloneWindow} minWidth={160} minHeight={120} />
+      )}
     </div>
   );
 };

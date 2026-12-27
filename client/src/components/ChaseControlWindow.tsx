@@ -54,7 +54,7 @@ function getPenTextColor(pen: string): string {
   const clean = pen.replace(/^PEN\s+/i, '').trim().toUpperCase();
   if (clean === 'D') return 'text-pink-400';
   if (clean === 'C') return 'text-amber-400';
-  if (clean === 'B') return 'text-cyan-400';
+  if (clean === 'B') return 'text-[#f97316]';
   return 'text-red-400';
 }
 
@@ -166,7 +166,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
   }, [apiBase, profileRiderId]);
   const [importingEvent, setImportingEvent] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
-  const { theme, updateTheme, resetTheme } = usePanelTheme(initialFormat ?? 'chasehud', {
+  const { theme, updateTheme, resetTheme, fontScale } = usePanelTheme(initialFormat ?? 'chasehud', {
     bgColor: '#0d0814',
     bgOpacity: 88,
     borderColor: '#ec4899',
@@ -369,6 +369,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
       onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
+        ...(fontScale === 1 ? undefined : { zoom: fontScale }),
         backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
         borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent',
         boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)',
@@ -515,7 +516,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
               ))}
             </div>)}
             <div className="flex items-center gap-1.5 text-[10px] font-mono-tabular">
-              <span className="rounded border border-cyan-400/40 bg-cyan-500/10 px-2 py-0.5 font-bold text-cyan-200">{detectedFormatLabel}</span>
+              <span className="rounded border border-[#ff1f8e]/45 bg-[#ff1f8e]/15 px-2 py-0.5 font-bold text-pink-200">{detectedFormatLabel}</span>
               {!isFocusedPopOut && (<button
                 type="button"
                 onClick={() => handlePopOutFormat(raceFormat)}
@@ -526,10 +527,10 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
                 <span>Pop Out</span>
               </button>)}
 
-              <button type="button" onClick={() => (eventsOpen ? setEventsOpen(false) : void handlePullEvents())} className="cursor-pointer inline-flex items-center gap-1 rounded border border-cyan-400/50 bg-cyan-500/15 px-2 py-0.5 font-black text-cyan-200 hover:bg-cyan-500/25 transition">
-                <Calendar className="h-3 w-3" /><span>{eventsOpen ? 'Hide Events' : 'Pull Events'}</span>
+              <button type="button" onClick={() => (eventsOpen ? setEventsOpen(false) : void handlePullEvents())} className="cursor-pointer inline-flex items-center gap-1 rounded border border-white/20 bg-black/50 px-2 py-0.5 font-bold text-zinc-200 hover:border-[#f97316] hover:text-white transition">
+                <Calendar className="h-3 w-3 text-[#f97316]" /><span>{eventsOpen ? 'Hide Events' : 'Pull Events'}</span>
               </button>
-              <button type="button" onClick={() => void handleImportEventRoster()} disabled={importingEvent} className="cursor-pointer inline-flex items-center gap-1 rounded border border-emerald-400/50 bg-emerald-500/15 px-2 py-0.5 font-black text-emerald-200 hover:bg-emerald-500/25 transition">
+              <button type="button" onClick={() => void handleImportEventRoster()} disabled={importingEvent} className="cursor-pointer inline-flex items-center gap-1 rounded border border-[#f97316]/50 bg-[#f97316]/15 px-2 py-0.5 font-bold text-orange-200 hover:bg-[#f97316]/25 transition">
                 <Plus className="h-3 w-3" /><span>{importingEvent ? 'Pulling...' : `Pull Pen (${roster.length})`}</span>
               </button>
             </div>
@@ -948,6 +949,75 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
               </div>
             </div>
 
+            {/* PACED ENDURANCE CHASE (Mode B) Row */}
+            <div
+              data-testid="paced-chase-controls"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-pink-500/30 bg-[#140d18]/90 px-3 py-2"
+            >
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-bold tracking-wider uppercase text-pink-300">
+                  Paced Endurance:
+                </span>
+                <button
+                  type="button"
+                  data-testid="paced-chase-toggle"
+                  onClick={() =>
+                    void onUpdateConfig({
+                      pacedChaseMode: !config.pacedChaseMode,
+                      ...(config.pacedChaseMode ? { fenceDropped: false } : {}),
+                    })
+                  }
+                  className={`cursor-pointer rounded border px-2.5 py-1 text-[11px] font-mono-tabular font-bold transition ${
+                    config.pacedChaseMode
+                      ? 'border-[#ff1f8e]/70 bg-[#ff1f8e]/20 text-pink-200'
+                      : 'border-zinc-700/80 bg-[#141118] text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {config.pacedChaseMode ? 'PACED ON' : 'PACED OFF'}
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <label className="flex items-center gap-1 text-[10.5px] text-zinc-300">
+                  <span>Fence Drop (km)</span>
+                  <input
+                    type="number"
+                    min={0.5}
+                    max={50}
+                    step={0.5}
+                    data-testid="fence-drop-km-input"
+                    value={config.fenceDropRemainingKm ?? 5}
+                    disabled={!config.pacedChaseMode}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (Number.isFinite(val) && val >= 0.5) {
+                        void onUpdateConfig({ fenceDropRemainingKm: val });
+                      }
+                    }}
+                    className="w-14 rounded border border-zinc-700/80 bg-[#141118] px-1.5 py-0.5 text-right font-mono-tabular text-[11px] text-white disabled:opacity-45"
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  data-testid="fence-dropped-btn"
+                  disabled={!config.pacedChaseMode}
+                  onClick={() =>
+                    void onUpdateConfig({
+                      fenceDropped: !config.fenceDropped,
+                    })
+                  }
+                  className={`cursor-pointer rounded border px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                    config.fenceDropped
+                      ? 'border-[#f97316] bg-[#f97316]/25 text-orange-200'
+                      : 'border-[#ff1f8e]/70 bg-[#ff1f8e]/15 text-pink-200 hover:bg-[#ff1f8e]/25'
+                  }`}
+                >
+                  {config.fenceDropped ? 'Racing (Fence Dropped)' : 'Fence Dropped / Go Racing'}
+                </button>
+              </div>
+            </div>
+
             {/* DEFICIT Row */}
             <div className="flex items-center justify-between rounded-md border border-amber-500/30 bg-[#1b140b]/90 px-3 py-2">
               <div className="flex items-center gap-2 text-xs font-bold tracking-wider uppercase">
@@ -1253,7 +1323,7 @@ export const ChaseControlWindow: React.FC<ChaseControlWindowProps> = ({
                       rider.pen
                     )}`}
                   >
-                    {rider.name}
+                    {rider.name || (rider as { fullName?: string }).fullName || `Rider #${rider.id}`}
                   </button>
 
                   <div className="flex items-center gap-2.5">

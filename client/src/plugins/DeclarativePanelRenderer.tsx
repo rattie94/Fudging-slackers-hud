@@ -461,7 +461,7 @@ export const DeclarativePanelRenderer: React.FC<DeclarativePanelRendererProps> =
       onContextMenu={onContextMenu}
       onClick={onWindowClick}
       className={`relative flex flex-col rounded-2xl border backdrop-blur-md text-white select-none overflow-hidden ${
-        standaloneWindow ? 'h-full w-full' : 'w-full'
+        standaloneWindow ? 'h-screen w-full' : 'w-full'
       }`}
       style={{
         backgroundColor: hexToRgba(theme.bgColor, theme.bgOpacity / 100),
@@ -579,7 +579,9 @@ export const DeclarativePanelRenderer: React.FC<DeclarativePanelRendererProps> =
         )}
       </div>
 
-      {standaloneWindow && !isObs && <CornerResizeGrip standaloneWindow={standaloneWindow} />}
+      {standaloneWindow && !isObs && (
+        <CornerResizeGrip standaloneWindow={standaloneWindow} minWidth={160} minHeight={120} />
+      )}
     </div>
   );
 };

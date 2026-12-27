@@ -4,6 +4,9 @@ import type { ChaseTelemetry, RouteElevationPoint, RouteSegmentInfo } from '../t
 import { ColorPaletteInput, PanelAppearanceBar } from './PanelAppearanceBar';
 import { CornerResizeGrip, useRightClickBar } from './WindowContextMenu';
 import { hexToRgba, isObsBroadcastMode, useGlobalHudPrefs, usePanelTheme } from '../utils/panelTheme';
+import { formatMeters } from '../utils/units';
+import { useWindowRefreshController } from '../utils/refreshManager';
+import { RefreshControlBar } from './RefreshControlBar';
 import { apiFetch } from '../utils/apiClient';
 import {
   buildActiveGhostDisplay,
@@ -16,6 +19,8 @@ import {
   SPRINT_WARNING_OPTIONS_M,
   shouldShowUpcomingSprint,
 } from '../utils/sprintVisibility';
+import { computeElevationPinLayout, type ElevationClusterMember } from '../utils/elevationPinLayout';
+import { computeProportionateAltRange, smoothElevationPoints } from '../utils/elevationSmoothing';
 import { ZWIFT_POWERUPS, ZwiftPowerUpBadge, type ZwiftPowerUpId } from './ZwiftPowerUps';
 import {
   DEFAULT_PIN_SETTINGS,
@@ -36,6 +41,7 @@ export interface ElevationSettings {
   showMaxElevation: boolean;
   showCurrentAltitude: boolean;
   showRouteMaxZoomed: boolean;
+  showProfileOutline: boolean;
   showSegments: boolean;
   showSegmentFinish: boolean;
   showSegmentColorBar: boolean;
@@ -97,6 +103,7 @@ export const DEFAULT_ELEVATION_SETTINGS: ElevationSettings = {
   showMaxElevation: true,
   showCurrentAltitude: false,
   showRouteMaxZoomed: false,
+  showProfileOutline: true,
   showSegments: true,
   showSegmentFinish: true,
   showSegmentColorBar: true,
@@ -179,6 +186,7 @@ interface RouteInfoWindowProps {
   apiBase?: string;
   standaloneWindow?: boolean;
   initialSettingsOpen?: boolean;
+  onWatchRider?: (target: 'auto' | 'self' | number) => void;
   onRefresh?: () => Promise<void>;
   onClose?: () => void;
 }
@@ -235,6 +243,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   apiBase,
   standaloneWindow = false,
   initialSettingsOpen = false,
+  onWatchRider,
   onRefresh,
   onClose,
 }) => {
@@ -260,6 +269,9 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const didInitResizeRef = useRef(false);
   const stripContainerRef = useRef<HTMLDivElement>(null);
   const [measuredStripH, setMeasuredStripH] = useState<number>(() => settings.profileHeightPx || 185);
+  const [measuredStripW, setMeasuredStripW] = useState<number>(() => window.innerWidth || 1200);
+  const [fullPackOverride, setFullPackOverride] = useState(false);
+  const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
   const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(
     settingsOpen || pinsOpen || styleOpen || routePickerOpen || sprintEditorOpen
   );
@@ -268,7 +280,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const isImp = prefs.units === 'imperial';
   const resolvedApiBase = (apiBase || window.location.origin).replace(/\/$/, '');
 
-  const { theme, updateTheme, resetTheme } = usePanelTheme('route', {
+  const { theme, updateTheme, resetTheme, fontScale } = usePanelTheme('route', {
     bgColor: '#120616',
     bgOpacity: 0,
     borderColor: '#ff1f8e',
@@ -288,6 +300,21 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
     }
   };
 
+  const telemetryTsMs =
+    typeof telemetry.timestamp === 'number'
+      ? telemetry.timestamp
+      : telemetry.timestamp
+        ? Date.parse(String(telemetry.timestamp)) || Date.now()
+        : Date.now();
+
+  const refreshCtrl = useWindowRefreshController({
+    windowKey: 'route',
+    dataType: 'telemetry',
+    externalTimestampMs: telemetryTsMs,
+    wsConnected: telemetry.connected,
+    onRefresh: onRefresh ?? (async () => {}),
+  });
+
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
@@ -303,13 +330,16 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   useEffect(() => {
     const el = stripContainerRef.current;
     if (!el) return;
-    const syncH = () => {
-      const next = Math.round(el.getBoundingClientRect().height);
-      if (next >= 80) setMeasuredStripH(next);
+    const syncSize = () => {
+      const rect = el.getBoundingClientRect();
+      const nextH = Math.round(rect.height);
+      const nextW = Math.round(rect.width);
+      if (nextH >= 80) setMeasuredStripH(nextH);
+      if (nextW >= 240) setMeasuredStripW(nextW);
     };
-    syncH();
+    syncSize();
     if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => syncH());
+    const ro = new ResizeObserver(() => syncSize());
     ro.observe(el);
     return () => ro.disconnect();
   }, [standaloneWindow, settingsOpen, pinsOpen, styleOpen, routePickerOpen, sprintEditorOpen, settings.profileHeightPx]);
@@ -467,6 +497,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   let autoZoomActive = false;
 
   const shouldSmartAutoZoom =
+    !fullPackOverride &&
     prefs.autoZoomSegments &&
     !settings.profileZoom &&
     !settings.zoomToNextSegment &&
@@ -475,7 +506,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
   if (
     shouldSmartAutoZoom ||
-    (settings.zoomToNextSegment &&
+    (!fullPackOverride &&
+      settings.zoomToNextSegment &&
       activeTarget &&
       (!settings.onlyWithinApproach || activeTarget.distanceToStartM <= settings.approachMeters))
   ) {
@@ -484,11 +516,11 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       ? riddenKm + Math.max(0, activeTarget!.distanceRemainingM ?? 0) / 1000
       : riddenKm + activeTarget!.distanceToStartM / 1000 + segLenKm;
     const startSeg = Math.max(0, endSeg - segLenKm);
-    const padKm = Math.max(0.08, Math.min(0.22, segLenKm * 0.2));
+    const padKm = Math.max(0.15, Math.min(0.35, segLenKm * 0.35));
     viewStartKm = Math.max(0, Math.min(riddenKm, startSeg) - padKm);
     viewEndKm = Math.min(rawTotalKm, endSeg + padKm);
     autoZoomActive = shouldSmartAutoZoom;
-  } else if (settings.profileZoom) {
+  } else if (!fullPackOverride && settings.profileZoom) {
     if (settings.remainingRouteOnly) {
       viewStartKm = riddenKm;
       viewEndKm = rawTotalKm;
@@ -497,6 +529,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       viewEndKm = Math.min(rawTotalKm, riddenKm + settings.showNextMeters / 1000);
     }
   } else if (
+    !fullPackOverride &&
     settings.afterLastShowFinalKm &&
     !activeTarget &&
     rawTotalKm - riddenKm <= 2
@@ -506,11 +539,12 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   }
 
   const viewSpanKm = Math.max(0.25, viewEndKm - viewStartKm);
-  const interiorPts = pts.filter((p) => p.km > viewStartKm && p.km < viewEndKm);
-  const startAlt = interpolateAlt(pts, viewStartKm);
-  const endAlt = interpolateAlt(pts, viewEndKm);
-  const startGrade = interiorPts[0]?.grade ?? pts[0]?.grade ?? 0;
-  const endGrade = interiorPts[interiorPts.length - 1]?.grade ?? pts[pts.length - 1]?.grade ?? 0;
+  const smoothedPts = useMemo(() => smoothElevationPoints(pts, viewSpanKm), [pts, viewSpanKm]);
+  const interiorPts = smoothedPts.filter((p) => p.km > viewStartKm && p.km < viewEndKm);
+  const startAlt = interpolateAlt(smoothedPts, viewStartKm);
+  const endAlt = interpolateAlt(smoothedPts, viewEndKm);
+  const startGrade = interiorPts[0]?.grade ?? smoothedPts[0]?.grade ?? 0;
+  const endGrade = interiorPts[interiorPts.length - 1]?.grade ?? smoothedPts[smoothedPts.length - 1]?.grade ?? 0;
   const renderPts: RouteElevationPoint[] = [
     { km: viewStartKm, alt: startAlt, grade: startGrade },
     ...interiorPts,
@@ -519,7 +553,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
   const minAlt = Math.min(...renderPts.map((p) => p.alt));
   const rawMaxAlt = Math.max(...renderPts.map((p) => p.alt));
-  const routeMaxAlt = Math.max(...pts.map((p) => p.alt));
+  const routeMaxAlt = Math.max(...smoothedPts.map((p) => p.alt));
   const displayedMaxAlt = settings.showRouteMaxZoomed ? rawMaxAlt : routeMaxAlt;
 
   const isZoomedView =
@@ -529,13 +563,8 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       Boolean(activeTarget) &&
       (!settings.onlyWithinApproach || activeTarget!.distanceToStartM <= settings.approachMeters));
 
-  // Scale Y-axis dynamically without clipping mountain summits:
-  // verticalExaggeration lowers the minimum flat-road Y floor so flat routes look bolder while real climbs stay 100% proportional!
-  const altSpan = Math.max(0, rawMaxAlt - minAlt);
-  const hillBoost = Math.max(0.4, Math.min(3.5, settings.verticalExaggeration || 1.65));
-  const minFloorSpan = isZoomedView ? 120 : 200;
-  const rawScaleRange = Math.max(altSpan, minFloorSpan);
-  const roadAltAtRider = interpolateAlt(pts, riddenKm);
+  const rawScaleRange = computeProportionateAltRange(minAlt, rawMaxAlt, viewSpanKm, isZoomedView);
+  const roadAltAtRider = interpolateAlt(smoothedPts, riddenKm);
   const currentAlt = route.currentAltM ?? roadAltAtRider;
 
   const W = 1200;
@@ -562,11 +591,17 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
   const riderY = toY(roadAltAtRider);
   const lineAheadKm = riddenKm + settings.lineAheadMeters / 1000;
 
-  const visibleSegments = settings.showSegments
-    ? route.segments.filter(
-        (s) => settings.showAllArches || s.lengthM >= settings.minSegmentLength
-      )
-    : [];
+  const visibleSegments = useMemo(() => {
+    if (!settings.showSegments) return [];
+    const seen = new Set<string>();
+    return route.segments.filter((s) => {
+      if (!settings.showAllArches && s.lengthM < settings.minSegmentLength) return false;
+      const key = `${s.slug}:${s.fromKm.toFixed(3)}:${s.toKm.toFixed(3)}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [route.segments, settings.showSegments, settings.showAllArches, settings.minSegmentLength]);
 
   // Build classified rider / group pins along the elevation profile
   const speedMps = Math.max(5, (telemetry.watching.state.speed || 32) / 3.6);
@@ -587,9 +622,14 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
 
   interface RenderedPin {
     id: string;
+    kind?: 'rider' | 'cluster';
     km: number;
     alt: number;
     offsetPx: number;
+    leftPct?: number;
+    isPriority?: boolean;
+    clusterCount?: number;
+    clusterMembers?: ElevationClusterMember[];
     color: string;
     scale: number;
     isMe: boolean;
@@ -601,6 +641,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
     wkg?: number | null;
     activePowerUpId?: ZwiftPowerUpId | null;
     isAttacking?: boolean;
+    isStale?: boolean;
     groupPod?: {
       riders: number;
       gapLabel: string;
@@ -609,6 +650,49 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
     };
     zIndex: number;
   }
+
+  const staggeredLayout = useMemo(() => {
+    if (settings.useGroupsView) {
+      return { pins: [], offViewportAhead: 0, offViewportBehind: 0, totalPoolRiders: 0 };
+    }
+    return computeElevationPinLayout({
+      telemetry,
+      pts,
+      riddenKm,
+      rawTotalKm,
+      viewStartKm,
+      viewEndKm,
+      speedMps,
+      widthPx: Math.max(460, measuredStripW || 1200),
+      heightPx: H,
+      pinSize: pins.pinSize,
+      colorByCategory: pins.colorByCategory,
+      invertXAxis: settings.invertXAxis,
+      teamTags,
+      emphasizeTerms,
+      rosterIds,
+      pins,
+      getCategoryColor,
+      isRobopacerName,
+    });
+  }, [
+    settings.useGroupsView,
+    settings.invertXAxis,
+    telemetry.peloton?.liveRiders,
+    telemetry.peloton?.radarDots,
+    telemetry.nearby,
+    telemetry.roster,
+    telemetry.watching.id,
+    pts,
+    riddenKm,
+    rawTotalKm,
+    viewStartKm,
+    viewEndKm,
+    speedMps,
+    measuredStripW,
+    H,
+    pins,
+  ]);
 
   const renderedPins: RenderedPin[] = [];
 
@@ -642,174 +726,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       });
     }
   } else {
-    // Combine nearby riders + peloton radarDots (deduped) so the full live pack appears on the road!
-    const riderPool = new Map<
-      number,
-      {
-        athleteId: number;
-        fullName: string;
-        pen: string;
-        wkg: number | null;
-        gapSec: number;
-        offsetM: number;
-        avatarUrl?: string | null;
-        activePowerUpId?: ZwiftPowerUpId | null;
-      }
-    >();
-    for (const r of telemetry.nearby ?? []) {
-      if (r.isWatching) continue;
-      const offsetM = r.gapMeters !== undefined ? r.gapMeters : -r.gapSec * speedMps;
-      riderPool.set(r.athleteId, {
-        athleteId: r.athleteId,
-        fullName: r.fullName,
-        pen: r.pen,
-        wkg: r.wkg,
-        gapSec: r.gapSec,
-        offsetM,
-        avatarUrl: r.avatarUrl,
-        activePowerUpId: r.activePowerUp?.id ?? null,
-      });
-    }
-    for (const d of telemetry.peloton?.radarDots ?? []) {
-      if (d.isWatching || riderPool.has(d.athleteId)) continue;
-      const distM = Math.hypot(d.dxM, d.dzM);
-      const offsetM = d.isAhead ? distM : -distM;
-      riderPool.set(d.athleteId, {
-        athleteId: d.athleteId,
-        fullName: d.name,
-        pen: '',
-        wkg: d.wkg,
-        gapSec: d.gapSec,
-        offsetM,
-        avatarUrl: d.avatarUrl,
-        activePowerUpId: null,
-      });
-    }
-
-    const ridersList = Array.from(riderPool.values())
-      .sort((a, b) => Math.abs(a.offsetM) - Math.abs(b.offsetM))
-      .slice(0, 80);
-
-    const candidatePins: Array<RenderedPin & { priority: number; pxX: number }> = [];
-
-    for (const r of ridersList) {
-      const kmPos = riddenKm + r.offsetM / 1000;
-      if (kmPos < viewStartKm - 0.1 || kmPos > viewEndKm + 0.1) continue;
-      const clampedKm = Math.max(viewStartKm, Math.min(viewEndKm, kmPos));
-
-      const lower = r.fullName.toLowerCase();
-      const isTeam = teamTags.length > 0 && teamTags.some((t) => lower.includes(t));
-      const isMarked = rosterIds.has(r.athleteId);
-      const isPacer = isRobopacerName(r.fullName);
-      const isAttacking = Boolean(pins.attackGlow && r.wkg !== null && r.wkg >= 5.0);
-      const hasPu = Boolean(pins.powerUpHalo && r.activePowerUpId);
-      const isEmphasized =
-        pins.emphasizeRiders &&
-        emphasizeTerms.length > 0 &&
-        emphasizeTerms.some((t) => lower.includes(t));
-
-      const shouldShow =
-        (isTeam && pins.showTeamMembers) ||
-        (isMarked && pins.showMarkedRiders) ||
-        (isPacer && pins.showRobopacers) ||
-        isEmphasized ||
-        isAttacking ||
-        hasPu ||
-        pins.showAllRiders;
-      if (!shouldShow) continue;
-
-      let color = '#c084fc';
-      let scale = 0.72;
-      let zIndex = 14;
-      let priority = 1;
-      if (pins.colorByCategory) {
-        color = getCategoryColor(r.pen, r.wkg);
-      } else if (r.wkg !== null && r.wkg >= 4.2) {
-        color = '#ff2e63';
-      } else if (r.wkg !== null && r.wkg >= 3.0) {
-        color = '#38bdf8';
-      }
-      if (isTeam && pins.showTeamMembers) {
-        if (!pins.colorByCategory) color = pins.teamColor;
-        scale = 0.96;
-        zIndex = 26;
-        priority = 5;
-      } else if (isPacer) {
-        if (!pins.colorByCategory) color = '#38bdf8';
-        scale = 0.94;
-        zIndex = 24;
-        priority = 4;
-      } else if (isMarked && pins.showMarkedRiders) {
-        if (!pins.colorByCategory) color = pins.markedColor;
-        scale = 0.88;
-        zIndex = 20;
-        priority = 3;
-      }
-      if (hasPu) {
-        scale = Math.max(scale, 0.92);
-        zIndex = Math.max(zIndex, 27);
-        priority = Math.max(priority, 5);
-      }
-      if (isAttacking) {
-        scale = Math.max(scale, 0.95);
-        zIndex = Math.max(zIndex, 28);
-        priority = Math.max(priority, 5);
-      }
-
-      if (isEmphasized) {
-        scale = 1.02;
-        zIndex = 29;
-        priority = 6;
-      }
-
-      let gapText: string | undefined;
-      if (
-        (isEmphasized && (pins.emphasizeShowDistanceGap || pins.emphasizeShowTimeGap)) ||
-        (isPacer && pins.robopacerShowGap)
-      ) {
-        const parts: string[] = [];
-        if (pins.emphasizeShowDistanceGap || (isPacer && pins.robopacerShowGap)) {
-          parts.push(`${r.offsetM >= 0 ? '+' : ''}${Math.round(r.offsetM)}m`);
-        }
-        if (pins.emphasizeShowTimeGap && r.gapSec !== 0) {
-          parts.push(`${r.gapSec > 0 ? '+' : ''}${r.gapSec}s`);
-        }
-        gapText = parts.join(' ');
-      }
-
-      candidatePins.push({
-        id: String(r.athleteId),
-        km: clampedKm,
-        alt: interpolateAlt(pts, clampedKm),
-        offsetPx: 0,
-        color,
-        scale,
-        isMe: false,
-        isTeam: isTeam && pins.showTeamMembers,
-        isPacer,
-        label: r.fullName,
-        gapText,
-        avatarUrl: r.avatarUrl,
-        wkg: r.wkg,
-        activePowerUpId: r.activePowerUpId,
-        isAttacking,
-        zIndex,
-        priority,
-        pxX: toX(clampedKm),
-      });
-    }
-
-    // Deduplicate only pins on the exact same ~2.5px spot so nearby & spread-out riders ALL show on the road!
-    candidatePins.sort((a, b) => b.priority - a.priority || Math.abs(b.pxX - riderX) - Math.abs(a.pxX - riderX));
-    const occupiedX: number[] = [];
-    for (const cand of candidatePins) {
-      const minSpacingPx = cand.priority >= 4 ? 1.5 : 2.5;
-      const tooClose = occupiedX.some((ox) => Math.abs(ox - cand.pxX) < minSpacingPx);
-      if (tooClose) continue;
-      occupiedX.push(cand.pxX);
-      renderedPins.push(cand);
-      if (renderedPins.length >= 36) break;
-    }
+    renderedPins.push(...staggeredLayout.pins);
   }
 
   if (pins.showMyPin && !settings.useGroupsView && riddenKm >= viewStartKm && riddenKm <= viewEndKm) {
@@ -1046,9 +963,15 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
       }`}
       style={{
         opacity: theme.windowOpacity,
+        ...(fontScale === 1 ? undefined : { zoom: fontScale }),
         backgroundColor: rootBg,
-        border: theme.showBorders ? `1px solid ${theme.borderColor}55` : 'none',
-        boxShadow: useSolidBg ? '0 10px 30px rgba(0, 0, 0, 0.28)' : 'none',
+        border: settings.showProfileOutline
+          ? theme.showBorders
+            ? `1px solid ${theme.borderColor}55`
+            : '1px solid rgba(255, 31, 142, 0.25)'
+          : 'none',
+        outline: 'none',
+        boxShadow: settings.showProfileOutline && useSolidBg ? '0 10px 30px rgba(0, 0, 0, 0.28)' : 'none',
       }}
     >
       {/* Sleek Auto-Hide Hover Titlebar (drag-region ONLY on left title so buttons ALWAYS click cleanly!) */}
@@ -1111,6 +1034,20 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setFullPackOverride((v) => !v)}
+            title="Switch between Segment Auto-Zoom and Full Route Pack View"
+            className={`no-drag cursor-pointer inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-bold transition border ${
+              fullPackOverride
+                ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                : isZoomedView
+                  ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
+                  : 'bg-white/[0.04] border-white/10 text-zinc-300 hover:bg-white/[0.08]'
+            }`}
+          >
+            <span>{fullPackOverride ? 'Full Pack' : isZoomedView ? 'Seg Zoom' : 'Auto Zoom'}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => {
               setSprintEditorOpen((o) => !o);
               setRoutePickerOpen(false);
@@ -1148,16 +1085,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             <span className="max-w-[145px] truncate">{route.routeName}</span>
             <ChevronDown className="h-3 w-3 opacity-75 shrink-0" />
           </button>
-          {onRefresh && (
-            <button
-              type="button"
-              onClick={() => void handleRefresh()}
-              title="Refresh route & elevation"
-              className="no-drag cursor-pointer rounded p-1 text-zinc-300 hover:bg-white/15 hover:text-emerald-300"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-            </button>
-          )}
+          <RefreshControlBar controller={refreshCtrl} dataType="telemetry" compact />
           <button
             type="button"
             onClick={() => {
@@ -1632,17 +1560,18 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             const allowedTagIds = new Set<string>();
             for (const pin of pinsSorted) {
               if (!pin.gapText) continue;
-              const pct = toFrac(pin.km) * 100;
+              const pct = pin.leftPct ?? toFrac(pin.km) * 100;
               if (pin.isMe || !placedTagPcts.some((p) => Math.abs(p - pct) < 6.5)) {
                 placedTagPcts.push(pct);
                 allowedTagIds.add(pin.id);
               }
             }
             return renderedPins.map((p) => {
-            const leftPct = toFrac(p.km) * 100;
+            const leftPct = p.leftPct ?? toFrac(p.km) * 100;
             const py = toY(p.alt);
-            // Position pin tip directly ON TOP of the elevation contour line (H - py)
-            const bottomPx = Math.max(3, H - py);
+            // Clamp marker height within safe map band so top telemetry/segment/grade & bottom finish labels stay unobstructed
+            const rawBottomPx = Math.max(3, H - py) + (p.offsetPx || 0);
+            const bottomPx = Math.max(10, Math.min(Math.max(14, H - 28), rawBottomPx));
             const sizePx = Math.round(25 * pins.pinSize * p.scale);
             const puMeta =
               pins.powerUpHalo && p.activePowerUpId ? ZWIFT_POWERUPS[p.activePowerUpId] : null;
@@ -1653,15 +1582,53 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                   ? pins.pinStyle
                   : pins.otherPinStyle;
             const showTag = Boolean(p.gapText && allowedTagIds.has(p.id));
+            if (p.kind === 'cluster' && p.clusterCount) {
+              const isSelected = selectedClusterId === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedClusterId((cur) => (cur === p.id ? null : p.id));
+                  }}
+                  title={`${p.clusterCount} riders in pack — click to inspect`}
+                  style={{
+                    left: `${leftPct}%`,
+                    bottom: `${bottomPx}px`,
+                    zIndex: isSelected ? 39 : p.zIndex,
+                  }}
+                  className={`pointer-events-auto no-drag cursor-pointer absolute -translate-x-1/2 inline-flex items-center gap-1 rounded-full border h-4 min-w-[16px] px-1 text-[9px] font-mono-tabular font-bold leading-none transition ${
+                    isSelected
+                      ? 'border-pink-400 bg-[#2b0c36]/95 text-white '
+                      : 'border-amber-400/75 bg-[#16081f]/90 text-amber-200 hover:border-pink-400 hover:text-white'
+                  }`}
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-pink-500" />
+                  <span>{p.clusterCount}</span>
+                </button>
+              );
+            }
             return (
               <div
                 key={p.id}
+                onDoubleClick={() => {
+                  const numericId = Number(p.id);
+                  if (!p.isMe && onWatchRider && Number.isInteger(numericId) && numericId > 0) {
+                    onWatchRider(numericId);
+                  }
+                }}
+                title={
+                  p.label
+                    ? `${p.label}${p.wkg !== null && p.wkg !== undefined ? ` · ${p.wkg.toFixed(1)} W/kg` : ''}${p.isStale ? ' (stale)' : ''}`
+                    : undefined
+                }
                 style={{
                   left: `${leftPct}%`,
                   bottom: `${bottomPx}px`,
                   zIndex: p.zIndex,
                 }}
-                className="absolute -translate-x-1/2 flex flex-col items-center"
+                className={`absolute -translate-x-1/2 flex flex-col items-center ${!p.isMe && onWatchRider ? 'pointer-events-auto cursor-pointer' : ''}`}
               >
                 {p.groupPod ? (
                   <GroupPodPin
@@ -1703,6 +1670,14 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                         {p.gapText}
                       </span>
                     )}
+                    {!p.isMe && !p.isPriority ? (
+                      <span
+                        style={{
+                          backgroundColor: puMeta ? puMeta.bgFrom : p.color,
+                        }}
+                        className="block h-2 w-2 rounded-full border border-black/85 shadow-[0_0_2px_rgba(0,0,0,0.85)]"
+                      />
+                    ) : (
                     <PinGlyph
                       styleId={resolvedStyle}
                       color={puMeta ? puMeta.bgFrom : p.color}
@@ -1716,12 +1691,96 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
                       isAttacking={Boolean(p.isAttacking)}
                       glowColor={puMeta ? puMeta.bgFrom : null}
                     />
+                    )}
                   </>
                 )}
               </div>
             );
           });
           })()}
+          {(() => {
+            const selectedCluster = selectedClusterId
+              ? renderedPins.find((p) => p.id === selectedClusterId && p.kind === 'cluster')
+              : null;
+            if (!selectedCluster || !selectedCluster.clusterMembers) return null;
+            const anchorLeft = Math.max(12, Math.min(88, selectedCluster.leftPct ?? toFrac(selectedCluster.km) * 100));
+            return (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{ left: `${anchorLeft}%` }}
+                className="pointer-events-auto no-drag absolute top-1.5 z-40 w-[235px] -translate-x-1/2 rounded-xl border border-pink-500/60 bg-[#14071d]/95 p-2 text-[10px] text-zinc-100 shadow-[0_8px_24px_rgba(0,0,0,0.65)]"
+              >
+                <div className="mb-1.5 flex items-center justify-between border-b border-white/10 pb-1">
+                  <span className="font-extrabold uppercase tracking-wider text-amber-300">
+                    Pack Cluster · {selectedCluster.clusterCount} riders
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedClusterId(null)}
+                    className="cursor-pointer rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+                <div className="max-h-[120px] space-y-1 overflow-y-auto pr-0.5">
+                  {selectedCluster.clusterMembers.map((m) => (
+                    <div
+                      key={m.athleteId}
+                      className="flex items-center justify-between gap-1.5 rounded bg-white/[0.04] px-1.5 py-1"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-semibold text-white">
+                          {m.fullName}
+                          {m.isStale ? <span className="ml-1 text-[9px] text-amber-300">(stale)</span> : null}
+                        </div>
+                        <div className="font-mono-tabular text-[9px] text-zinc-400">
+                          {m.offsetM >= 0 ? `+${Math.round(m.offsetM)}m` : `${Math.round(m.offsetM)}m`}
+                          {m.wkg !== null ? ` · ${m.wkg.toFixed(1)} W/kg` : ''}
+                          {m.powerW > 0 ? ` · ${Math.round(m.powerW)}W` : ''}
+                        </div>
+                      </div>
+                      {onWatchRider && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onWatchRider(m.athleteId);
+                            setSelectedClusterId(null);
+                          }}
+                          className="cursor-pointer shrink-0 rounded border border-pink-500/50 bg-pink-500/15 px-1.5 py-0.5 text-[9px] font-bold text-pink-200 hover:bg-pink-500/30"
+                        >
+                          Watch
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+          {!settings.useGroupsView && isZoomedView && (staggeredLayout.offViewportBehind > 0 || staggeredLayout.offViewportAhead > 0) && (
+            <>
+              {staggeredLayout.offViewportBehind > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setFullPackOverride(true)}
+                  title={`${staggeredLayout.offViewportBehind} live riders behind viewport — click to view full pack`}
+                  className="pointer-events-auto no-drag cursor-pointer absolute bottom-1.5 left-1.5 z-30 rounded-full border border-emerald-400/50 bg-black/75 px-2 py-0.5 text-[9px] font-bold text-emerald-200 hover:bg-emerald-500/20"
+                >
+                  ◀ {staggeredLayout.offViewportBehind} behind
+                </button>
+              )}
+              {staggeredLayout.offViewportAhead > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setFullPackOverride(true)}
+                  title={`${staggeredLayout.offViewportAhead} live riders ahead of viewport — click to view full pack`}
+                  className="pointer-events-auto no-drag cursor-pointer absolute bottom-1.5 right-1.5 z-30 rounded-full border border-amber-400/50 bg-black/75 px-2 py-0.5 text-[9px] font-bold text-amber-200 hover:bg-amber-500/20"
+                >
+                  {staggeredLayout.offViewportAhead} ahead ▶
+                </button>
+              )}
+            </>
+          )}
         </div>
 
         {/* Full-Width SVG Elevation Graph + Crisp Vertical Start/Finish Lines */}
@@ -2063,6 +2122,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             onReset={resetTheme}
             borderLabel="Border"
             accentLabel="Accent"
+            showTopBarToggle={false}
           />
         </div>
       )}
@@ -2571,6 +2631,16 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
             </label>
 
             <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
+              <span className="font-semibold">Show Profile Outline:</span>
+              <input
+                type="checkbox"
+                checked={settings.showProfileOutline}
+                onChange={(e) => update('showProfileOutline', e.target.checked)}
+                className="h-4 w-4 accent-pink-500"
+              />
+            </label>
+
+            <label className="grid grid-cols-[200px_1fr] items-center gap-2 cursor-pointer">
               <span className="font-semibold">Show segments:</span>
               <input
                 type="checkbox"
@@ -2664,7 +2734,7 @@ export const RouteInfoWindow: React.FC<RouteInfoWindowProps> = ({
               >
                 {SPRINT_WARNING_OPTIONS_M.map((m) => (
                   <option key={m} value={m}>
-                    {m >= 1000 ? `${(m / 1000).toFixed(m % 1000 === 0 ? 0 : 1)} km` : `${m} m`}
+                    {formatMeters(m, isImp, { kmDecimals: m % 1000 === 0 ? 0 : 1 })}
                     {m === DEFAULT_SPRINT_WARNING_DISTANCE_M ? ' (Default)' : ''}
                   </option>
                 ))}

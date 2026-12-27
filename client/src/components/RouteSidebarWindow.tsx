@@ -3,6 +3,7 @@ import { Flag, Mountain, Palette, Pin, PinOff, RefreshCw, X } from 'lucide-react
 import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
 import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
+import { formatDistanceKm, formatElevationM } from '../utils/units';
 import {
   getReadableTextShadow,
   hexToRgba,
@@ -13,6 +14,7 @@ import {
 import {
   buildActiveGhostDisplay,
   buildCompletedSegmentViewModel,
+  isPersonalTelemetryAllowed,
   selectActiveGhostEffort,
   shouldTriggerPbCelebration,
 } from '../utils/ghostDisplay';
@@ -68,10 +70,8 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
     }
   };
 
-  const fmtDist = (km: number) =>
-    isImp ? `${(km * 0.621371).toFixed(2)} mi` : `${km.toFixed(2)} km`;
-  const fmtElev = (m: number) =>
-    isImp ? `${Math.round(m * 3.28084)} ft` : `${Math.round(m)} m`;
+  const fmtDist = (km: number) => formatDistanceKm(km, isImp, 2);
+  const fmtElev = (m: number) => formatElevationM(m, isImp);
 
   const w = telemetry.watching;
   const rt = telemetry.route;
@@ -88,17 +88,18 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
   const displayedClimbingM = rt.climbingM > 0 ? rt.climbingM : Math.round(rt.currentAltM ?? 0);
   const displayedRouteElevationM = routeTotalGainM > 0 ? routeTotalGainM : rt.climbingM;
   const nextSeg = rt.nextSprint?.inSegment ? rt.nextSprint : rt.nextClimb?.inSegment ? rt.nextClimb : rt.nextSprint && rt.nextClimb ? (rt.nextSprint.distanceToStartM <= rt.nextClimb.distanceToStartM ? rt.nextSprint : rt.nextClimb) : (rt.nextSprint ?? rt.nextClimb);
+  const allowPersonal = isPersonalTelemetryAllowed(w);
   const activeGhostEffort = useMemo(
-    () => selectActiveGhostEffort(rt.activeEfforts, w?.id, nextSeg?.name ?? null),
-    [rt.activeEfforts, w?.id, nextSeg?.name]
+    () => selectActiveGhostEffort(rt.activeEfforts, w?.id, nextSeg?.name ?? null, allowPersonal),
+    [rt.activeEfforts, w?.id, nextSeg?.name, allowPersonal]
   );
   const activeGhostDisplay = useMemo(
     () => buildActiveGhostDisplay(activeGhostEffort),
     [activeGhostEffort]
   );
   const completedSegmentVm = useMemo(
-    () => buildCompletedSegmentViewModel(rt.lastCompletedSegment, w?.id),
-    [rt.lastCompletedSegment, w?.id]
+    () => buildCompletedSegmentViewModel(rt.lastCompletedSegment, w?.id, allowPersonal),
+    [rt.lastCompletedSegment, w?.id, allowPersonal]
   );
   const lastCelebratedAttemptIdRef = useRef<string | null>(null);
   const [celebratingAttemptId, setCelebratingAttemptId] = useState<string | null>(null);
@@ -309,16 +310,18 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
               <div className="flex justify-between">
                 <span className="text-pink-100/75">Length</span>
                 <span className="font-bold">
-                  {nextSeg.lengthM >= 1000
-                    ? `${(nextSeg.lengthM / 1000).toFixed(2)} km`
-                    : `${Math.round(nextSeg.lengthM)} m`}
+                  {typeof nextSeg.lengthM === 'number' && Number.isFinite(nextSeg.lengthM) && nextSeg.lengthM > 0
+                    ? nextSeg.lengthM >= 1000
+                      ? `${(nextSeg.lengthM / 1000).toFixed(2)} km`
+                      : `${Math.round(nextSeg.lengthM)} m`
+                    : '—'}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-pink-100/75">
                   {nextSeg.inSegment ? 'Remaining' : 'Distance to start'}
                 </span>
-                <span className="font-bold text-emerald-300">
+                <span className="font-bold text-[#f97316]">
                   {nextSeg.inSegment
                     ? `${Math.round(nextSeg.distanceRemainingM ?? 0)} m`
                     : nextSeg.distanceToStartM >= 1000
@@ -371,7 +374,7 @@ export const RouteSidebarWindow: React.FC<RouteSidebarWindowProps> = ({
                 <span
                   className={`font-mono-tabular text-base font-black ${
                     activeGhostDisplay.vm.status === 'AHEAD'
-                      ? 'text-emerald-400'
+                      ? 'text-[#f97316]'
                       : activeGhostDisplay.vm.status === 'BEHIND'
                         ? 'text-orange-400'
                         : 'text-pink-300'

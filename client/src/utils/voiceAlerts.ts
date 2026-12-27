@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { ChaseTelemetry } from '../types';
-import { readGlobalHudPrefs } from './panelTheme';
+import { readGlobalHudPrefs } from './panelTheme.ts';
 
 let sharedAudioCtx: AudioContext | null = null;
 
@@ -84,6 +84,34 @@ export function speakTacticalCallout(text: string) {
   }
 }
 
+export function isStandalonePanelWindow(search?: string): boolean {
+  try {
+    const query =
+      typeof search === 'string'
+        ? search
+        : typeof window !== 'undefined'
+          ? window.location.search
+          : '';
+    return Boolean(new URLSearchParams(query).get('panel'));
+  } catch {
+    return false;
+  }
+}
+
+export function shouldCancelLegacyTacticalSpeech(
+  wasEnabled: boolean,
+  enabled: boolean,
+  isStandalonePanel: boolean
+): boolean {
+  if (isStandalonePanel) return false;
+  return wasEnabled && !enabled;
+}
+
+export function isBannerOnlyPluginAlert(alert: { kind?: string; sourcePluginId?: string } | null | undefined): boolean {
+  if (!alert) return false;
+  return alert.kind === 'plugin_intel' || Boolean(alert.sourcePluginId);
+}
+
 /**
  * Hands-free voice & chime callouts for arches, attacks, splits, TTT rotations, and Chase milestones.
  * Deduplicates announcements so it never spams while riding.
@@ -92,13 +120,19 @@ export function useVoiceTacticalCallouts(telemetry: ChaseTelemetry | null, enabl
   const spokenIdsRef = useRef<Set<string>>(new Set());
   const lastArchKeyRef = useRef<string | null>(null);
   const lastMilestoneRef = useRef<number | null>(null);
+  const wasEnabledRef = useRef<boolean>(false);
 
   useEffect(() => {
+    const wasEnabled = wasEnabledRef.current;
+    wasEnabledRef.current = enabled;
+
     if (!enabled) {
-      try {
-        window.speechSynthesis?.cancel();
-      } catch {
-        // ignore
+      if (shouldCancelLegacyTacticalSpeech(wasEnabled, enabled, isStandalonePanelWindow())) {
+        try {
+          window.speechSynthesis?.cancel();
+        } catch {
+          // ignore
+        }
       }
       if (sharedAudioCtx && sharedAudioCtx.state === 'running') {
         void sharedAudioCtx.suspend().catch(() => {});
@@ -114,6 +148,7 @@ export function useVoiceTacticalCallouts(telemetry: ChaseTelemetry | null, enabl
 
     // 1. Live Tactical Alerts (Attack / Split / TTT Rotate / TTT Drop)
     for (const alert of telemetry.tactical?.activeAlerts ?? []) {
+      if (isBannerOnlyPluginAlert(alert)) continue;
       if (spokenIdsRef.current.has(alert.id)) continue;
       spokenIdsRef.current.add(alert.id);
       if (spokenIdsRef.current.size > 60) {

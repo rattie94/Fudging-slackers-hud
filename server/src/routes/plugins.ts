@@ -78,12 +78,42 @@ export function createPluginsRouter(
   };
 
   const revokeSandboxSessionsForPlugin = (pluginId: string) => {
+    broker.cleanupPluginSquad(pluginId);
+    void broker.cleanupPluginAudio(pluginId);
     for (const [k, v] of sandboxSessions.entries()) {
       if (v.pluginId === pluginId) {
         sandboxSessions.delete(k);
       }
     }
   };
+
+  router.post('/runtime/sandbox/:panelId/cleanup', async (req, res) => {
+    const role = getRequestAuthRole(res);
+    if (!role) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    if (role !== 'host') {
+      res.status(403).json({ error: 'Host authentication required' });
+      return;
+    }
+    const panelId = req.params.panelId;
+    const panel = pluginManager.getActiveRegisteredPanel(panelId);
+    let pluginId = panel?.pluginId ?? null;
+    if (!pluginId && panelId.startsWith('plugin:')) {
+      const parts = panelId.split(':');
+      if (parts.length >= 3 && parts[1]) pluginId = parts[1];
+    }
+    for (const [k, v] of sandboxSessions.entries()) {
+      if (v.panelId === panelId || (pluginId && v.pluginId === pluginId)) {
+        sandboxSessions.delete(k);
+      }
+    }
+    if (pluginId) {
+      await broker.cleanupPluginAudio(pluginId);
+    }
+    res.json({ ok: true, cleanedPluginId: pluginId });
+  });
 
   pluginManager.setOnDependentBlocked((dependentId) => {
     broker.notifyPermissionRevoked(dependentId);
@@ -260,6 +290,67 @@ export function createPluginsRouter(
           res.json({ ok: true, result: telemetry });
           return;
         }
+        case 'telemetry:pen_entrants': {
+          const subgroupId =
+            typeof payload.subgroupId === 'number' && Number.isInteger(payload.subgroupId) && payload.subgroupId > 0
+              ? payload.subgroupId
+              : undefined;
+          const result = broker.getPenEntrantsSummary(ctx, { subgroupId });
+          res.json({ ok: true, result });
+          return;
+        }
+        case 'telemetry:groups': {
+          const result = broker.getGroupsSnapshot(ctx);
+          res.json({ ok: true, result });
+          return;
+        }
+        case 'telemetry:race_history': {
+          const limit =
+            typeof payload.limit === 'number' && Number.isFinite(payload.limit)
+              ? Math.floor(payload.limit)
+              : undefined;
+          const result = broker.getRaceHistorySummary(ctx, { limit });
+          res.json({ ok: true, result });
+          return;
+        }
+        case 'telemetry:intelligence': {
+          const followedRiderId =
+            typeof payload.followedRiderId === 'number' &&
+            Number.isInteger(payload.followedRiderId) &&
+            payload.followedRiderId > 0
+              ? payload.followedRiderId
+              : null;
+          const watchlistIds = Array.isArray(payload.watchlistIds)
+            ? payload.watchlistIds.filter(
+                (id): id is number => typeof id === 'number' && Number.isInteger(id) && id > 0
+              )
+            : [];
+          const result = broker.getRaceIntelligenceSnapshot(ctx, {
+            followedRiderId,
+            watchlistIds,
+          });
+          res.json({ ok: true, result });
+          return;
+        }
+        case 'intelligence:setLadder': {
+          const result = broker.setRaceIntelligenceLadder(ctx, {
+            format:
+              payload.format === 'json' || payload.format === 'csv' || payload.format === 'clear'
+                ? payload.format
+                : undefined,
+            raw: typeof payload.raw === 'string' ? payload.raw : undefined,
+            standings:
+              payload.standings === null
+                ? null
+                : payload.standings && typeof payload.standings === 'object'
+                  ? (payload.standings as never)
+                  : undefined,
+            meta:
+              payload.meta && typeof payload.meta === 'object' ? (payload.meta as never) : undefined,
+          });
+          res.json({ ok: true, result });
+          return;
+        }
         case 'storage:get': {
           const key = typeof payload.key === 'string' ? payload.key : '';
           const value = broker.getStorageItem(ctx, key);
@@ -294,7 +385,55 @@ export function createPluginsRouter(
                 : payload.level === 'error'
                   ? 'danger'
                   : 'info';
-          const result = broker.emitAlert(ctx, { title, detail, severity });
+          const priority =
+            payload.priority === 'CRITICAL' ||
+            payload.priority === 'HIGH' ||
+            payload.priority === 'MEDIUM' ||
+            payload.priority === 'LOW'
+              ? payload.priority
+              : undefined;
+          const result = broker.emitAlert(ctx, {
+            title,
+            detail,
+            severity,
+            ...(priority ? { priority } : {}),
+            ...(typeof payload.category === 'string' ? { category: payload.category } : {}),
+            ...(typeof payload.riderName === 'string' ? { riderName: payload.riderName } : {}),
+            ...(typeof payload.confidence === 'number' ? { confidence: payload.confidence } : {}),
+            ...(typeof payload.ttlMs === 'number' ? { ttlMs: payload.ttlMs } : {}),
+            ...(typeof payload.dedupKey === 'string' ? { dedupKey: payload.dedupKey } : {}),
+          });
+          res.json({ ok: true, result });
+          return;
+        }
+        case 'squad:get': {
+          const result = broker.getSquadSnapshot(ctx);
+          res.json({ ok: true, result });
+          return;
+        }
+        case 'squad:generateCode': {
+          const result = broker.generateSquadRoomCode(ctx);
+          res.json({ ok: true, result });
+          return;
+        }
+        case 'squad:join': {
+          const roomCode = typeof payload.roomCode === 'string' ? payload.roomCode : '';
+          const role =
+            payload.role === 'target' || payload.role === 'chaser' || payload.role === 'observer'
+              ? payload.role
+              : 'squad';
+          const result = broker.joinSquadRoom(ctx, { roomCode, role });
+          res.json({ ok: true, result });
+          return;
+        }
+        case 'squad:leave': {
+          const result = broker.leaveSquadRoom(ctx);
+          res.json({ ok: true, result });
+          return;
+        }
+        case 'squad:callout': {
+          const callout = typeof payload.callout === 'string' ? payload.callout : '';
+          const result = broker.publishSquadCallout(ctx, callout);
           res.json({ ok: true, result });
           return;
         }
@@ -302,6 +441,45 @@ export function createPluginsRouter(
           const url = typeof payload.url === 'string' ? payload.url : '';
           const method = payload.method === 'HEAD' ? 'HEAD' : 'GET';
           const result = await broker.proxyFetch(ctx, url, { method });
+          res.json({ ok: true, result });
+          return;
+        }
+        case 'audio:getCapabilities': {
+          const result = await broker.getAudioCapabilities(ctx);
+          res.json({ ok: true, result });
+          return;
+        }
+        case 'audio:duck': {
+          const result = await broker.duckAudio(ctx, {
+            announcementId: typeof payload.announcementId === 'string' ? payload.announcementId : '',
+            priority: payload.priority === 'critical' ? 'critical' : 'normal',
+            mode: (typeof payload.mode === 'string' ? payload.mode : 'MUSIC_CONTINUES') as never,
+            duckAmountPct: typeof payload.duckAmountPct === 'number' ? payload.duckAmountPct : 0,
+            fadeDownMs: typeof payload.fadeDownMs === 'number' ? payload.fadeDownMs : undefined,
+            fadeUpMs: typeof payload.fadeUpMs === 'number' ? payload.fadeUpMs : undefined,
+          });
+          res.json({ ok: true, result });
+          return;
+        }
+        case 'audio:restore': {
+          const result = await broker.restoreAudio(ctx, {
+            announcementId: typeof payload.announcementId === 'string' ? payload.announcementId : undefined,
+            fadeUpMs: typeof payload.fadeUpMs === 'number' ? payload.fadeUpMs : undefined,
+            force: typeof payload.force === 'boolean' ? payload.force : undefined,
+          });
+          res.json({ ok: true, result });
+          return;
+        }
+        case 'audio:mediaPlayPause': {
+          const action =
+            payload.action === 'pause' || payload.action === 'resume' || payload.action === 'toggle'
+              ? payload.action
+              : 'toggle';
+          const result = await broker.mediaPlayPause(ctx, {
+            action,
+            explicitUserAction: payload.explicitUserAction === true,
+            mode: typeof payload.mode === 'string' ? (payload.mode as never) : undefined,
+          });
           res.json({ ok: true, result });
           return;
         }

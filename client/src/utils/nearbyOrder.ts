@@ -74,3 +74,65 @@ export function splitPelotonRadarOrder(
   ahead.reverse();
   return { ahead, behind };
 }
+
+export const PELOTON_ROW_HEIGHT_PX = 22;
+
+export interface PelotonRowLayoutMetrics {
+  columns: 1 | 2 | 3;
+  paneWidthPx: number;
+  visibleRowsPerCol: number;
+  visibleCapacity: number;
+  showSpeedCol: boolean;
+  showHrCol: boolean;
+}
+
+export function computePelotonRowLayoutMetrics(params: {
+  widthPx: number;
+  heightPx: number;
+}): PelotonRowLayoutMetrics {
+  const safeW = Number.isFinite(params.widthPx) ? Math.max(240, params.widthPx) : 940;
+  const safeH = Number.isFinite(params.heightPx) ? Math.max(80, params.heightPx) : 128;
+  const columns: 1 | 2 | 3 = safeW >= 1280 ? 3 : safeW >= 640 ? 2 : 1;
+  const paneWidthPx = Math.floor(safeW / columns);
+  const visibleRowsPerCol = Math.max(2, Math.floor((safeH - 28) / PELOTON_ROW_HEIGHT_PX));
+  return {
+    columns,
+    paneWidthPx,
+    visibleRowsPerCol,
+    visibleCapacity: columns * visibleRowsPerCol,
+    showSpeedCol: paneWidthPx >= 285,
+    showHrCol: paneWidthPx >= 340,
+  };
+}
+
+export const PELOTON_RIDER_CARD_WIDTH = 74;
+export const PELOTON_RIDER_CARD_GAP = 1;
+export const PELOTON_STRIP_CENTER_RESERVE_PX = 12 + 4 + PELOTON_RIDER_CARD_WIDTH; // px-1.5 + dividers + center cell
+export const PELOTON_EXTRA_BADGE_RESERVE_PX = 24;
+
+export function computePelotonVisibleSideCapacity(params: {
+  stripWidthPx: number;
+  totalSideRiders: number;
+  limitMode?: 'auto' | 'manual';
+  manualLimit?: number;
+}): number {
+  const safeWidth = Number.isFinite(params.stripWidthPx) ? Math.max(0, params.stripWidthPx) : 0;
+  const sideWidth = Math.max(0, (safeWidth - PELOTON_STRIP_CENTER_RESERVE_PX) / 2);
+  const step = PELOTON_RIDER_CARD_WIDTH + PELOTON_RIDER_CARD_GAP;
+  const maxWithoutBadge = Math.max(1, Math.floor((sideWidth + PELOTON_RIDER_CARD_GAP) / step));
+  const maxWithBadge = Math.max(
+    1,
+    Math.floor((sideWidth - PELOTON_EXTRA_BADGE_RESERVE_PX + PELOTON_RIDER_CARD_GAP) / step)
+  );
+  const autoCapacity =
+    params.totalSideRiders > maxWithoutBadge ? maxWithBadge : maxWithoutBadge;
+  if (
+    params.limitMode === 'manual' &&
+    typeof params.manualLimit === 'number' &&
+    Number.isFinite(params.manualLimit) &&
+    params.manualLimit >= 1
+  ) {
+    return Math.max(1, Math.min(Math.round(params.manualLimit), autoCapacity));
+  }
+  return autoCapacity;
+}

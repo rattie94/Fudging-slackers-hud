@@ -1,26 +1,20 @@
-export const MAX_BRIDGE_MESSAGE_BYTES = 64 * 1024;
-export const MAX_BRIDGE_MESSAGES_PER_SEC = 20;
+import {
+  MAX_BRIDGE_MESSAGE_BYTES,
+  MAX_BRIDGE_MESSAGES_PER_SEC,
+  SANDBOX_BRIDGE_CAPABILITIES,
+  type SandboxBridgeCapability,
+  type SandboxBridgeInboundMessage,
+  type SandboxInboundMessageType,
+} from '../../../shared/sandboxedPanel.ts';
 
-export type SandboxBridgeCapability =
-  | 'telemetry:get'
-  | 'storage:get'
-  | 'storage:set'
-  | 'storage:delete'
-  | 'alert:emit'
-  | 'network:fetch';
-
-export type SandboxInboundMessageType =
-  | 'fs-plugin:ready'
-  | 'fs-plugin:ping'
-  | 'fs-plugin:request';
-
-export interface SandboxBridgeInboundMessage {
-  type: SandboxInboundMessageType;
-  sessionId: string;
-  requestId?: string;
-  capability?: SandboxBridgeCapability;
-  payload?: Record<string, unknown>;
-}
+export {
+  MAX_BRIDGE_MESSAGE_BYTES,
+  MAX_BRIDGE_MESSAGES_PER_SEC,
+  SANDBOX_BRIDGE_CAPABILITIES,
+  type SandboxBridgeCapability,
+  type SandboxBridgeInboundMessage,
+  type SandboxInboundMessageType,
+};
 
 export interface SandboxBridgeValidationResult {
   ok: boolean;
@@ -33,14 +27,7 @@ const VALID_INBOUND_TYPES = new Set<string>([
   'fs-plugin:ping',
   'fs-plugin:request',
 ]);
-const VALID_CAPABILITIES = new Set<string>([
-  'telemetry:get',
-  'storage:get',
-  'storage:set',
-  'storage:delete',
-  'alert:emit',
-  'network:fetch',
-]);
+const VALID_CAPABILITIES = new Set<string>(SANDBOX_BRIDGE_CAPABILITIES);
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function hasForbiddenKeys(obj: unknown, depth = 0): boolean {

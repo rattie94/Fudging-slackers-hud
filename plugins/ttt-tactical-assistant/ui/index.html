@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TTT Tactical Assistant</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <!-- Team Overview -->
+      <section class="card">
+        <div class="header-row">
+          <div class="brand">
+            <span class="brand-dot"></span>
+            <div>
+              <div id="teamName" class="team-title">TTT Squad</div>
+              <div id="teamMeta" class="sub-meta tabular">AUTO MODE · SCORING #4</div>
+            </div>
+          </div>
+          <div class="header-actions">
+            <span id="overallBadge" class="badge badge-wait">WAITING</span>
+            <span id="tttRefreshStatus" class="badge badge-wait tabular" title="Last updated">--:--:--</span>
+            <button id="tttRefreshNowBtn" type="button" class="btn" title="Refresh Now">↻</button>
+            <button id="tttAutoRefreshBtn" type="button" class="btn" title="Toggle Auto-Refresh">Auto: ON</button>
+            <select id="tttRefreshInterval" class="select" aria-label="Refresh interval" style="width:auto;padding:2px 4px;font-size:11px">
+              <option value="2000">2s</option>
+              <option value="5000">5s</option>
+              <option value="15000">15s</option>
+              <option value="30000">30s</option>
+              <option value="60000">60s</option>
+              <option value="0">Manual</option>
+            </select>
+            <button id="voiceQuickBtn" type="button" class="btn">Voice: OFF</button>
+            <button id="silenceBtn" type="button" class="btn hidden">Silence</button>
+            <button id="toggleCfgBtn" type="button" class="btn">Team</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid tabular">
+          <div class="kpi-box">
+            <div class="kpi-label">Active</div>
+            <div id="kpiRiders" class="kpi-val">0/4</div>
+          </div>
+          <div class="kpi-box">
+            <div class="kpi-label">Speed</div>
+            <div id="kpiSpeed" class="kpi-val">--</div>
+          </div>
+          <div class="kpi-box">
+            <div class="kpi-label">Avg Power</div>
+            <div id="kpiPower" class="kpi-val orange">--</div>
+          </div>
+          <div class="kpi-box">
+            <div class="kpi-label">Team W/kg</div>
+            <div id="kpiWkg" class="kpi-val pink">--</div>
+          </div>
+        </div>
+
+        <!-- Collapsible Universal Team Config -->
+        <div id="cfgPanel" class="config-grid hidden">
+          <label class="field">
+            Team Name
+            <input id="cfgTeamName" class="input" type="text" maxlength="48" />
+          </label>
+          <label class="field">
+            Target Size
+            <input id="cfgTeamSize" class="input" type="number" min="1" max="12" />
+          </label>
+          <label class="field">
+            Matching Mode
+            <select id="cfgMode" class="select">
+              <option value="auto">Auto-Pack (Inferred)</option>
+              <option value="roster">Roster (Confirmed)</option>
+              <option value="tag">Tag Filter</option>
+            </select>
+          </label>
+          <label class="field">
+            Scoring Wheel
+            <input id="cfgScoring" class="input" type="number" min="1" max="12" />
+          </label>
+          <label class="field">
+            Target W/kg
+            <input id="cfgWkg" class="input" type="number" step="0.1" min="1" max="8" />
+          </label>
+          <label class="field">
+            Alert Cooldown (s)
+            <input id="cfgCooldown" class="input" type="number" min="5" max="120" />
+          </label>
+          <label id="cfgTagWrap" class="field full hidden">
+            Team / Club Tag
+            <input id="cfgTag" class="input" type="text" placeholder="[TEAM]" />
+          </label>
+          <label id="cfgRosterWrap" class="field full hidden">
+            Roster (Names or Zwift IDs, comma-separated)
+            <input id="cfgRoster" class="input" type="text" placeholder="Alice, Bob, 1518280" />
+          </label>
+          <div class="field full">
+            <button id="cfgAlertsBtn" type="button" class="btn">Alerts: ON</button>
+          </div>
+          <div class="field full voice-sep">
+            <span>Voice Callouts (Plugin Settings · OS Speech Voices)</span>
+          </div>
+          <label class="field">
+            OS Voice (Host System)
+            <select id="cfgVoiceName" class="select">
+              <option value="">System Default</option>
+            </select>
+          </label>
+          <label class="field">
+            Voice Cooldown (s)
+            <input id="cfgVoiceCooldown" class="input" type="number" min="5" max="60" />
+          </label>
+          <label class="field">
+            Speech Rate (0.7–1.6)
+            <input id="cfgVoiceRate" class="input" type="number" step="0.1" min="0.7" max="1.6" />
+          </label>
+          <label class="field">
+            Volume (0–100%)
+            <input id="cfgVoiceVolume" class="input" type="number" step="10" min="0" max="100" />
+          </label>
+          <div class="field full voice-cats">
+            <button type="button" class="btn vcat-btn" data-cat="pull">Pull</button>
+            <button type="button" class="btn vcat-btn" data-cat="rotation">Rotate</button>
+            <button type="button" class="btn vcat-btn" data-cat="gap">Gap</button>
+            <button type="button" class="btn vcat-btn" data-cat="dropped">Drop</button>
+            <button type="button" class="btn vcat-btn" data-cat="tactical">Tactical</button>
+            <button type="button" class="btn vcat-btn" data-cat="event">Event</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Compact Event Context (Phase 6D.3A) -->
+      <section id="eventCard" class="card event-card">
+        <div class="header-row">
+          <div class="min-w-0">
+            <div id="evTitle" class="ev-title">No active Zwift event</div>
+            <div id="evMeta" class="sub-meta tabular">Select an event in Race Overview</div>
+          </div>
+          <div class="header-actions">
+            <span id="evBadge" class="badge badge-wait">NO EVENT</span>
+            <select id="evPenSelect" class="select ev-pen-select hidden" aria-label="Event Pen"></select>
+          </div>
+        </div>
+        <div id="evWarn" class="ev-warn hidden"></div>
+      </section>
+
+      <!-- Tactical Intelligence -->
+      <section id="tacticalCard" class="card tactical-card tone-muted">
+        <div class="tactical-head">
+          <div id="tacHeadline" class="tactical-title">AWAITING TELEMETRY</div>
+          <span id="tacConf" class="conf-pill tabular">LOW CONF</span>
+        </div>
+        <div id="tacReason" class="tactical-reason">Waiting for live rider telemetry from host.</div>
+        <div class="tactical-action">
+          <span id="tacAction">Action: Connect Zwift telemetry</span>
+          <span id="tacTarget" class="tabular">Tgt 4.0 W/kg</span>
+        </div>
+      </section>
+
+      <!-- Paceline Intelligence -->
+      <section class="card">
+        <div class="section-head">
+          <span>Paceline Intelligence</span>
+          <span id="pullTimer" class="tabular">Pull #1 · 0s / 45s</span>
+        </div>
+        <div class="progress-track">
+          <div id="pullBar" class="progress-fill" style="width: 0%"></div>
+        </div>
+        <div class="paceline-meta tabular">
+          <div class="kpi-box">
+            <div class="kpi-label">Cohesion</div>
+            <div id="metaCohesion" class="kpi-val">--</div>
+          </div>
+          <div class="kpi-box">
+            <div class="kpi-label">W/kg Spread</div>
+            <div id="metaSpread" class="kpi-val">--</div>
+          </div>
+          <div class="kpi-box">
+            <div class="kpi-label">Next Up</div>
+            <div id="metaNext" class="kpi-val">--</div>
+          </div>
+        </div>
+        <div class="controls-row">
+          <div class="preset-group">
+            <button type="button" class="btn preset-btn" data-sec="30">30s</button>
+            <button type="button" class="btn preset-btn" data-sec="45">45s</button>
+            <button type="button" class="btn preset-btn" data-sec="60">60s</button>
+            <button type="button" class="btn preset-btn" data-sec="90">90s</button>
+          </div>
+          <button id="rotateBtn" type="button" class="btn btn-accent">Rotate Front</button>
+        </div>
+      </section>
+
+      <!-- Rider Leaderboard -->
+      <section class="card">
+        <div class="section-head">
+          <span id="lbTitle">Rider Leaderboard (0)</span>
+          <span>Power · Gap · Trend</span>
+        </div>
+        <div id="riderList" class="rider-list"></div>
+      </section>
+
+      <!-- Direct Connect (Phase 6D.3C.2) -->
+      <section id="dcCard" class="card dc-card">
+        <div class="header-row">
+          <div class="min-w-0">
+            <div class="dc-title-row">
+              <span class="dc-title">Direct Connect</span>
+              <span id="dcRoomBadge" class="dc-room-code hidden">---</span>
+              <button id="dcCopyBtn" type="button" class="btn hidden" title="Copy room code">Copy</button>
+            </div>
+            <div id="dcMeta" class="sub-meta tabular">Disconnected · 0 peers</div>
+          </div>
+          <div class="header-actions">
+            <span id="dcBadge" class="badge badge-wait">OFFLINE</span>
+            <button id="dcToggleBtn" type="button" class="btn">Room</button>
+          </div>
+        </div>
+
+        <div id="dcNotice" class="dc-notice hidden"></div>
+        <div id="dcError" class="dc-error hidden"></div>
+
+        <div id="dcPanel" class="dc-panel">
+          <div class="dc-controls">
+            <input id="dcRoomInput" class="input dc-room-input" type="text" maxlength="24" placeholder="TTT-XXXX-XXXX" aria-label="Room Code" />
+            <button id="dcGenBtn" type="button" class="btn">Gen</button>
+            <select id="dcRoleSelect" class="select dc-role-select" aria-label="Local Role">
+              <option value="target">Target</option>
+              <option value="chaser">Chaser</option>
+            </select>
+            <button id="dcJoinBtn" type="button" class="btn btn-accent">Connect</button>
+            <button id="dcLeaveBtn" type="button" class="btn hidden">Leave</button>
+          </div>
+
+          <div id="dcCalloutRow" class="dc-callout-row hidden">
+            <input id="dcCalloutInput" class="input dc-callout-input" type="text" maxlength="60" placeholder="Team callout (e.g. ROTATE, HOLD PACE)" aria-label="Team Callout" />
+            <button id="dcSendCalloutBtn" type="button" class="btn">Send</button>
+            <button id="dcSyncBtn" type="button" class="btn" title="Broadcast compact TTT_SYNC">Sync</button>
+          </div>
+
+          <div id="dcPeersWrap" class="dc-peers-wrap hidden">
+            <div class="section-head dc-subhead">
+              <span id="dcPeersTitle">Connected Riders (0)</span>
+              <span>Peer Telemetry · Reported Gap</span>
+            </div>
+            <div id="dcPeerList" class="dc-peer-list"></div>
+          </div>
+
+          <div id="dcFeedWrap" class="dc-feed-wrap hidden">
+            <div class="section-head dc-subhead">
+              <span>Team Callouts</span>
+              <span>Latest</span>
+            </div>
+            <div id="dcCalloutFeed" class="dc-callout-feed"></div>
+          </div>
+        </div>
+      </section>
+
+      <div id="statusFoot" class="footnote">TTT Tactical Assistant v1.4.0 · Connecting to sandbox bridge...</div>
+    </div>
+
+    <script src="./engine.js"></script>
+    <script src="./voice.js"></script>
+    <script src="./directConnect.js"></script>
+    <script src="./app.js"></script>
+  </body>
+</html>

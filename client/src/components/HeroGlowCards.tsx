@@ -1,6 +1,9 @@
 import React from 'react';
+import { useGlobalHudPrefs } from '../utils/panelTheme';
+import { formatSpeedKmh } from '../utils/units';
 
 interface HeroGlowCardsProps {
+  gapTitle?: string;
   gapDisplay: string;
   timerDisplay: string;
   timerTitle?: string;
@@ -12,10 +15,11 @@ interface HeroGlowCardsProps {
   textColor?: string;
   isCaught?: boolean;
   isElectron?: boolean;
-  powerCard?: { watts: number; wkg: string | null; deltaW: number | null; reqSpeedKmh: number };
+  powerCard?: { watts: number; wkg: string | null; deltaW: number | null; reqSpeedKmh: number; catchLabel?: string };
 }
 
 export const HeroGlowCards: React.FC<HeroGlowCardsProps> = ({
+  gapTitle = 'CHASE GAP',
   gapDisplay,
   timerDisplay,
   timerTitle = 'CHASE TIMER',
@@ -29,6 +33,8 @@ export const HeroGlowCards: React.FC<HeroGlowCardsProps> = ({
   isElectron = false,
   powerCard,
 }) => {
+  const { prefs } = useGlobalHudPrefs();
+  const isImp = prefs.units === 'imperial';
   const scale = Math.max(0.6, Math.min(1.3, scalePct / 100));
   const heightPx = Math.round(92 * scale);
   const titleSize = Math.round(13 * scale);
@@ -85,7 +91,7 @@ export const HeroGlowCards: React.FC<HeroGlowCardsProps> = ({
                 : `0 0 12px ${leftStroke}80`,
             }}
           >
-            CHASE GAP
+            {gapTitle}
           </div>
           <div
             className="font-mono-tabular font-bold leading-tight mt-0.5 whitespace-nowrap"
@@ -130,7 +136,7 @@ export const HeroGlowCards: React.FC<HeroGlowCardsProps> = ({
                     : leftStroke,
               }}
             >
-              CATCH @ -1KM
+              {powerCard.catchLabel || 'CATCH @ -1KM'}
             </div>
             <div
               className="font-mono-tabular font-black leading-tight whitespace-nowrap"
@@ -164,7 +170,7 @@ export const HeroGlowCards: React.FC<HeroGlowCardsProps> = ({
                 ? powerCard.deltaW <= 0
                   ? `ON PACE (-${Math.abs(powerCard.deltaW)}W)`
                   : `PUSH +${powerCard.deltaW}W`
-                : `${powerCard.reqSpeedKmh.toFixed(1)} KM/H`}
+                : formatSpeedKmh(powerCard.reqSpeedKmh, isImp, 1).toUpperCase()}
             </div>
           </div>
         ) : (

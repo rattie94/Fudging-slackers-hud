@@ -424,11 +424,17 @@ test('Phase 4B.3 permission descriptions, row state, and updatePluginPermissions
     'telemetry:nearby',
     'telemetry:route',
     'telemetry:segments',
+    'telemetry:event',
+    'telemetry:pen_entrants',
+    'telemetry:groups',
+    'telemetry:race_history',
+    'squad:sync',
     'storage:plugin',
     'alerts:emit',
     'network:fetch',
     'ws:subscribe',
     'hardware:desktop',
+    'audio:control',
   ];
   assert.deepEqual(Object.keys(PERMISSION_DESCRIPTIONS).sort(), [...allSupported].sort());
   for (const perm of allSupported) {
@@ -998,4 +1004,168 @@ test('SettingsHubWindow preserves v1 MODS tab alongside host-only v2 PLUGINS tab
   assert.match(src, /\{tab === 'mods' && \(/);
   assert.match(src, /canManagePlugins \? \[\{\s*id:\s*'plugins' as const,\s*label:\s*'PLUGINS'\s*\}\] : \[\]/);
   assert.match(src, /\{tab === 'plugins' && canManagePlugins && \(/);
+});
+
+
+test('Phase 6E.5B dynamic plugin panel discovery, opening, defaults, lifecycle, and legacy TTT hiding', async () => {
+  const {
+    buildRuntimePluginPanelId,
+    fetchActiveRuntimePanels,
+    openRuntimePluginPanel,
+  } = await import('../src/utils/pluginManagerClient.ts');
+
+  // 1. Safe panel ID construction (rejects untrusted/traversal/arbitrary IDs)
+  assert.equal(
+    buildRuntimePluginPanelId('org.fshud.ttt-tactical-assistant', 'ttt-tactical-assistant'),
+    'plugin:org.fshud.ttt-tactical-assistant:ttt-tactical-assistant'
+  );
+  assert.equal(buildRuntimePluginPanelId('../evil', 'panel'), null);
+  assert.equal(buildRuntimePluginPanelId('org.fshud.demo', 'bad/slug'), null);
+  assert.equal(buildRuntimePluginPanelId('', 'panel'), null);
+
+  // 2. Runtime panel discovery
+  const activeRes = await fetchActiveRuntimePanels('http://localhost:1080', async (url) => {
+    assert.match(url, /\/api\/plugins\/runtime\/panels$/);
+    return new Response(
+      JSON.stringify({
+        panels: [
+          {
+            id: 'plugin:org.fshud.ttt-tactical-assistant:ttt-tactical-assistant',
+            pluginId: 'org.fshud.ttt-tactical-assistant',
+            panelSlug: 'ttt-tactical-assistant',
+            tier: 'sandboxed-ui',
+            title: 'TTT Tactical Assistant',
+            dockLabel: 'TTT Tactical',
+            category: 'Team',
+          },
+        ],
+      }),
+      { status: 200 }
+    );
+  });
+  assert.equal(activeRes.ok, true);
+  assert.equal(activeRes.panels.length, 1);
+  assert.equal(activeRes.panels[0].dockLabel, 'TTT Tactical');
+
+  // 3. Opening from Electron & web mode + failure handling
+  let openedId = '';
+  const elOk = await openRuntimePluginPanel({
+    pluginId: 'org.fshud.ttt-tactical-assistant',
+    panelSlug: 'ttt-tactical-assistant',
+    isElectron: true,
+    electronOverlay: {
+      openPanel: async (id) => {
+        openedId = id;
+        return true;
+      },
+    },
+  });
+  assert.equal(elOk.ok, true);
+  assert.equal(openedId, 'plugin:org.fshud.ttt-tactical-assistant:ttt-tactical-assistant');
+
+  const elFalse = await openRuntimePluginPanel({
+    pluginId: 'org.fshud.ttt-tactical-assistant',
+    panelSlug: 'ttt-tactical-assistant',
+    isElectron: true,
+    electronOverlay: { openPanel: async () => false },
+  });
+  assert.equal(elFalse.ok, false);
+  assert.match(elFalse.errorMessage || '', /enabled and registered/);
+
+  const elThrow = await openRuntimePluginPanel({
+    pluginId: 'org.fshud.ttt-tactical-assistant',
+    panelSlug: 'ttt-tactical-assistant',
+    isElectron: true,
+    electronOverlay: {
+      openPanel: async () => {
+        throw new Error('IPC error');
+      },
+    },
+  });
+  assert.equal(elThrow.ok, false);
+  assert.match(elThrow.errorMessage || '', /IPC error/);
+
+  let webUrl = '';
+  const webOk = await openRuntimePluginPanel({
+    pluginId: 'org.fshud.ttt-tactical-assistant',
+    panelSlug: 'ttt-tactical-assistant',
+    isElectron: false,
+    openBrowserWindow: (u) => {
+      webUrl = u;
+    },
+  });
+  assert.equal(webOk.ok, true);
+  assert.equal(
+    webUrl,
+    '/?panel=plugin%3Aorg.fshud.ttt-tactical-assistant%3Attt-tactical-assistant'
+  );
+
+  // 4. Dock, Plugin Manager, and Electron main.ts wiring + legacy TTT hidden
+  const dockSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../src/components/FudgingSlackersDock.tsx'),
+    'utf8'
+  );
+  assert.match(dockSrc, /runtimePluginPanels/);
+  assert.match(dockSrc, /onTogglePluginPanel/);
+  assert.match(dockSrc, /onRefreshPluginPanels/);
+
+  const sectionSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../src/components/PluginsManagerSection.tsx'),
+    'utf8'
+  );
+  assert.match(sectionSrc, /plugin-open-panel-btn-/);
+  assert.match(sectionSrc, /activeRuntimePanelIds/);
+  assert.match(sectionSrc, /fs-plugins-changed/);
+
+  const mainSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../../desktop/src/main.ts'),
+    'utf8'
+  );
+  assert.match(mainSrc, /resolvePanelDefaults/);
+  assert.match(mainSrc, /\/api\/plugins\/runtime\/panels/);
+
+  const regSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../../shared/panelRegistry.ts'),
+    'utf8'
+  );
+  assert.match(regSrc, /id:\s*'ttt'[\s\S]*includeInCatalog:\s*false[\s\S]*includeInDockMenu:\s*false/);
+});
+
+
+test('Phase 6E.5D dynamic plugin panel free resizing and iframe resize-capture fix', () => {
+  const sandboxHostSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../src/plugins/SandboxedPluginHost.tsx'),
+    'utf8'
+  );
+  assert.doesNotMatch(sandboxHostSrc, /min-h-\[180px\]/);
+  assert.match(sandboxHostSrc, /min-h-0/);
+  assert.match(sandboxHostSrc, /CornerResizeGrip\s+standaloneWindow=\{standaloneWindow\}\s+minWidth=\{160\}\s+minHeight=\{120\}/);
+
+  const ctxMenuSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../src/components/WindowContextMenu.tsx'),
+    'utf8'
+  );
+  assert.match(ctxMenuSrc, /fs-resizing/);
+
+  const cssSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../src/index.css'),
+    'utf8'
+  );
+  assert.match(cssSrc, /body\.fs-resizing\s+iframe\s*\{\s*pointer-events:\s*none\s*!important;/);
+});
+
+
+test('Phase 6E.5G standalone plugin panels use h-screen w-full and Tier 1 includes CornerResizeGrip', () => {
+  const sandboxHostSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../src/plugins/SandboxedPluginHost.tsx'),
+    'utf8'
+  );
+  assert.match(sandboxHostSrc, /standaloneWindow \? 'h-screen w-full' : 'w-full min-h-\[220px\]'/);
+
+  const declSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../src/plugins/DeclarativePanelRenderer.tsx'),
+    'utf8'
+  );
+  assert.match(declSrc, /standaloneWindow \? 'h-screen w-full' : 'w-full'/);
+  assert.match(declSrc, /CornerResizeGrip\s+standaloneWindow=\{standaloneWindow\}\s+minWidth=\{160\}\s+minHeight=\{120\}/);
 });

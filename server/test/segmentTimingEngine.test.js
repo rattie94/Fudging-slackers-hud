@@ -440,7 +440,7 @@ test('7 & 8. Duplicate packet protection and stale evaluation rejection', () => 
   assert.equal(staleExit.newlyFinished.length, 0);
 });
 
-test('9. Telemetry dropout (> 8s) aborts active effort', () => {
+test('9. Excessive telemetry dropout (> maxRecoveryDropoutMs) aborts active effort', () => {
   const engine = new SegmentTimingEngine();
 
   engine.processEvaluation(
@@ -472,7 +472,7 @@ test('9. Telemetry dropout (> 8s) aborts active effort', () => {
         countdownSec: 17,
       },
     }),
-    makeSample({ monotonicMs: 10_000 }) // 9s gap > 8s maxDropoutMs
+    makeSample({ monotonicMs: 122_000 }) // 121s gap > 120s maxRecoveryDropoutMs
   );
 
   assert.equal(res.newlyFinished.length, 1);
@@ -1008,4 +1008,181 @@ test('17. Multiple consecutive efforts across laps and ChaseEngine integration',
   const tel = chase.getTelemetry();
   assert.equal(tel.route.activeEfforts?.length, 1);
   assert.equal(tel.route.activeEfforts?.[0].name, 'The Peristyle Sprint');
+});
+
+test('18. Phase 6N.6: temporary position stall resuming inside segment recovers and completes', () => {
+  const engine = new SegmentTimingEngine();
+
+  // Approaching Fuego Flats (496m)
+  engine.processEvaluation(
+    makeEval({
+      routeId: 3366225080,
+      routeName: 'Tick Tock',
+      worldId: 1,
+      riderId: 1518280,
+      riderOffsetFromLapStartM: 16398,
+      nextSprint: { name: 'Fuego Flats', type: 'sprint', lengthM: 496, distanceToStartM: 6, distanceRemainingM: null, inSegment: false, countdownSec: 1 },
+    }),
+    makeSample({ riderId: 1518280, monotonicMs: 1_000, speedKmh: 30, powerW: 250 })
+  );
+
+  // Entered segment
+  engine.processEvaluation(
+    makeEval({
+      routeId: 3366225080,
+      routeName: 'Tick Tock',
+      worldId: 1,
+      riderId: 1518280,
+      riderOffsetFromLapStartM: 16446,
+      nextSprint: { name: 'Fuego Flats', type: 'sprint', lengthM: 496, distanceToStartM: 0, distanceRemainingM: 454, inSegment: true, countdownSec: 50 },
+    }),
+    makeSample({ riderId: 1518280, monotonicMs: 5_000, speedKmh: 32, powerW: 320 })
+  );
+
+  // 35s position stall, then fresh position resumes inside segment (54m remaining)
+  const midRes = engine.processEvaluation(
+    makeEval({
+      routeId: 3366225080,
+      routeName: 'Tick Tock',
+      worldId: 1,
+      riderId: 1518280,
+      riderOffsetFromLapStartM: 16846,
+      nextSprint: { name: 'Fuego Flats', type: 'sprint', lengthM: 496, distanceToStartM: 0, distanceRemainingM: 54, inSegment: true, countdownSec: 5 },
+    }),
+    makeSample({ riderId: 1518280, monotonicMs: 40_000, speedKmh: 36, powerW: 360 })
+  );
+  assert.equal(midRes.activeEfforts.length, 1);
+  assert.equal(midRes.newlyFinished.length, 0);
+
+  // Duplicate/out-of-order sample ignored
+  const dupRes = engine.processEvaluation(
+    makeEval({
+      routeId: 3366225080,
+      routeName: 'Tick Tock',
+      worldId: 1,
+      riderId: 1518280,
+      riderOffsetFromLapStartM: 16800,
+      nextSprint: { name: 'Fuego Flats', type: 'sprint', lengthM: 496, distanceToStartM: 0, distanceRemainingM: 100, inSegment: true, countdownSec: 10 },
+    }),
+    makeSample({ riderId: 1518280, monotonicMs: 39_000, speedKmh: 36, powerW: 360 })
+  );
+  assert.equal(dupRes.newlyFinished.length, 0);
+
+  // Exit after finish
+  const doneRes = engine.processEvaluation(
+    makeEval({
+      routeId: 3366225080,
+      routeName: 'Tick Tock',
+      worldId: 1,
+      riderId: 1518280,
+      riderOffsetFromLapStartM: 16920,
+      nextSprint: { name: 'Fuego Flats', type: 'sprint', lengthM: 496, distanceToStartM: 16200, distanceRemainingM: null, inSegment: false, countdownSec: 1500 },
+    }),
+    makeSample({ riderId: 1518280, monotonicMs: 47_000, speedKmh: 36, powerW: 340 })
+  );
+  assert.equal(doneRes.newlyFinished.length, 1);
+  assert.equal(doneRes.newlyFinished[0].status, 'COMPLETED');
+  assert.equal(doneRes.newlyFinished[0].finishPrecision, 'interpolated');
+});
+
+test('19. Phase 6N.6: temporary position stall resuming beyond finish completes when plausible, aborts when implausible/unverified', () => {
+  // Part A: Plausible recovery beyond finish (55.7s gap, 454m remaining + 174m past = 628m -> ~40.5 km/h)
+  const engine = new SegmentTimingEngine();
+  engine.processEvaluation(
+    makeEval({
+      routeId: 3366225080,
+      routeName: 'Tick Tock',
+      worldId: 1,
+      riderId: 1518280,
+      riderOffsetFromLapStartM: 16398,
+      nextSprint: { name: 'Fuego Flats', type: 'sprint', lengthM: 496, distanceToStartM: 6, distanceRemainingM: null, inSegment: false, countdownSec: 1 },
+    }),
+    makeSample({ riderId: 1518280, monotonicMs: 1_000, speedKmh: 28, powerW: 200 })
+  );
+  engine.processEvaluation(
+    makeEval({
+      routeId: 3366225080,
+      routeName: 'Tick Tock',
+      worldId: 1,
+      riderId: 1518280,
+      riderOffsetFromLapStartM: 16446,
+      nextSprint: { name: 'Fuego Flats', type: 'sprint', lengthM: 496, distanceToStartM: 0, distanceRemainingM: 454, inSegment: true, countdownSec: 45 },
+    }),
+    makeSample({ riderId: 1518280, monotonicMs: 5_000, speedKmh: 32, powerW: 300 })
+  );
+  const recovered = engine.processEvaluation(
+    makeEval({
+      routeId: 3366225080,
+      routeName: 'Tick Tock',
+      worldId: 1,
+      riderId: 1518280,
+      riderOffsetFromLapStartM: 17074, // +628m (454m to finish + 174m past)
+      nextSprint: { name: 'Fuego Flats', type: 'sprint', lengthM: 496, distanceToStartM: 16230, distanceRemainingM: null, inSegment: false, countdownSec: 1500 },
+    }),
+    makeSample({ riderId: 1518280, monotonicMs: 60_770, speedKmh: 34, powerW: 250 })
+  );
+  assert.equal(recovered.newlyFinished.length, 1);
+  assert.equal(recovered.newlyFinished[0].status, 'COMPLETED');
+  assert.equal(recovered.newlyFinished[0].finishPrecision, 'interpolated');
+  assert.ok(recovered.newlyFinished[0].elapsedMs > 40_000 && recovered.newlyFinished[0].elapsedMs < 50_000);
+
+  // Part B: Implausible teleport jump (3000m > maxRecoveryJumpM) must NOT record completion/PB
+  const teleportEngine = new SegmentTimingEngine();
+  teleportEngine.processEvaluation(
+    makeEval({
+      routeId: 3366225080,
+      routeName: 'Tick Tock',
+      worldId: 1,
+      riderId: 1518280,
+      riderOffsetFromLapStartM: 16446,
+      nextSprint: { name: 'Fuego Flats', type: 'sprint', lengthM: 496, distanceToStartM: 0, distanceRemainingM: 454, inSegment: true, countdownSec: 45 },
+    }),
+    makeSample({ riderId: 1518280, monotonicMs: 5_000, speedKmh: 32 })
+  );
+  const teleportRes = teleportEngine.processEvaluation(
+    makeEval({
+      routeId: 3366225080,
+      routeName: 'Tick Tock',
+      worldId: 1,
+      riderId: 1518280,
+      riderOffsetFromLapStartM: 19446, // +3000m jump
+      nextSprint: { name: 'Fuego Flats', type: 'sprint', lengthM: 496, distanceToStartM: 13000, distanceRemainingM: null, inSegment: false, countdownSec: 1200 },
+    }),
+    makeSample({ riderId: 1518280, monotonicMs: 60_000, speedKmh: 32 })
+  );
+  assert.equal(teleportRes.newlyFinished.length, 1);
+  assert.equal(teleportRes.newlyFinished[0].status, 'ABORTED');
+  assert.equal(teleportRes.newlyFinished[0].abortReason, 'TELEMETRY_JUMP');
+  assert.equal(teleportEngine.getCompletedResults().length, 0);
+
+  // Part C: Unverified timing gap (lap wrapped without reliable post-gap offset distance) must NOT invent PB
+  const unverifiedEngine = new SegmentTimingEngine();
+  unverifiedEngine.processEvaluation(
+    makeEval({
+      routeId: 3366225080,
+      routeName: 'Tick Tock',
+      worldId: 1,
+      riderId: 1518280,
+      lapNumber: 1,
+      riderOffsetFromLapStartM: 16446,
+      nextSprint: { name: 'Fuego Flats', type: 'sprint', lengthM: 496, distanceToStartM: 0, distanceRemainingM: 454, inSegment: true, countdownSec: 45 },
+    }),
+    makeSample({ riderId: 1518280, monotonicMs: 5_000, speedKmh: 32 })
+  );
+  const unverifiedRes = unverifiedEngine.processEvaluation(
+    makeEval({
+      routeId: 3366225080,
+      routeName: 'Tick Tock',
+      worldId: 1,
+      riderId: 1518280,
+      lapNumber: 2,
+      riderOffsetFromLapStartM: 174,
+      nextSprint: { name: 'Fuego Flats', type: 'sprint', lengthM: 496, distanceToStartM: 16230, distanceRemainingM: null, inSegment: false, countdownSec: 1500 },
+    }),
+    makeSample({ riderId: 1518280, monotonicMs: 60_000, speedKmh: 32 })
+  );
+  assert.equal(unverifiedRes.newlyFinished.length, 1);
+  assert.equal(unverifiedRes.newlyFinished[0].status, 'ABORTED');
+  assert.equal(unverifiedRes.newlyFinished[0].abortReason, 'UNVERIFIED_TIMING_GAP');
+  assert.equal(unverifiedEngine.getCompletedResults().length, 0);
 });

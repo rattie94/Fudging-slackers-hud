@@ -132,3 +132,7 @@ textarea:focus-visible {
 
 /* fs-hit-surface: ensure transparent Electron windows capture mouse clicks across full bounds when unlocked */
 html, body, #root { min-height: 100%; }
+
+body.fs-resizing iframe {
+  pointer-events: none !important;
+}

@@ -144,3 +144,133 @@ test('empty profiles array triggers verified .bak backup before re-initializing'
   assert.ok(store.profiles.some((p) => p.id === 'default'));
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
+
+
+test('Phase 6E.5D dynamic plugin panel bounds allow shrinking below 320x260, expanding, multi-monitor clamping, and independent bounds', () => {
+  const workAreaPrimary = { x: 0, y: 0, width: 1920, height: 1040 };
+  const workAreaSecond = { x: 1920, y: 0, width: 1920, height: 1040 };
+
+  // Shrink below 320x260 down to 160x120
+  const shrunk = clampBoundsToWorkArea({ x: 100, y: 100, width: 220, height: 180 }, workAreaPrimary, 160, 120);
+  assert.deepEqual(shrunk, { x: 100, y: 100, width: 220, height: 180 });
+
+  // Expand wider and taller
+  const expanded = clampBoundsToWorkArea({ x: 50, y: 50, width: 820, height: 760 }, workAreaPrimary, 160, 120);
+  assert.deepEqual(expanded, { x: 50, y: 50, width: 820, height: 760 });
+
+  // Multi-monitor clamping preserves valid secondary monitor coordinates
+  const multi = clampBoundsToWorkArea({ x: 2000, y: 120, width: 300, height: 240 }, workAreaSecond, 160, 120);
+  assert.deepEqual(multi, { x: 2000, y: 120, width: 300, height: 240 });
+
+  // Multiple plugin panels retain independent bounds in profile store
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fs-plugin-bounds-'));
+  const file = path.join(tmpDir, 'profiles.json');
+  writeProfileStoreFile(file, {
+    version: 1,
+    activeProfileId: 'default',
+    lockPositions: false,
+    profiles: [
+      {
+        id: 'default',
+        name: 'Default',
+        openPanels: ['plugin:org.fshud.ttt-tactical-assistant:ttt-tactical-assistant'],
+        bounds: {
+          'plugin:org.fshud.ttt-tactical-assistant:ttt-tactical-assistant': { x: 40, y: 40, width: 260, height: 200 },
+          'plugin:org.fshud.other:panel': { x: 500, y: 80, width: 640, height: 480 },
+        },
+        updatedAt: 1,
+      },
+    ],
+  });
+  const { store } = loadOrInitProfileStore(file);
+  assert.deepEqual(store.profiles[0].bounds['plugin:org.fshud.ttt-tactical-assistant:ttt-tactical-assistant'], {
+    x: 40,
+    y: 40,
+    width: 260,
+    height: 200,
+  });
+  assert.deepEqual(store.profiles[0].bounds['plugin:org.fshud.other:panel'], {
+    x: 500,
+    y: 80,
+    width: 640,
+    height: 480,
+  });
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+
+  // Verify main.ts uses effectiveMinW/effectiveMinH for plugin panels without changing built-in panels
+  const mainSrc = fs.readFileSync(path.resolve(import.meta.dirname, '../src/main.ts'), 'utf8');
+  assert.match(mainSrc, /const effectiveMinW = isPluginPanel \? Math\.min\(def\.minW, 160\) : def\.minW;/);
+  assert.match(mainSrc, /const effectiveMinH = isPluginPanel \? Math\.min\(def\.minH, 120\) : def\.minH;/);
+});
+
+test('Phase 6F.5I standalone plugin windows are not muted by legacy globalAudioMuted while normal HUD windows retain it', () => {
+  const mainTs = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'main.ts'),
+    'utf8'
+  );
+  assert.ok(
+    mainTs.includes("win.webContents.setAudioMuted(String(panelId).startsWith('plugin:') ? false : globalAudioMuted)"),
+    'openPanelWindow must exempt plugin:* windows from globalAudioMuted'
+  );
+  assert.ok(
+    mainTs.includes("win.webContents.setAudioMuted(String(pid).startsWith('plugin:') ? false : globalAudioMuted)"),
+    'overlay:setAudioMuted must exempt plugin:* windows from globalAudioMuted'
+  );
+  assert.ok(
+    mainTs.includes('mainWindow.webContents.setAudioMuted(globalAudioMuted)'),
+    'mainWindow must retain globalAudioMuted behavior'
+  );
+});
+
+test('Phase 6N.7.2: activateExistingPanelWindow restores minimized panel, brings visible panel forward, retains alwaysOnTop, and never closes', async () => {
+  const { activateExistingPanelWindow } = await import('../dist/panelLifecycle.js');
+
+  // 1. Minimized panel with alwaysOnTop=true is restored and brought to front
+  const calls1 = [];
+  const minimizedWin = {
+    isDestroyed: () => false,
+    isMinimized: () => true,
+    isAlwaysOnTop: () => true,
+    setAlwaysOnTop: (flag, level) => calls1.push(['setAlwaysOnTop', flag, level]),
+    restore: () => calls1.push(['restore']),
+    show: () => calls1.push(['show']),
+    moveTop: () => calls1.push(['moveTop']),
+    focus: () => calls1.push(['focus']),
+    close: () => calls1.push(['close']),
+  };
+  assert.equal(activateExistingPanelWindow(minimizedWin), 'restored');
+  assert.deepEqual(calls1, [
+    ['restore'],
+    ['setAlwaysOnTop', true, 'screen-saver'],
+    ['show'],
+    ['moveTop'],
+    ['focus'],
+  ]);
+  assert.ok(!calls1.some((c) => c[0] === 'close'));
+
+  // 2. Visible panel (behind another window or already focused) is brought forward, not closed
+  const calls2 = [];
+  const visibleWin = {
+    isDestroyed: () => false,
+    isMinimized: () => false,
+    isAlwaysOnTop: () => false,
+    setAlwaysOnTop: (flag, level) => calls2.push(['setAlwaysOnTop', flag, level]),
+    restore: () => calls2.push(['restore']),
+    show: () => calls2.push(['show']),
+    moveTop: () => calls2.push(['moveTop']),
+    focus: () => calls2.push(['focus']),
+    close: () => calls2.push(['close']),
+  };
+  assert.equal(activateExistingPanelWindow(visibleWin), 'focused');
+  assert.deepEqual(calls2, [['show'], ['moveTop'], ['focus']]);
+  assert.ok(!calls2.some((c) => c[0] === 'close'));
+
+  // 3. Dock Panels in App.tsx uses openPanel (never toggle-closing an open panel) and main.ts keeps closePanel intact
+  const appSrc = fs.readFileSync(path.resolve(process.cwd(), '../client/src/App.tsx'), 'utf8');
+  assert.match(appSrc, /window\.electronOverlay\.openPanel\(panel, openSettings\)/);
+  assert.match(appSrc, /window\.electronOverlay\.openPanel\(panelId, false\)/);
+
+  const mainSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/main.ts'), 'utf8');
+  assert.match(mainSrc, /if \(existing\.isMinimized\(\)\) \{\s*return openPanelWindow\(panelId, openSettings\);/);
+  assert.match(mainSrc, /ipcMain\.handle\('overlay:closePanel'/);
+});

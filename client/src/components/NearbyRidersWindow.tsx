@@ -12,8 +12,10 @@ import {
 import type { ChaseTelemetry } from '../types';
 import { PanelAppearanceBar } from './PanelAppearanceBar';
 import { ZWIFT_POWERUPS, ZwiftPowerUpBadge } from './ZwiftPowerUps';
-import { CornerResizeGrip, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
+import { CornerResizeGrip, HudInfoTopBar, HudWindowToolbar, useRightClickBar } from './WindowContextMenu';
+import { useWindowRefreshController } from '../utils/refreshManager';
 import { formatMinSecSigned } from '../utils/format';
+import { formatDistanceKm, formatMeters, formatSpeedKmh } from '../utils/units';
 import { sliceNearbyWindow } from '../utils/nearbyOrder';
 import {
   getReadableTextShadow,
@@ -124,9 +126,10 @@ const SLOTS_BEHIND = 6;
 function getWkgColor(wkg: number | null): string {
   if (wkg === null) return 'text-zinc-400';
   if (wkg >= 4.2) return 'text-pink-400';
-  if (wkg >= 3.2) return 'text-amber-300';
-  if (wkg >= 2.2) return 'text-emerald-300';
-  return 'text-sky-300';
+  if (wkg >= 4.2) return 'text-[#ff1f8e]';
+  if (wkg >= 3.2) return 'text-[#f97316]';
+  if (wkg >= 2.2) return 'text-pink-200';
+  return 'text-zinc-300';
 }
 
 function getInitials(name: string): string {
@@ -137,23 +140,15 @@ function getInitials(name: string): string {
 }
 
 function formatGapDistance(meters: number, imperial: boolean): string {
-  if (imperial) {
-    const feet = Math.round(meters * 3.28084);
-    if (feet <= 2) return '<3ft';
-    if (feet >= 5280) return `${(feet / 5280).toFixed(1)}mi`;
-    return `${feet}ft`;
-  }
-  if (meters < 1) return '<1m';
-  if (meters >= 1000) return `${(meters / 1000).toFixed(1)}km`;
-  return `${Math.round(meters)}m`;
+  return formatMeters(meters, imperial, { compact: true, subUnitThreshold: true, kmDecimals: 1 });
 }
 
 function formatRideDistance(km: number, imperial: boolean): string {
-  return imperial ? `${(km * 0.621371).toFixed(1)}mi` : `${km.toFixed(1)}km`;
+  return formatDistanceKm(km, imperial, 1, true);
 }
 
 function formatSpeed(kmh: number, imperial: boolean): string {
-  return imperial ? `${Math.round(kmh * 0.621371)}mph` : `${Math.round(kmh)}km/h`;
+  return formatSpeedKmh(kmh, imperial, 0, true);
 }
 
 export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
@@ -176,7 +171,7 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
   const isImp = prefs.units === 'imperial';
   const { barOpen, onContextMenu, onWindowClick } = useRightClickBar(settingsOpen);
 
-  const { theme, updateTheme, resetTheme } = usePanelTheme('nearby', {
+  const { theme, updateTheme, resetTheme, fontScale } = usePanelTheme('nearby', {
     bgColor: '#120616',
     bgOpacity: 0,
     borderColor: '#ff1f8e',
@@ -184,6 +179,14 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
     textColor: '#ffffff',
     showBorders: true,
     autoHideHeader: true,
+  });
+
+  const refreshCtrl = useWindowRefreshController({
+    windowKey: 'nearby',
+    dataType: 'telemetry',
+    externalTimestampMs: typeof telemetry.timestamp === 'number' ? telemetry.timestamp : Date.parse(String(telemetry.timestamp || '')) || Date.now(),
+    wsConnected: telemetry.connected,
+    onRefresh: onRefresh ?? (async () => {}),
   });
 
   const handleRefresh = async () => {
@@ -297,7 +300,8 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
 
   const noBg = theme.bgOpacity <= 1;
   const textShadow = getReadableTextShadow(theme.bgOpacity);
-  const showBar = !isObs;
+  const showBar = !isObs && (barOpen || settingsOpen);
+  const showInfoTopBar = !isObs && !showBar && theme.showTopBar !== false;
   const showResizeGrip = !isObs && (barOpen || settingsOpen);
   const summaryCardCount =
     Number(displaySettings.showAhead) +
@@ -316,6 +320,7 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
       onContextMenu={onContextMenu}
       style={{
         opacity: theme.windowOpacity,
+        ...(fontScale === 1 ? undefined : { zoom: fontScale }),
         backgroundColor: noBg ? 'transparent' : hexToRgba(theme.bgColor, theme.bgOpacity),
         borderColor: theme.showBorders ? `${theme.borderColor}55` : 'transparent',
         boxShadow: noBg ? 'none' : '0 10px 30px rgba(0, 0, 0, 0.28)',
@@ -324,6 +329,16 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
         standaloneWindow ? 'h-screen flex flex-col' : 'flex flex-col'
       }`}
     >
+      <HudInfoTopBar
+        title="Zwifters Nearby"
+        info={
+          displaySettings.showHeaderCount
+            ? `${totalNearby} nearby · ${aheadCount}↑ / ${behindCount}↓`
+            : `${aheadCount}↑ / ${behindCount}↓`
+        }
+        visible={showInfoTopBar}
+        borderColor={theme.borderColor}
+      />
       <HudWindowToolbar
         title="Zwifters Nearby"
         subtitle={displaySettings.showHeaderCount ? `${totalNearby} nearby` : undefined}
@@ -332,6 +347,8 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
         onToggleSettings={() => setSettingsOpen((o) => !o)}
         onRefresh={onRefresh ? handleRefresh : undefined}
         refreshing={refreshing}
+        refreshController={refreshCtrl}
+        refreshDataType="telemetry"
         onClose={onClose}
         standaloneWindow={standaloneWindow}
         borderColor={theme.borderColor}
@@ -347,8 +364,8 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
           }`}
         >
           {displaySettings.showAhead && (
-            <div className="min-w-0 rounded-lg border border-amber-400/20 bg-amber-500/[0.07] px-2 py-1.5">
-              <div className="flex items-center gap-1 text-[9px] font-black uppercase tracking-wider text-amber-300">
+            <div className="min-w-0 rounded-lg border border-[#f97316]/35 bg-[#f97316]/10 px-2 py-1.5">
+              <div className="flex items-center gap-1 text-[9px] font-black uppercase tracking-wider text-[#f97316]">
                 <ArrowUpRight className="h-3 w-3" />
                 Ahead
               </div>
@@ -356,7 +373,7 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
                 <span className="font-mono-tabular text-lg font-black leading-none text-white">
                   {aheadCount}
                 </span>
-                <span className="truncate text-[9px] font-semibold text-amber-100/70">
+                <span className="truncate text-[9px] font-semibold text-zinc-200">
                   {nearestAheadM === null
                     ? 'clear'
                     : `${formatGapDistance(nearestAheadM, isImp)} closest`}
@@ -371,15 +388,15 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
                   ? 'Position unavailable'
                   : `Position among ${totalNearby} detected nearby riders`
               }
-              className="min-w-0 rounded-lg border border-sky-400/25 bg-sky-500/[0.09] px-2 py-1.5"
+              className="min-w-0 rounded-lg border border-[#ff1f8e]/40 bg-[#ff1f8e]/12 px-2 py-1.5"
             >
-              <div className="text-[9px] font-black uppercase tracking-wider text-sky-300">
+              <div className="text-[9px] font-black uppercase tracking-wider text-[#ff1f8e]">
                 Position
               </div>
               <div className="mt-0.5 truncate text-[11px] font-extrabold leading-tight text-white">
                 {telemetry.watching.fullName}
               </div>
-              <div className="mt-0.5 flex items-center gap-2 font-mono-tabular text-[9px] font-semibold text-sky-100/75">
+              <div className="mt-0.5 flex items-center gap-2 font-mono-tabular text-[9px] font-semibold text-zinc-200">
                 <span>
                   {nearbyPosition === null ? '— / —' : `${nearbyPosition} / ${totalNearby}`}
                 </span>
@@ -388,8 +405,8 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
             </div>
           )}
           {displaySettings.showBehind && (
-            <div className="min-w-0 rounded-lg border border-emerald-400/20 bg-emerald-500/[0.07] px-2 py-1.5">
-              <div className="flex items-center gap-1 text-[9px] font-black uppercase tracking-wider text-emerald-300">
+            <div className="min-w-0 rounded-lg border border-white/20 bg-white/[0.06] px-2 py-1.5">
+              <div className="flex items-center gap-1 text-[9px] font-black uppercase tracking-wider text-zinc-200">
                 <ArrowDownRight className="h-3 w-3" />
                 Behind
               </div>
@@ -397,7 +414,7 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
                 <span className="font-mono-tabular text-lg font-black leading-none text-white">
                   {behindCount}
                 </span>
-                <span className="truncate text-[9px] font-semibold text-emerald-100/70">
+                <span className="truncate text-[9px] font-semibold text-zinc-300">
                   {nearestBehindM === null
                     ? 'clear'
                     : `${formatGapDistance(nearestBehindM, isImp)} closest`}
@@ -582,10 +599,11 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
                         }
                       : isActive
                         ? {
-                            backgroundColor: `${theme.accentColor}30`,
-                            borderLeftColor: theme.accentColor,
+                            backgroundColor: 'rgba(255, 31, 142, 0.22)',
+                            borderLeftColor: '#ff1f8e',
+                            textShadow,
                           }
-                        : undefined
+                        : { textShadow }
                   }
                   className={`group/rider no-drag relative grid w-full grid-cols-[66px_minmax(0,1fr)] items-center gap-2 overflow-hidden px-2.5 py-2 text-left transition-colors hover:bg-white/[0.04] ${
                     isActive || puMeta ? 'border-l-[3px]' : 'border-l-[3px] border-l-transparent'
@@ -606,11 +624,11 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
                   <div className="relative z-10 flex min-w-0 flex-col items-start gap-0.5">
                     <div
                       className={`flex items-center gap-1 text-[8px] font-black uppercase tracking-wider ${
-                        isActive ? 'text-sky-200' : isAhead ? 'text-amber-300' : 'text-emerald-300'
+                        isActive ? 'text-[#ff1f8e]' : isAhead ? 'text-[#f97316]' : 'text-zinc-200'
                       }`}
                     >
                       {isActive ? (
-                        <span className="h-1.5 w-1.5 rounded-full bg-sky-300 shadow-[0_0_6px_rgba(125,211,252,0.9)]" />
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#ff1f8e] shadow-[0_0_6px_rgba(255,31,142,0.9)]" />
                       ) : isAhead ? (
                         <ArrowUpRight className="h-3 w-3" />
                       ) : (
@@ -628,7 +646,7 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
                           {isActive ? 'LIVE' : formatGapDistance(Math.abs(gapM), isImp)}
                         </span>
                         {!isActive && (
-                          <span className="font-mono-tabular text-[9px] font-semibold leading-none text-zinc-400">
+                          <span className="font-mono-tabular text-[9px] font-semibold leading-none text-zinc-200">
                             {formatMinSecSigned(rider.gapSec)}
                           </span>
                         )}
@@ -675,9 +693,8 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
                         </span>
                       )}
                       <span
-                        className={`min-w-0 flex-1 truncate font-sans text-[11px] font-extrabold leading-tight ${
-                          puMeta || isActive ? 'text-white' : theme.textColor
-                        }`}
+                        style={{ color: puMeta || isActive ? '#ffffff' : theme.textColor }}
+                        className="min-w-0 flex-1 truncate font-sans text-[11px] font-extrabold leading-tight text-white"
                       >
                         {rider.fullName}
                       </span>
@@ -726,7 +743,7 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
                         )}
                         {displaySettings.showSpeed && (
                           <span
-                            className="inline-flex shrink-0 items-center gap-0.5 text-cyan-200"
+                            className="inline-flex shrink-0 items-center gap-0.5 text-zinc-200"
                             title="Speed"
                           >
                             <Gauge className="h-2.5 w-2.5" />
@@ -768,7 +785,7 @@ export const NearbyRidersWindow: React.FC<NearbyRidersWindowProps> = ({
         {rawRiders.length <= 1 && telemetry.sourceLabel.includes('Relay (syncing)') && (
           <div
             style={{ textShadow }}
-            className="px-2.5 py-2 text-center text-[10px] text-cyan-200/85 font-mono-tabular"
+            className="px-2.5 py-2 text-center text-[10px] text-zinc-300 font-mono-tabular"
           >
             Syncing Monitor Relay for live peloton…
           </div>
