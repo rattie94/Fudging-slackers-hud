@@ -1,0 +1,142 @@
+name: Publish Microsoft Store MSIX
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Verified release tag (e.g. v1.5.11)"
+        required: true
+        type: string
+      expected_commit:
+        description: "Expected 40-char commit SHA for the release tag"
+        required: true
+        type: string
+      expected_msix_sha256:
+        description: "Expected SHA-256 checksum of FudgingSlackerHud-<version>.0.msix"
+        required: true
+        type: string
+
+jobs:
+  publish-store:
+    name: Submit Verified MSIX to Microsoft Store
+    runs-on: windows-2022
+    environment: microsoft-store-production
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Verify release tag, commit, and retrieve exact tagged MSIX artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_COMMIT: ${{ inputs.expected_commit }}
+          INPUT_SHA256: ${{ inputs.expected_msix_sha256 }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:INPUT_TAG -notmatch '^v(\d+\.\d+\.\d+)$') {
+            throw "Invalid tag format '$($env:INPUT_TAG)'. Expected vX.Y.Z."
+          }
+          $ver = "$($Matches[1]).0"
+          if ($env:INPUT_COMMIT -notmatch '^[0-9a-fA-F]{40}$') {
+            throw "Invalid expected_commit '$($env:INPUT_COMMIT)'. Expected 40-char SHA."
+          }
+          if ($env:INPUT_SHA256 -notmatch '^[0-9a-fA-F]{64}$') {
+            throw "Invalid expected_msix_sha256. Expected 64-char hex SHA-256."
+          }
+
+          $headers = @{
+            Authorization = "Bearer $($env:GH_TOKEN)"
+            Accept = "application/vnd.github+json"
+            "User-Agent" = "FSHUD-Store-Publish"
+          }
+          $repo = "${{ github.repository }}"
+
+          # 1) Verify tag exists and resolves to expected_commit
+          $ref = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/git/ref/tags/$($env:INPUT_TAG)" -Headers $headers
+          $resolvedSha = $ref.object.sha
+          if ($ref.object.type -eq "tag") {
+            $tagObj = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/git/tags/$resolvedSha" -Headers $headers
+            $resolvedSha = $tagObj.object.sha
+          }
+          if ($resolvedSha.ToLower() -ne $env:INPUT_COMMIT.ToLower()) {
+            throw "Tag $($env:INPUT_TAG) points to $resolvedSha, expected $($env:INPUT_COMMIT)."
+          }
+          Write-Output "Verified tag $($env:INPUT_TAG) -> commit $resolvedSha"
+
+          # 2) Find the successful tagged build.yml run for this exact commit & tag
+          $runs = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/actions/workflows/build.yml/runs?event=push&status=success&per_page=30" -Headers $headers
+          $matchingRun = $runs.workflow_runs | Where-Object {
+            $_.head_branch -eq $env:INPUT_TAG -and $_.head_sha.ToLower() -eq $resolvedSha.ToLower()
+          } | Select-Object -First 1
+          if (-not $matchingRun) {
+            throw "No successful build.yml tag run found for tag $($env:INPUT_TAG) at commit $resolvedSha."
+          }
+          Write-Output "Verified source workflow run: $($matchingRun.id)"
+
+          # 3) Download exact MSIX artifact (never rebuild)
+          $arts = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/actions/runs/$($matchingRun.id)/artifacts" -Headers $headers
+          $msixArtifact = $arts.artifacts | Where-Object { $_.name -eq "Fudging-Slacker-Hud-Windows-MSIX" -and -not $_.expired } | Select-Object -First 1
+          if (-not $msixArtifact) {
+            throw "Artifact Fudging-Slacker-Hud-Windows-MSIX not found or expired in run $($matchingRun.id)."
+          }
+          New-Item -ItemType Directory -Force -Path "store-artifact" | Out-Null
+          $zipPath = "store-artifact\Fudging-Slacker-Hud-Windows-MSIX.zip"
+          curl.exe -sSL -H "Authorization: Bearer $($env:GH_TOKEN)" -H "Accept: application/vnd.github+json" -H "User-Agent: FSHUD-Store-Publish" $msixArtifact.archive_download_url -o $zipPath
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download MSIX artifact." }
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::ExtractToDirectory("$PWD\$zipPath", "$PWD\store-artifact\extracted")
+          $msixFile = Get-Item "$PWD\store-artifact\extracted\FudgingSlackerHud-$ver.msix"
+          if (-not $msixFile) { throw "Expected FudgingSlackerHud-$ver.msix not found in artifact." }
+
+          # 4) Verify SHA-256 checksum
+          $actualHash = (Get-FileHash $msixFile.FullName -Algorithm SHA256).Hash.ToLower()
+          if ($actualHash -ne $env:INPUT_SHA256.ToLower()) {
+            throw "MSIX SHA-256 mismatch: actual=$actualHash expected=$($env:INPUT_SHA256.ToLower())"
+          }
+          Write-Output "Verified MSIX: $($msixFile.Name) ($($msixFile.Length) bytes, sha256:$actualHash)"
+
+          # 5) Revalidate AppxManifest.xml & package contents
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($msixFile.FullName)
+          try {
+            $manifestEntry = $zip.Entries | Where-Object { $_.FullName -eq "AppxManifest.xml" }
+            if (-not $manifestEntry) { throw "AppxManifest.xml missing from MSIX" }
+            $sr = New-Object System.IO.StreamReader($manifestEntry.Open())
+            $manifestXml = $sr.ReadToEnd()
+            $sr.Close()
+            if ($manifestXml -notmatch 'Name="FudgingSlacker\.FudgingSlackersHudForZwift"') { throw "Unexpected Store Identity Name" }
+            if ($manifestXml -notmatch 'Publisher="CN=292AB006-03B9-4CF0-AA57-14F09B4CBCBD"') { throw "Unexpected Store Publisher" }
+            if ($manifestXml -notmatch "Version=`"$([regex]::Escape($ver))`"") { throw "Unexpected Store Version $ver" }
+            if ($manifestXml -notmatch 'ProcessorArchitecture="x64"') { throw "Unexpected ProcessorArchitecture" }
+            if ($manifestXml -notmatch 'runFullTrust') { throw "Missing runFullTrust capability" }
+            $entryNames = $zip.Entries | ForEach-Object { [uri]::UnescapeDataString($_.FullName).Replace('\', '/') }
+            foreach ($req in @("Fudging Slacker Hud.exe", "resources/app.asar", "resources/client/dist/index.html", "resources/server/dist/plugins/githubPluginStore.js")) {
+              if ($entryNames -notcontains $req) { throw "Missing required MSIX entry: $req" }
+            }
+            if (($entryNames | Where-Object { $_ -match '^resources/(plugins|plugins-dist)/' }).Count -gt 0) {
+              throw "Unexpected bundled plugin directory in MSIX"
+            }
+          } finally {
+            $zip.Dispose()
+          }
+          Write-Output "MSIX_PATH=$($msixFile.FullName)" >> $env:GITHUB_OUTPUT
+          Write-Output "MSIX_ARTIFACT_ID=$($msixArtifact.id)" >> $env:GITHUB_OUTPUT
+          Write-Output "SOURCE_RUN_ID=$($matchingRun.id)" >> $env:GITHUB_OUTPUT
+          Write-Output "MSIX_SHA256=$actualHash" >> $env:GITHUB_OUTPUT
+        id: verify
+
+      - name: Setup MSStore CLI
+        uses: microsoft/microsoft-store-apppublisher@v1.4
+
+      - name: Publish verified MSIX to Microsoft Store
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          msstore reconfigure --tenantId "${{ secrets.TENANT }}" --sellerId "${{ secrets.SELLER }}" --clientId "${{ secrets.CLIENT }}" --clientSecret "${{ secrets.SECRET }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          msstore publish "${{ steps.verify.outputs.MSIX_PATH }}" -id "${{ secrets.STORE_ID }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Output "Microsoft Store submission completed."
+          Write-Output "Tag: ${{ inputs.tag }} | Commit: ${{ inputs.expected_commit }} | Source Run: ${{ steps.verify.outputs.SOURCE_RUN_ID }} | Artifact: ${{ steps.verify.outputs.MSIX_ARTIFACT_ID }} | SHA-256: ${{ steps.verify.outputs.MSIX_SHA256 }}"

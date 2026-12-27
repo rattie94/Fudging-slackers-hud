@@ -107,25 +107,14 @@ jobs:
             $zip.Dispose()
           }
           Get-Item $msixPath | Select-Object Name, Length
+          $msixHash = (Get-FileHash $msixPath -Algorithm SHA256).Hash.ToLower()
+          Write-Output "MSIX_SHA256=$msixHash"
 
       - name: Upload Microsoft Store MSIX Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Fudging-Slacker-Hud-Windows-MSIX
           path: desktop/release/*.msix
-
-      - name: Setup MSStore CLI
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: microsoft/microsoft-store-apppublisher@v1.4
-
-      - name: Publish to Microsoft Store
-        if: startsWith(github.ref, 'refs/tags/v')
-        working-directory: desktop
-        shell: pwsh
-        run: |
-          msstore reconfigure --tenantId ${{ secrets.TENANT }} --sellerId ${{ secrets.SELLER }} --clientId ${{ secrets.CLIENT }} --clientSecret ${{ secrets.SECRET }}
-          $p = Get-ChildItem -Path "release" -Filter "*.msix" | Select-Object -First 1
-          msstore publish $p.FullName -id ${{ secrets.STORE_ID }}
 
   build-mac-intel:
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'mac'
@@ -335,8 +324,14 @@ jobs:
           path: client/android/Fudging-Slacker-Hud-Android.apk
 
   publish-release:
-    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.build-windows.result != 'cancelled'
-    needs: [build-windows]
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.build-windows.result == 'success' &&
+      needs.build-linux.result == 'success' &&
+      needs.build-android.result == 'success' &&
+      needs.build-mac-intel.result == 'success' &&
+      needs.build-mac-arm64.result == 'success'
+    needs: [build-windows, build-linux, build-android, build-mac-intel, build-mac-arm64]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -345,44 +340,44 @@ jobs:
         with:
           path: release-artifacts
 
-      - name: Verify Windows installer artifact
+      - name: Verify all mandatory platform artifacts
         shell: bash
         run: |
-          if ! compgen -G "release-artifacts/Fudging-Slacker-Hud-Windows/*.exe" > /dev/null; then
-            echo "::error::Windows installer artifact is missing."
-            exit 1
-          fi
+          set -euo pipefail
+          check_glob() {
+            local pattern="$1"
+            local label="$2"
+            if ! compgen -G "$pattern" > /dev/null; then
+              echo "::error::Missing mandatory release artifact ($label): $pattern"
+              exit 1
+            fi
+          }
+          check_glob "release-artifacts/Fudging-Slacker-Hud-Windows/*.exe" "Windows NSIS installer"
+          check_glob "release-artifacts/Fudging-Slacker-Hud-Linux/*.AppImage" "Linux x86_64 AppImage"
+          check_glob "release-artifacts/Fudging-Slacker-Hud-Linux/*.deb" "Linux amd64 DEB"
+          check_glob "release-artifacts/Fudging-Slacker-Hud-macOS-x64/*-x64.dmg" "macOS Intel x64 DMG"
+          check_glob "release-artifacts/Fudging-Slacker-Hud-macOS-x64/*-x64.zip" "macOS Intel x64 ZIP"
+          check_glob "release-artifacts/Fudging-Slacker-Hud-macOS-arm64/*-arm64.dmg" "macOS Apple Silicon arm64 DMG"
+          check_glob "release-artifacts/Fudging-Slacker-Hud-macOS-arm64/*-arm64.zip" "macOS Apple Silicon arm64 ZIP"
+          check_glob "release-artifacts/Fudging-Slacker-Hud-Android/*.apk" "Android Debug Preview APK"
 
-      - name: Publish Windows and available platform installers
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          fail_on_unmatched_files: false
+          fail_on_unmatched_files: true
+          body: |
+            ### Platform Artifacts
+            - **Windows:** `Fudging-Slacker-Hud-Setup-*.exe` (unsigned NSIS installer; Store MSIX is submitted separately after approval)
+            - **macOS Intel (`x64`) & Apple Silicon (`arm64`):** `.dmg` and `.zip` (unsigned and not notarised; use Right-Click -> Open on first launch)
+            - **Linux (`x86_64` / `amd64`):** `.AppImage` and `.deb`
+            - **Android:** `Fudging-Slacker-Hud-Android.apk` (**Debug Preview APK** — `assembleDebug`, not a signed production release build)
           files: |
             release-artifacts/Fudging-Slacker-Hud-Windows/*.exe
             release-artifacts/Fudging-Slacker-Hud-Linux/*.AppImage
             release-artifacts/Fudging-Slacker-Hud-Linux/*.deb
+            release-artifacts/Fudging-Slacker-Hud-macOS-x64/*-x64.dmg
+            release-artifacts/Fudging-Slacker-Hud-macOS-x64/*-x64.zip
+            release-artifacts/Fudging-Slacker-Hud-macOS-arm64/*-arm64.dmg
+            release-artifacts/Fudging-Slacker-Hud-macOS-arm64/*-arm64.zip
             release-artifacts/Fudging-Slacker-Hud-Android/*.apk
-            mods/*.fshud-mod.json
-            mods/*.zip
-
-  attach-macos-release:
-    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.publish-release.result == 'success' && (needs.build-mac-intel.result == 'success' || needs.build-mac-arm64.result == 'success')
-    needs: [build-mac-intel, build-mac-arm64, publish-release]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: Fudging-Slacker-Hud-macOS-*
-          path: release-artifacts/macOS
-          merge-multiple: true
-
-      - name: Attach macOS installers to the published release
-        uses: softprops/action-gh-release@v2
-        with:
-          fail_on_unmatched_files: false
-          files: |
-            release-artifacts/macOS/*.dmg
-            release-artifacts/macOS/*.zip
